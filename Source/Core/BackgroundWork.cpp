@@ -21,6 +21,23 @@ namespace Manifold
         return m_text;
     }
 
+    void WorkProgress::Cancel()
+    {
+        m_cancel = true;
+        std::lock_guard lock(m_hookLock);
+        if (std::function<void()> hook = std::exchange(m_onCancel, nullptr))
+            hook();
+    }
+
+    void WorkProgress::OnCancel(std::function<void()> hook)
+    {
+        std::lock_guard lock(m_hookLock);
+        if (hook && m_cancel)
+            hook();
+        else
+            m_onCancel = std::move(hook);
+    }
+
     void WorkProgress::SetSteps(std::int64_t done, std::int64_t total)
     {
         m_total = total;

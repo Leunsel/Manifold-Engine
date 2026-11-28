@@ -125,7 +125,26 @@ namespace Manifold::Updates
             const std::wstring headers = L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
             const DWORD flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_UI | INTERNET_FLAG_SECURE |
                                 INTERNET_FLAG_KEEP_CONNECTION;
-            Internet request{ ::InternetOpenUrlW(session.Handle, Utf8ToWide(address).c_str(), headers.c_str(), static_cast<DWORD>(headers.size()), flags, 0) };
+            // ∑ InternetOpenUrlW (connect, TLS, request, response headers) does not look at the cancel flag and waits up to the
+            //   timeouts; closing its session from the cancelling thread makes it return, as Microsoft's advice for connect timeouts
+            //   does. Only that call is covered: the reads below stop at the flag. After a close neither handle is closed again here.
+            const std::wstring url = Utf8ToWide(address);
+            if (progress && progress->Cancelled())
+                return Status::Fail(code, "cancelled");
+            std::atomic<bool> aborted{ false };
+            if (progress)
+                progress->OnCancel([&aborted, &session] {
+                    aborted = true;
+                    ::InternetCloseHandle(session.Handle);
+                });
+            Internet request{ ::InternetOpenUrlW(session.Handle, url.c_str(), headers.c_str(), static_cast<DWORD>(headers.size()), flags, 0) };
+            if (progress)
+                progress->OnCancel({});
+            if (aborted)
+            {
+                session.Handle = request.Handle = nullptr;
+                return Status::Fail(code, "cancelled");
+            }
             if (!request.Handle)
             {
                 const DWORD error = ::GetLastError();
@@ -383,11 +402,11 @@ namespace Manifold::Updates
         return FetchFile(address, out, limit, code);
     }
 
-    Status FetchLatest(Release& out)
+    Status FetchLatest(Release& out, WorkProgress* progress)
     {
         std::vector<std::uint8_t> body;
         const std::string feed = FeedAddress();
-        if (Status fetched = Fetch(feed, body, nullptr, 4 * 1024 * 1024); !fetched)
+        if (Status fetched = Fetch(feed, body, progress, 4 * 1024 * 1024); !fetched)
             return fetched;
         std::string error;
         std::optional<Release> release = ParseRelease(std::string_view(reinterpret_cast<const char*>(body.data()), body.size()), &error);

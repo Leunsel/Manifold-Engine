@@ -24,11 +24,16 @@ namespace Manifold
         std::int64_t Done() const { return m_done.load(); }
         std::int64_t Total() const { return m_total.load(); }
         double Fraction() const;
-        void Cancel() { m_cancel = true; }
+        void Cancel();
         bool Cancelled() const { return m_cancel.load(); }
+        // ∑ For work blocked in a call the flag cannot reach (a WinINet request): Cancel runs the hook once, on the cancelling
+        //   thread, or at once when the work was cancelled already. An empty hook takes it off and waits for a running one.
+        void OnCancel(std::function<void()> hook);
 
     private:
         mutable std::mutex m_lock;
+        std::mutex m_hookLock;
+        std::function<void()> m_onCancel;
         std::string m_text;
         std::atomic<std::int64_t> m_done{ 0 };
         std::atomic<std::int64_t> m_total{ 0 };

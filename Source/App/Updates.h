@@ -76,7 +76,7 @@ namespace Manifold::Updates
     std::string FeedAddress();
     // https:// through WinINet, anything else as a local file. Cancels when the progress does.
     Status Fetch(const std::string& address, std::vector<std::uint8_t>& out, WorkProgress* progress, std::uint64_t limit, ErrorCode code = ErrorCode::UpdateCheckFailed);
-    Status FetchLatest(Release& out);
+    Status FetchLatest(Release& out, WorkProgress* progress = nullptr);
     std::string Sha256Hex(std::span<const std::uint8_t> data);
 
     struct File

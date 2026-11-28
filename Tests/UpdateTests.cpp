@@ -1,6 +1,7 @@
 #include "TestKit.h"
 
 #include "App/Updates.h"
+#include "Core/BackgroundWork.h"
 #include "Core/Deflate.h"
 #include "Core/Paths.h"
 #include "Core/Text.h"
@@ -9,6 +10,7 @@
 
 #include <windows.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -290,6 +292,37 @@ namespace Manifold::Tests
             CHECK_MSG(ReadText(second / "autorun/modules/a.lua") == "stock 1.1.0", "the second install did not keep the text it replaced: " + ReadText(second / "autorun/modules/a.lua"));
         }
 
+        // #14 (O4): quitting while the update check waits for a connect that never answers returns at once, not after WinINet's
+        // 20 s timeout. 10.255.255.1 is not routed, so the connect hangs where packets are dropped and fails at once elsewhere.
+        void CheckStopsAtOnce()
+        {
+            ::SetEnvironmentVariableW(L"MANIFOLD_UPDATE_FEED", L"https://10.255.255.1/feed");
+            BackgroundWork work;
+            std::atomic<bool> started{ false };
+            std::atomic<bool> finished{ false };
+            Status fetched;
+            work.Start({ .Title = "Checking for updates", .Group = "update-check", .Cancellable = false, .Quiet = true }, [&](WorkProgress& progress) -> BackgroundWork::Finish
+                {
+                    started = true;
+                    Updates::Release release;
+                    fetched = Updates::FetchLatest(release, &progress);
+                    finished = true;
+                    return [] {};
+                });
+            while (!started)
+                ::Sleep(1);
+            ::Sleep(200);
+            const bool waiting = !finished;
+            const auto stop = std::chrono::steady_clock::now();
+            work.Stop();
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - stop).count();
+            if (waiting)
+                CHECK_MSG(seconds < 1.0, Format("Stop() during the update check took %.1f s; the check ended with: %s", seconds, fetched.Text.c_str()));
+            else
+                Skip("the connect to a non-routed address failed at once here (" + fetched.Text + "), so quitting during a hanging check cannot be shown");
+            ::SetEnvironmentVariableW(L"MANIFOLD_UPDATE_FEED", nullptr);
+        }
+
         void Rollback(const std::filesystem::path& root)
         {
             const std::filesystem::path folder = root / "rollback";
@@ -358,6 +391,7 @@ namespace Manifold::Tests
         Unpacking();
         Install(root);
         SecondInstallKeepsBackup(root);
+        CheckStopsAtOnce();
         Rollback(root);
         LeftoversAfterFailure(root);
         Blocker(root);

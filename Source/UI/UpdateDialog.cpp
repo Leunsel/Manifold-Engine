@@ -97,10 +97,10 @@ namespace Manifold::UI
         m_checking = true;
         std::weak_ptr<int> alive = m_alive;
         m_engine.Work().Start({ .Title = "Checking for updates", .Group = kCheckGroup, .Cancellable = false, .Quiet = true },
-            [this, alive, manual](WorkProgress&) -> BackgroundWork::Finish
+            [this, alive, manual](WorkProgress& progress) -> BackgroundWork::Finish
             {
                 Updates::Release release;
-                Status status = Updates::FetchLatest(release);
+                Status status = Updates::FetchLatest(release, &progress);
                 return [this, alive, manual, status = std::move(status), release = std::move(release)]()
                     {
                         if (alive.expired())
