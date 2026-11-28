@@ -326,7 +326,7 @@ namespace Manifold::UI
         switch (action)
         {
         case Diagnostics::Action::None: break;
-        case Diagnostics::Action::RestartElevated: m_workspace.Window().RestartElevated(); break;
+        case Diagnostics::Action::RestartElevated: m_workspace.RequestQuit({}, true); break;
         case Diagnostics::Action::OpenCrashFolder: OpenFolder(Paths::CrashFolder()); break;
         case Diagnostics::Action::OpenSettings: m_workspace.OpenSettings(); break;
         case Diagnostics::Action::OpenLog: m_workspace.OpenLog(); break;

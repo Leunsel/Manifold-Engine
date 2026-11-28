@@ -52,7 +52,7 @@ namespace Manifold
         float CornerRadius() const override { return m_host.CornerRadius(); }
         void* NativeWindow() const override { return m_host.Window(); }
         void* Device() const override { return m_host.Device(); }
-        void RestartElevated() override;
+        bool RestartElevated() override;
         void RestartAfterUpdate(const std::string& from) override;
         void Restyle() override;
 

@@ -507,7 +507,7 @@ namespace Manifold
         return program;
     }
 
-    void Application::RestartElevated()
+    bool Application::RestartElevated()
     {
         const std::wstring program = ProgramPath();
         const std::wstring parameters = RestartArguments();
@@ -518,6 +518,7 @@ namespace Manifold
             m_running = false;
         else
             m_engine->Notify(LogLevel::Warning, "The program was not restarted with administrator rights.");
+        return result > 32;
     }
 
     // ∑ The new program starts only at the very end of Run, after the settings,

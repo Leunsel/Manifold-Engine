@@ -143,7 +143,7 @@ namespace Manifold::UI
             ImGui::SameLine();
             ImGui::SetCursorScreenPos(ImVec2(at.x + width - button - Px(3.0f), at.y + Px(3.0f)));
             if (ImGui::Button(restart))
-                m_workspace.Window().RestartElevated();
+                m_workspace.RequestQuit({}, true);
             ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + height + style.ItemSpacing.y));
         }
 

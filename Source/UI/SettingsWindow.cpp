@@ -1078,7 +1078,7 @@ namespace Manifold::UI
             if (elevated)
                 RightText(ICON_FA_SHIELD_ALT "  Administrator", button, ManifoldTheme::Accent);
             else if (ImGui::Button(ICON_FA_SHIELD_ALT "  Restart as Administrator", ImVec2(button, 0.0f)))
-                m_workspace.Window().RestartElevated();
+                m_workspace.RequestQuit({}, true);
             list.EndRow();
         }
         const float folder = std::round(Px(130.0f));

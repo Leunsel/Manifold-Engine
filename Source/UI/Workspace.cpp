@@ -1378,9 +1378,10 @@ namespace Manifold::UI
             clear();
     }
 
-    void Workspace::RequestQuit(std::string restartFrom)
+    void Workspace::RequestQuit(std::string restartFrom, bool elevated)
     {
         m_restartFrom = std::move(restartFrom);
+        m_restartElevated = elevated;
         if (UnsavedTable())
         {
             Confirm("Quit", "The table has changes that are not saved. Quit anyway?", [this]() { QuitAfterTable(); }, "Quit");
@@ -1440,7 +1441,9 @@ namespace Manifold::UI
     {
         m_engine.Debugger().Detach();
         m_quitConfirmed = true;
-        if (!m_restartFrom.empty())
+        if (m_restartElevated)
+            m_quitConfirmed = m_shell.RestartElevated();
+        else if (!m_restartFrom.empty())
             m_shell.RestartAfterUpdate(m_restartFrom);
         else
             m_shell.Close();
@@ -1791,7 +1794,7 @@ namespace Manifold::UI
         {
             ImGui::SameLine();
             if (ImGui::SmallButton("Restart as Administrator"))
-                m_shell.RestartElevated();
+                RequestQuit({}, true);
         }
     }
 

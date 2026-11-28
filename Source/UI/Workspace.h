@@ -30,7 +30,8 @@ namespace Manifold::UI
         virtual float CornerRadius() const = 0;
         virtual void* NativeWindow() const = 0;
         virtual void* Device() const = 0;
-        virtual void RestartElevated() = 0;
+        // false when the program was not started again, for example when the user said no to the elevation prompt
+        virtual bool RestartElevated() = 0;
         // closes like Close and starts the program again once everything is saved
         virtual void RestartAfterUpdate(const std::string& from) = 0;
         virtual void Restyle() = 0;
@@ -222,7 +223,8 @@ namespace Manifold::UI
         void OpenBackupFolder();
         void NewTable();
         // restartFrom: the version an update replaced; the program starts again after the quit
-        void RequestQuit(std::string restartFrom = {});
+        // elevated: the program starts again with administrator rights after the quit
+        void RequestQuit(std::string restartFrom = {}, bool elevated = false);
         static std::string WithoutCodes(std::string_view text);
         void TurnOffEverything();
         bool QuitConfirmed() const { return m_quitConfirmed; }
@@ -279,6 +281,7 @@ namespace Manifold::UI
         std::unique_ptr<CommandPalette> m_palette;
         std::unique_ptr<UpdateDialog> m_updates;
         std::string m_restartFrom;
+        bool m_restartElevated = false;
         std::unique_ptr<PointerScanWindow> m_pointerScan;
         std::unique_ptr<ShortcutsWindow> m_shortcuts;
         std::unique_ptr<TemplateManager> m_templateManager;

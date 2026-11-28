@@ -7,6 +7,7 @@
 #include "Core/Text.h"
 #include "Layout/Layout.h"
 #include "Generated/IconsFontAwesome5.h"
+#include "Target/Process.h"
 #include "UI/UpdateDialog.h"
 
 #include <windows.h>
@@ -15,6 +16,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -40,12 +42,17 @@ namespace Manifold::Tests
             float CornerRadius() const override { return 0.0f; }
             void* NativeWindow() const override { return nullptr; }
             void* Device() const override { return nullptr; }
-            void RestartElevated() override { ++ElevatedRestarts; }
+            bool RestartElevated() override
+            {
+                ++ElevatedRestarts;
+                return ElevatedResult;
+            }
             void RestartAfterUpdate(const std::string&) override { ++UpdateRestarts; }
             void Restyle() override {}
 
             int Closes = 0;
             int ElevatedRestarts = 0;
+            bool ElevatedResult = true;
             int UpdateRestarts = 0;
         };
 
@@ -361,6 +368,47 @@ namespace Manifold::Tests
             return false;
         }
 
+        // O6: Restart as Administrator with a table that has changes that are not saved asks first, as closing does.
+        void RestartElevatedAsksFirst()
+        {
+            if (Target::IsElevated())
+            {
+                std::printf("  skipped: the tests run as administrator, so About shows no Restart as Administrator\n");
+                return;
+            }
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            CHECK(engine.LoadTable(WriteGroups("restart.CT", "r"), false).Ok());
+            engine.Table().Touch();
+            frames.Frames(workspace, 3);
+            workspace.OpenAbout();
+            frames.Frames(workspace, 3);
+            CHECK_MSG(frames.Activate(workspace, "About##workspace", "Restart as Administrator"), "no About dialog");
+            frames.Frames(workspace, 2);
+            CHECK_MSG(shell.ElevatedRestarts == 0, "Restart as Administrator restarted at once with a table that has changes that are not saved");
+            CHECK_MSG(frames.Activate(workspace, "Confirm##workspace", "Quit"), "Restart as Administrator did not ask about the changes that are not saved");
+            frames.Frames(workspace, 2);
+            CHECK_MSG(shell.ElevatedRestarts == 1 && shell.Closes == 0, "after the answer the program did not restart as administrator: " +
+                std::to_string(shell.ElevatedRestarts) + " restarts, " + std::to_string(shell.Closes) + " closes");
+
+            // No to the elevation prompt: the program keeps running, and closing it later still asks about the changes.
+            FakeShell refused;
+            refused.ElevatedResult = false;
+            Workspace declined(engine, refused);
+            engine.Table().Touch();
+            frames.Frames(declined, 3);
+            declined.OpenAbout();
+            frames.Frames(declined, 3);
+            CHECK(frames.Activate(declined, "About##workspace", "Restart as Administrator"));
+            frames.Frames(declined, 2);
+            CHECK(frames.Activate(declined, "Confirm##workspace", "Quit"));
+            frames.Frames(declined, 2);
+            CHECK_MSG(refused.ElevatedRestarts == 1 && !declined.QuitConfirmed(), "after a refused restart the quit counts as confirmed, so closing would not ask again");
+        }
+
         // U4: a manual check that finds a newer version while the update dialog is already open must leave it open and taking
         // input (a second Show on an open dialog).
         void UpdateDialogShownTwice()
@@ -433,6 +481,7 @@ namespace Manifold::Tests
             DeleteConfirmAfterDrop();
             EditorAfterTableReplaced();
             AddToTableAfterNewTable();
+            RestartElevatedAsksFirst();
             UpdateDialogShownTwice();
             RecordEditorAfterTableReplaced();
             return Totals().Failures - before;

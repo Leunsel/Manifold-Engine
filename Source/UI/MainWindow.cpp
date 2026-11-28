@@ -659,7 +659,7 @@ namespace Manifold::UI
             if (engine.Options().LayoutChecks)
                 Item(ICON_FA_RULER_COMBINED "  Layout Problems", Command::OpenLayoutProblems);
             if (!Target::IsElevated() && ImGui::MenuItem(ICON_FA_SHIELD_ALT "  Restart as Administrator"))
-                workspace.Window().RestartElevated();
+                workspace.RequestQuit({}, true);
             ImGui::Separator();
             if (const auto& available = workspace.Updates().Available())
             {
