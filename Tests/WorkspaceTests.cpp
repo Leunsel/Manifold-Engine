@@ -450,6 +450,56 @@ namespace Manifold::Tests
             ::SetEnvironmentVariableW(L"MANIFOLD_UPDATE_FEED", nullptr);
         }
 
+        volatile std::int32_t g_undoFirst = 10;
+        volatile std::int32_t g_undoSecond = 55;
+
+        // U2: Undo Last Value Change remembers record IDs and old values; after another table is loaded, Ctrl+Z must not write
+        // them into the records of the same IDs in the new table.
+        void ValueUndoAfterTableReplaced()
+        {
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            const auto address = [](volatile std::int32_t* value) { return Format("%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(value))); };
+            // the dialog starts with the value it shows; the memory changes behind it, so Enter writes the old one and undo keeps the new
+            const auto changeBack = [&](volatile std::int32_t& value, std::int32_t meanwhile) {
+                frames.Frames(workspace, 3);
+                frames.Key(workspace, ImGuiKey_Enter, "##addresslist");
+                frames.Frames(workspace, 2);
+                value = meanwhile;
+                engine.RefreshValues(true);
+                frames.Frames(workspace, 2);
+                frames.Key(workspace, ImGuiKey_Enter);
+                frames.Frames(workspace, 3);
+            };
+            g_undoFirst = 10;
+            Table::MemoryRecord& first = engine.Table().AddValue("first", address(&g_undoFirst), Scan::ValueType::FourBytes);
+            const int id = first.Id;
+            engine.Table().Select(id, false);
+            changeBack(g_undoFirst, 30);
+            CHECK_MSG(g_undoFirst == 10, "the Change Value dialog did not write: " + std::to_string(g_undoFirst));
+            frames.Press(workspace, "##addresslist", ImGuiKey_Z, ImGuiMod_Ctrl);
+            frames.Frames(workspace, 3);
+            CHECK_MSG(g_undoFirst == 30, "Ctrl+Z did not undo the value change in the same table: " + std::to_string(g_undoFirst));
+
+            changeBack(g_undoFirst, 40);
+            const std::int32_t firstBefore = g_undoFirst;
+            engine.NewTable();
+            g_undoSecond = 55;
+            Table::MemoryRecord& second = engine.Table().AddValue("second", address(&g_undoSecond), Scan::ValueType::FourBytes);
+            CHECK_EQ(second.Id, id);
+            engine.Table().Select(second.Id, false);
+            frames.Frames(workspace, 3);
+            frames.Press(workspace, "##addresslist", ImGuiKey_Z, ImGuiMod_Ctrl);
+            frames.Frames(workspace, 3);
+            CHECK_MSG(g_undoSecond == 55, "Ctrl+Z after another table wrote the old table's value into the new one: " + std::to_string(g_undoSecond));
+            CHECK_MSG(g_undoFirst == firstBefore, "Ctrl+Z after another table wrote into the old table's address");
+            engine.NewTable();
+        }
+
         // The record editor opened on record 5 of one table, then another table loaded: Apply must not write into record 5 of
         // the new table.
         void RecordEditorAfterTableReplaced()
@@ -483,6 +533,7 @@ namespace Manifold::Tests
             AddToTableAfterNewTable();
             RestartElevatedAsksFirst();
             UpdateDialogShownTwice();
+            ValueUndoAfterTableReplaced();
             RecordEditorAfterTableReplaced();
             return Totals().Failures - before;
         }

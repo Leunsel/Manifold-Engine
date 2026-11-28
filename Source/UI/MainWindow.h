@@ -112,6 +112,7 @@ namespace Manifold::UI
         double m_chipConnectedAt = -1.0;
         std::uint32_t m_chipProcess = 0;
         std::vector<ValueUndo> m_valueUndo;
+        std::uint64_t m_valueUndoTable = 0;  // the table the IDs in m_valueUndo belong to
         struct ResultTarget
         {
             std::uint64_t Address = 0;

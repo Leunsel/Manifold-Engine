@@ -2391,14 +2391,18 @@ namespace Manifold::UI
                 undo.push_back({ id, before });
         }
         if (!undo.empty())
+        {
             m_valueUndo = std::move(undo);
+            m_valueUndoTable = list.Identity();
+        }
         m_engine.RefreshValues(true);
     }
 
     void MainWindow::UndoValueChange()
     {
-        if (m_valueUndo.empty())
+        if (m_valueUndo.empty() || m_valueUndoTable != m_engine.Table().Identity())
         {
+            m_valueUndo.clear();
             m_engine.Notify(LogLevel::Info, "There is no value change to undo.");
             return;
         }
