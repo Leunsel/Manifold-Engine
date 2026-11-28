@@ -98,10 +98,7 @@ namespace Manifold::Tests
                 list.Add(std::move(record));
             StructureStore structures;
             for (auto& structure : loaded.Structures)
-            {
-                if (!structures.Find(structure->Name))
-                    structures.Items.push_back(std::move(structure));
-            }
+                structures.Items.push_back(std::move(structure));
             return WriteTable(list, structures, loaded.Symbols);
         }
 

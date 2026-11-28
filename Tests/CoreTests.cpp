@@ -1965,6 +1965,48 @@ hostileRan = true
         CHECK(engine.LoadTable(folder / L"Second.CT", false).Ok() && !engine.Table().Dirty());
     }
 
+    // A Cheat Engine table may hold several structures of one name (a real one has three different "PlayerDI"): loading keeps
+    // them all, so a save writes them back; a merge still adds no second copy of a structure the table has already.
+    void DuplicateStructureNamesKept()
+    {
+        std::error_code ignored;
+        const std::filesystem::path folder = Paths::DataFolder() / L"duplicate-structures";
+        std::filesystem::create_directories(folder, ignored);
+        const std::filesystem::path path = folder / L"Duplicates.CT";
+        const std::filesystem::path saved = folder / L"Saved.CT";
+        {
+            std::ofstream file(path, std::ios::binary | std::ios::trunc);
+            file << "<CheatTable><Structures StructVersion=\"2\">";
+            for (const char* field : { "health", "stamina", "ammo" })
+                file << "<Structure Name=\"PlayerDI\"><Elements><Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"" << field << "\"/></Elements></Structure>";
+            file << "</Structures></CheatTable>";
+        }
+        Settings settings;
+        Engine engine(settings);
+        const auto count = [](const std::filesystem::path& file, const std::string& text) {
+            std::ifstream in(file, std::ios::binary);
+            const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::size_t found = 0;
+            for (std::size_t at = content.find(text); at != std::string::npos; at = content.find(text, at + 1))
+                ++found;
+            return found;
+        };
+        CHECK(engine.LoadTable(path, false).Ok());
+        CHECK(engine.SaveTable(saved).Ok());
+        CHECK_MSG(count(saved, "Name=\"PlayerDI\"") == 3, "structures of one name after a load and a save: " + std::to_string(count(saved, "Name=\"PlayerDI\"")));
+        for (const char* field : { "\"health\"", "\"stamina\"", "\"ammo\"" })
+            CHECK_MSG(count(saved, field) == 1, std::string("the PlayerDI with the field ") + field + " is not in the saved table once");
+        CHECK(engine.LoadTable(path, true).Ok());
+        CHECK(engine.SaveTable(saved).Ok());
+        CHECK_MSG(count(saved, "Name=\"PlayerDI\"") == 3, "a merge of the same table added structures it has already: " + std::to_string(count(saved, "Name=\"PlayerDI\"")));
+        engine.NewTable();
+        engine.Table().AddValue("Kept", "game.exe+10", Scan::ValueType::FourBytes);
+        CHECK(engine.LoadTable(path, true).Ok());
+        CHECK(engine.SaveTable(saved).Ok());
+        CHECK_MSG(count(saved, "Name=\"PlayerDI\"") == 3, "a merge into a table without them kept structures of one name: " + std::to_string(count(saved, "Name=\"PlayerDI\"")));
+        engine.NewTable();
+    }
+
     void TableSaves()
     {
         std::error_code ignored;
@@ -2492,6 +2534,7 @@ hostileRan = true
         SessionBackupContent();
         TableSaves();
         MergeKeepsChanges();
+        DuplicateStructureNamesKept();
         DiagnosticsInfo();
         CreditsList();
         return Totals().Failures - before;

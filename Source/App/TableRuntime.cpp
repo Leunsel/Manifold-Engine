@@ -710,9 +710,14 @@ namespace Manifold
             };
         for (auto& record : m_table.Roots())
             fix(*record);
+        // ∑ A table may hold several structures of one name, as Cheat Engine allows: only a merge leaves out the names the table
+        //   had before it, not the file's own repeats.
+        const std::size_t before = m_structures.Items.size();
         for (auto& structure : loaded.Structures)
         {
-            if (!m_structures.Find(structure->Name))
+            const auto had = std::any_of(m_structures.Items.begin(), m_structures.Items.begin() + static_cast<std::ptrdiff_t>(before),
+                [&](const auto& item) { return EqualsNoCase(item->Name, structure->Name); });
+            if (!had)
                 m_structures.Items.push_back(std::move(structure));
         }
         ++m_structures.Generation;
