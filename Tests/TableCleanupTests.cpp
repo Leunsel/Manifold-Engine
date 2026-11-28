@@ -179,12 +179,36 @@ namespace Manifold::Tests
                   partly.DisasmNotes.size() == 2 && !partly.Comments.empty());
         }
 
+        // A global structure that only a Cheat Engine local child structure points to (ChildStruct inside the nested <Structure>)
+        // is in use: the local is kept in the table and would point at nothing.
+        void CheckLocalChildReferences()
+        {
+            const std::string text = "<CheatTable><Structures StructVersion=\"2\">"
+                "<Structure Name=\"Player\"><Elements>"
+                "<Element Offset=\"8\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\">"
+                "<Structure Name=\"Weapon\"><Elements>"
+                "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"ammo\" ChildStruct=\"AmmoBox\"/>"
+                "</Elements></Structure></Element></Elements></Structure>"
+                "<Structure Name=\"AmmoBox\"><Elements><Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"count\"/></Elements></Structure>"
+                "<Structure Name=\"Spare\"><Elements><Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"x\"/></Elements></Structure>"
+                "</Structures></CheatTable>";
+            LoadedTable loaded;
+            CHECK(ParseTable(text, loaded).Ok());
+            const CleanupPlan plan = PlanCleanup(loaded, text.size());
+            std::string keys;
+            for (const CleanupItem& item : plan.Items)
+                keys += item.Key + " ";
+            CHECK_MSG(!HasKey(plan, "structure:AmmoBox"), "a structure a local child points to is offered for removal: " + keys);
+            CHECK_MSG(HasKey(plan, "structure:Spare"), "the control structure nothing points to is not offered: " + keys);
+        }
+
         int RunTableCleanupTests()
         {
             const int before = Totals().Failures;
             CheckNames();
             CheckStrip();
             CheckPlan();
+            CheckLocalChildReferences();
             return Totals().Failures - before;
         }
 

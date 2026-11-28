@@ -185,6 +185,11 @@ namespace Manifold::Table
                     text += '\n';
                     text += field.CustomType;
                     text += '\n';
+                    for (const std::string& local : field.LocalStructures)
+                    {
+                        text += local;
+                        text += '\n';
+                    }
                 }
             }
             for (const std::string& xml : table.ExtraXml)

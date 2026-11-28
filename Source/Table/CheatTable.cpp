@@ -405,7 +405,7 @@ namespace Manifold::Table
             }
         }
 
-        std::unique_ptr<StructDefinition> ReadStructure(const Xml::Node& node, std::size_t& room)
+        std::unique_ptr<StructDefinition> ReadStructure(const Xml::Node& node, std::size_t& room, bool keepLocals = false)
         {
             auto definition = std::make_unique<StructDefinition>();
             definition->Name = node.Attribute("Name").value_or("Structure");
@@ -413,12 +413,17 @@ namespace Manifold::Table
             if (!elements)
                 return definition;
             for (const Xml::Node* element : elements->ChildrenNamed("Element"))
+            {
+                const std::size_t first = definition->Fields.size();
                 AddElement(definition->Fields, *element, room);
+                for (const Xml::Node* local : keepLocals ? element->ChildrenNamed("Structure") : std::vector<const Xml::Node*>{})
+                    definition->Fields[first].LocalStructures.push_back(Xml::Write(*local, false));
+            }
             definition->Sort();
             return definition;
         }
 
-        Xml::Node& WriteElement(Xml::Node& elements, const StructField& field)
+        Xml::Node& WriteElement(Xml::Node& elements, const StructField& field, bool withLocals = false)
         {
             Xml::Node& element = elements.Add("Element");
             element.SetAttribute("Offset", std::to_string(field.Offset));
@@ -445,6 +450,11 @@ namespace Manifold::Table
                 element.SetAttribute("BackgroundColor", field.BackgroundColor);
             if (!field.ExpandChangesAddress.empty())
                 element.SetAttribute("ExpandChangesAddress", field.ExpandChangesAddress);
+            for (const std::string& local : withLocals ? field.LocalStructures : std::vector<std::string>{})
+            {
+                if (Xml::ParseResult parsed = Xml::Parse(local); parsed.Root)
+                    element.Children.push_back(std::move(parsed.Root));
+            }
             return element;
         }
     }
@@ -492,7 +502,7 @@ namespace Manifold::Table
         {
             std::size_t room = kMaxTableRunFields;
             for (const Xml::Node* structure : structures->ChildrenNamed("Structure"))
-                table.Structures.push_back(ReadStructure(*structure, room));
+                table.Structures.push_back(ReadStructure(*structure, room, true));
         }
         table.LuaScript = root.ChildText("LuaScript");
         table.Comments = root.ChildText("Comments");
@@ -633,7 +643,7 @@ namespace Manifold::Table
                 structure.SetAttribute("AutoCreateStructsize", "4096");
                 Xml::Node& elements = structure.Add("Elements");
                 for (const StructField& field : definition->Fields)
-                    WriteElement(elements, field);
+                    WriteElement(elements, field, true);
             }
         }
         if (!list.Files.empty())

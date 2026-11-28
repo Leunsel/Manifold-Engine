@@ -42,6 +42,9 @@ namespace Manifold::Table
         std::string ChildStructStart;
         std::string BackgroundColor;
         std::string ExpandChangesAddress;
+        // ∑ Cheat Engine's local child structures, nested in this element in a table file: kept as written so a save does not lose
+        //   them; Manifold does not show them.
+        std::vector<std::string> LocalStructures;
 
         bool operator==(const StructField&) const = default;
     };

@@ -399,6 +399,52 @@ namespace Manifold::Tests
             return Table::WriteTable(list, structures, loaded.Symbols);
         }
 
+        // #12 (O2): a local child structure, which CE nests inside its pointer element without ChildStruct, is written back inside
+        // that element, once, also after a second save; the global structure list stays as it was.
+        void LocalChildStructuresKept()
+        {
+            const std::string input = "<CheatTable><Structures StructVersion=\"2\">"
+                "<Structure Name=\"Player\"><Elements>"
+                "<Element Offset=\"8\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\" DisplayMethod=\"unsigned integer\">"
+                "<Structure Name=\"Weapon\" AutoCreate=\"1\"><Elements>"
+                "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"Ammo\" DisplayMethod=\"unsigned integer\"/>"
+                "</Elements></Structure></Element>"
+                "<Element Offset=\"16\" Vartype=\"Pointer\" Bytesize=\"8\" RLECount=\"3\" Description=\"slot\" DisplayMethod=\"unsigned integer\">"
+                "<Structure Name=\"Slot\"><Elements><Element Offset=\"0\" Vartype=\"Float\" Bytesize=\"4\" Description=\"Charge\"/></Elements></Structure>"
+                "</Element></Elements></Structure></Structures></CheatTable>";
+            Table::LoadedTable loaded;
+            CHECK(Table::ParseTable(input, loaded).Ok());
+            CHECK_EQ(loaded.Structures.size(), 1u);
+            const std::string saved = Resave(loaded);
+            Table::LoadedTable again;
+            CHECK(Table::ParseTable(saved, again).Ok());
+            const std::string savedAgain = Resave(again);
+            for (const std::string* text : { &saved, &savedAgain })
+            {
+                const Xml::ParseResult parsed = Xml::Parse(*text);
+                const Xml::Node* structures = parsed.Root ? parsed.Root->Child("Structures") : nullptr;
+                const Xml::Node* player = structures ? structures->Child("Structure") : nullptr;
+                const Xml::Node* elements = player ? player->Child("Elements") : nullptr;
+                std::vector<const Xml::Node*> locals;
+                if (elements)
+                {
+                    for (const Xml::Node* element : elements->ChildrenNamed("Element"))
+                    {
+                        for (const Xml::Node* local : element->ChildrenNamed("Structure"))
+                            locals.push_back(local);
+                    }
+                }
+                CHECK_MSG(locals.size() == 2, "#12: local child structures inside their elements after a save: " + std::to_string(locals.size()));
+                CHECK_MSG(locals.size() == 2 && locals[0]->Attribute("Name").value_or("") == "Weapon" && Xml::Write(*locals[0], false).find("Ammo") != std::string::npos,
+                    "#12: the local child Weapon with its field Ammo is not back in the weapon element");
+                std::size_t charges = 0;
+                for (std::size_t at = text->find("Charge"); at != std::string::npos; at = text->find("Charge", at + 1))
+                    ++charges;
+                CHECK_MSG(charges == 1, "#12: the local child of a field with RLECount was written " + std::to_string(charges) + " times");
+            }
+            CHECK_EQ(again.Structures.size(), 1u);
+        }
+
         // #10: CE's code list (<CheatCodes>) survives a load and a save, and every section the reader takes as its own is written
         // back, so no other known section can vanish the same way.
         void TableSectionsKept()
@@ -2419,6 +2465,7 @@ hostileRan = true
         XmlParsing();
         TableRoundTrip();
         TableSectionsKept();
+        LocalChildStructuresKept();
         TableDisassemblerComments();
         TableStructureCustomType();
         TableStructureElementAttributes();
