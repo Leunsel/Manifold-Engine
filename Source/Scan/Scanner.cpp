@@ -51,6 +51,8 @@ namespace Manifold::Scan
             int File = 0;
             std::uint64_t Offset = 0;
             std::uint64_t Positions = 0;
+            std::uint64_t Full = 0;  // the positions every type fits at; behind them, at a region's end, only the shorter types do
+            std::uint64_t Entries = 0;
             std::uint64_t Before = 0;
         };
 
@@ -696,7 +698,7 @@ namespace Manifold::Scan
 
         template <class Write>
         bool ScanTypes(const TypedMatchers& typed, const std::vector<ValueType>& types, const std::uint8_t* now, const std::uint8_t* previous, const std::uint8_t* first,
-            std::size_t begin, std::size_t end, std::size_t stride, std::vector<std::vector<std::uint32_t>>& hits, Write& write)
+            std::size_t begin, std::size_t end, std::size_t valid, std::size_t stride, std::vector<std::vector<std::uint32_t>>& hits, Write& write)
         {
             const std::size_t count = std::min(types.size(), kTypeSlots);
             if (hits.size() < count)
@@ -712,7 +714,8 @@ namespace Manifold::Scan
                     list.push_back(static_cast<std::uint32_t>(offset));
                     return true;
                 };
-                matcher->Scan(now, previous, first, begin, end, stride, collect);
+                const std::size_t size = static_cast<std::size_t>(matcher->Size());
+                matcher->Scan(now, previous, first, begin, std::min(end, valid >= size ? valid - size + 1 : 0), stride, collect);
             }
             std::array<std::size_t, kTypeSlots> at{};
             for (;;)
@@ -851,13 +854,36 @@ namespace Manifold::Scan
                     return false;
                 --found;
                 const std::uint64_t entry = index - found->Before;
-                const std::uint64_t position = entry / Multiplicity();
+                std::uint64_t position = entry / Multiplicity();
                 if (Kind == ScanKind::All && !AllList.empty())
                     out.Type = AllList[static_cast<std::size_t>(entry % Multiplicity())];
+                if (entry >= found->Full * Multiplicity() && Kind == ScanKind::All)
+                {
+                    std::uint64_t left = entry - found->Full * Multiplicity();
+                    bool placed = false;
+                    for (position = found->Full; position < found->Positions && !placed; ++position)
+                    {
+                        for (ValueType type : AllList)
+                        {
+                            if (position * static_cast<std::uint64_t>(Alignment) + static_cast<std::uint64_t>(Scan::ValueSize(type, Format)) > found->Size)
+                                continue;
+                            if (left-- == 0)
+                            {
+                                out.Type = type;
+                                placed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!placed)
+                        return false;
+                    --position;
+                }
                 const std::uint64_t offset = position * static_cast<std::uint64_t>(Alignment);
                 out.Address = found->Base + offset;
-                out.Previous.resize(static_cast<std::size_t>(ValueSize));
-                if (!Files[static_cast<std::size_t>(found->File)]->ReadAt(found->Offset + offset, out.Previous.data(), out.Previous.size()))
+                out.Previous.assign(static_cast<std::size_t>(ValueSize), 0);
+                const std::size_t present = static_cast<std::size_t>(std::min<std::uint64_t>(static_cast<std::uint64_t>(ValueSize), found->Size - std::min(found->Size, offset)));
+                if (!Files[static_cast<std::size_t>(found->File)]->ReadAt(found->Offset + offset, out.Previous.data(), present))
                     return false;
                 Fit(out.Previous, out.Type);
                 out.First = out.Previous;
@@ -916,7 +942,7 @@ namespace Manifold::Scan
             const std::uint8_t* Find(std::uint64_t address, ValueType type)
             {
                 if (m_saved.IsSnapshot)
-                    return FromSnapshot(address);
+                    return FromSnapshot(address, m_saved.Kind == ScanKind::All ? Scan::ValueSize(type, m_saved.Format) : m_saved.ValueSize);
                 if (m_saved.Count == 0)
                     return nullptr;
                 const std::uint8_t tag = m_saved.TagBytes() ? static_cast<std::uint8_t>(type) : 0;
@@ -981,14 +1007,14 @@ namespace Manifold::Scan
             }
 
         private:
-            const std::uint8_t* FromSnapshot(std::uint64_t address)
+            const std::uint8_t* FromSnapshot(std::uint64_t address, int size)
             {
                 const auto& snapshots = m_saved.Snapshots;
                 auto found = std::upper_bound(snapshots.begin(), snapshots.end(), address, [](std::uint64_t value, const Snapshot& snapshot) { return value < snapshot.Base; });
                 if (found == snapshots.begin())
                     return nullptr;
                 --found;
-                if (address + static_cast<std::uint64_t>(m_saved.ValueSize) > found->Base + found->Size)
+                if (address + static_cast<std::uint64_t>(size) > found->Base + found->Size)
                     return nullptr;
                 const std::size_t index = static_cast<std::size_t>(found - snapshots.begin());
                 if (index != m_snapshot)
@@ -1420,6 +1446,13 @@ namespace Manifold::Scan
         const int alignment = result->Alignment;
         const std::size_t tagBytes = result->TagBytes();
         const ValueType singleType = result->Type;
+        // ∑ All keeps 8 bytes per record whatever the type, but a value of a smaller type may start in the last bytes of a region.
+        int positionSize = valueSize;
+        for (ValueType type : typed.Types)
+        {
+            if (const Matcher* each = typed.Find(type))
+                positionSize = std::min(positionSize, each->Size());
+        }
         const bool usesPrevious = CompareUsesPrevious(options.Mode);
         const bool againstFirst = options.Against == CompareTo::First && usesPrevious;
         const bool againstSaved = saved != nullptr && usesPrevious;
@@ -1501,6 +1534,8 @@ namespace Manifold::Scan
                             m_done += chunk.Size;
                             continue;
                         }
+                        if (mixed)
+                            std::memset(buffer.data() + readSize, 0, static_cast<std::size_t>(valueSize));
                         const std::size_t firstOffset = static_cast<std::size_t>((alignment - (chunk.Base % static_cast<std::uint64_t>(alignment))) % static_cast<std::uint64_t>(alignment));
                         if (snapshotMode)
                         {
@@ -1511,9 +1546,18 @@ namespace Manifold::Scan
                             snapshot.Size = readSize - skip;
                             snapshot.File = index;
                             snapshot.Offset = file.Size();
-                            const std::uint64_t usable = snapshot.Size >= static_cast<std::uint64_t>(valueSize) ? snapshot.Size - static_cast<std::uint64_t>(valueSize) : 0;
-                            const std::uint64_t positions = snapshot.Size >= static_cast<std::uint64_t>(valueSize) ? std::min<std::uint64_t>(chunk.Size - std::min<std::uint64_t>(chunk.Size, skip), usable + 1) : 0;
+                            const std::uint64_t usable = snapshot.Size >= static_cast<std::uint64_t>(positionSize) ? snapshot.Size - static_cast<std::uint64_t>(positionSize) : 0;
+                            const std::uint64_t positions = snapshot.Size >= static_cast<std::uint64_t>(positionSize) ? std::min<std::uint64_t>(chunk.Size - std::min<std::uint64_t>(chunk.Size, skip), usable + 1) : 0;
                             snapshot.Positions = positions == 0 ? 0 : (positions - 1) / static_cast<std::uint64_t>(alignment) + 1;
+                            const std::uint64_t whole = snapshot.Size >= static_cast<std::uint64_t>(valueSize)
+                                                            ? std::min<std::uint64_t>(positions, snapshot.Size - static_cast<std::uint64_t>(valueSize) + 1) : 0;
+                            snapshot.Full = whole == 0 ? 0 : (whole - 1) / static_cast<std::uint64_t>(alignment) + 1;
+                            snapshot.Entries = snapshot.Full * result->Multiplicity();
+                            for (std::uint64_t position = snapshot.Full; position < snapshot.Positions && mixed; ++position)
+                            {
+                                for (ValueType type : typed.Types)
+                                    snapshot.Entries += position * static_cast<std::uint64_t>(alignment) + static_cast<std::uint64_t>(Scan::ValueSize(type, result->Format)) <= snapshot.Size ? 1 : 0;
+                            }
                             if (!file.Append(buffer.data() + skip, static_cast<std::size_t>(snapshot.Size)))
                                 storeFailed = true;
                             localSnapshots.push_back(snapshot);
@@ -1529,13 +1573,13 @@ namespace Manifold::Scan
                         for (const auto& [from, to] : spans)
                         {
                             const std::size_t begin = from + static_cast<std::size_t>((alignment - ((chunk.Base + from) % static_cast<std::uint64_t>(alignment))) % static_cast<std::uint64_t>(alignment));
-                            const std::size_t limit = to >= static_cast<std::size_t>(valueSize)
-                                                          ? static_cast<std::size_t>(std::min<std::uint64_t>(chunk.Size, to - static_cast<std::size_t>(valueSize) + 1))
+                            const std::size_t limit = to >= static_cast<std::size_t>(positionSize)
+                                                          ? static_cast<std::size_t>(std::min<std::uint64_t>(chunk.Size, to - static_cast<std::size_t>(positionSize) + 1))
                                                           : 0;
                             if (mixed)
                             {
                                 auto emit = [&](std::uint32_t offset, ValueType type) { return write(chunk.Base + offset, type, data + offset, data + offset); };
-                                ScanTypes(typed, typed.Types, data, data, data, begin, limit, static_cast<std::size_t>(alignment), hits, emit);
+                                ScanTypes(typed, typed.Types, data, data, data, begin, limit, to, static_cast<std::size_t>(alignment), hits, emit);
                             }
                             else
                             {
@@ -1612,14 +1656,18 @@ namespace Manifold::Scan
                         if (fromSnapshot)
                         {
                             const Snapshot& snapshot = previous->Snapshots[item];
-                            input.resize(static_cast<std::size_t>(snapshot.Size));
-                            current.resize(static_cast<std::size_t>(snapshot.Size));
-                            if (!previous->Files[static_cast<std::size_t>(snapshot.File)]->ReadAt(snapshot.Offset, input.data(), input.size()))
+                            const std::size_t size = static_cast<std::size_t>(snapshot.Size);
+                            const std::size_t slack = mixed ? static_cast<std::size_t>(valueSize) : 0;
+                            input.resize(size + slack);
+                            current.resize(size + slack);
+                            std::fill(input.begin() + static_cast<std::ptrdiff_t>(size), input.end(), std::uint8_t{ 0 });
+                            std::fill(current.begin() + static_cast<std::ptrdiff_t>(size), current.end(), std::uint8_t{ 0 });
+                            if (!previous->Files[static_cast<std::size_t>(snapshot.File)]->ReadAt(snapshot.Offset, input.data(), size))
                             {
                                 m_done += snapshot.Size;
                                 continue;
                             }
-                            ReadSpans(*process, snapshot.Base, current.data(), current.size(), spans);
+                            ReadSpans(*process, snapshot.Base, current.data(), size, spans);
                             for (const auto& [from, to] : spans)
                             {
                                 const std::size_t begin = (from + static_cast<std::size_t>(alignment) - 1) / static_cast<std::size_t>(alignment) * static_cast<std::size_t>(alignment);
@@ -1628,7 +1676,7 @@ namespace Manifold::Scan
                                     for (std::uint64_t position = begin / static_cast<std::size_t>(alignment); position < snapshot.Positions && !storeFailed; ++position)
                                     {
                                         const std::size_t offset = static_cast<std::size_t>(position * static_cast<std::uint64_t>(alignment));
-                                        if (offset + static_cast<std::size_t>(valueSize) > to)
+                                        if (offset + static_cast<std::size_t>(positionSize) > to)
                                             break;
                                         const std::uint8_t* now = current.data() + offset;
                                         const std::uint8_t* before = input.data() + offset;
@@ -1638,6 +1686,8 @@ namespace Manifold::Scan
                                             for (ValueType type : previous->AllList)
                                             {
                                                 const Matcher* test = typed.Find(type);
+                                                if (test && offset + static_cast<std::size_t>(test->Size()) > to)
+                                                    continue;
                                                 const std::uint8_t* against = test ? compareWith(address, type, before, before) : nullptr;
                                                 if (against && test->Test(now, against, before) && !write(address, type, now, before))
                                                     break;
@@ -1651,14 +1701,14 @@ namespace Manifold::Scan
                                 }
                                 else
                                 {
-                                    const std::size_t usable = to >= static_cast<std::size_t>(valueSize) ? to - static_cast<std::size_t>(valueSize) + 1 : 0;
+                                    const std::size_t usable = to >= static_cast<std::size_t>(positionSize) ? to - static_cast<std::size_t>(positionSize) + 1 : 0;
                                     const std::size_t limit = static_cast<std::size_t>(std::min<std::uint64_t>(snapshot.Positions * static_cast<std::uint64_t>(alignment), usable));
                                     const std::uint8_t* now = current.data();
                                     const std::uint8_t* before = input.data();
                                     if (mixed)
                                     {
                                         auto emit = [&](std::uint32_t offset, ValueType type) { return write(snapshot.Base + offset, type, now + offset, before + offset); };
-                                        ScanTypes(typed, previous->AllList, now, before, before, begin, limit, static_cast<std::size_t>(alignment), hits, emit);
+                                        ScanTypes(typed, previous->AllList, now, before, before, begin, limit, to, static_cast<std::size_t>(alignment), hits, emit);
                                     }
                                     else
                                     {
@@ -1697,7 +1747,11 @@ namespace Manifold::Scan
                                         windowBase = address;
                                         ReadSpans(*process, address, window.data(), windowRead, spans);
                                         windowSize = !spans.empty() && spans.front().first == 0 ? spans.front().second : 0;
-                                        if (windowSize < static_cast<std::size_t>(valueSize))
+                                        if (mixed)
+                                            std::memset(window.data() + windowSize, 0, static_cast<std::size_t>(valueSize));
+                                        // ∑ an All record in a region's last 7 bytes reads the window again here: it is kept when its own type fits, and the zeros
+                                        //   fill the 8 bytes the record stores
+                                        if (windowSize < static_cast<std::size_t>(mixed ? test->Size() : valueSize))
                                         {
                                             windowBase = 0;
                                             windowSize = 0;
@@ -1751,7 +1805,7 @@ namespace Manifold::Scan
             for (Snapshot& snapshot : snapshots)
             {
                 snapshot.Before = count;
-                count += snapshot.Positions * result->Multiplicity();
+                count += snapshot.Entries;
             }
             result->Segments = std::move(segments);
             result->Snapshots = std::move(snapshots);

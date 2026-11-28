@@ -252,6 +252,111 @@ namespace Manifold::Tests
             CHECK(pages.Middle(PAGE_READWRITE));
         }
 
+        // #13 (O3): an All scan finds a value that starts in the last bytes of a region, as a scan of its single type does, in the
+        // first scan, the next scan, and after an unknown initial value.
+        void AllTypesAtRegionEnd(const std::shared_ptr<Target::Process>& process)
+        {
+            Pages pages;
+            CHECK(pages.Data != nullptr);
+            if (!pages.Data)
+                return;
+            struct Case
+            {
+                const char* What;
+                std::size_t Offset;
+                ValueType Single;
+                const char* Value;
+                std::size_t Alignment;
+            };
+            const Case cases[] = { { "4 bytes in the last dword", 3 * Pages::kPage - 4, ValueType::FourBytes, "1515852340", 4 },
+                { "a byte in the last byte", 3 * Pages::kPage - 1, ValueType::Byte, "119", 1 } };
+            for (const Case& test : cases)
+            {
+                std::memset(pages.Data, 0, 3 * Pages::kPage);
+                if (test.Single == ValueType::FourBytes)
+                {
+                    const std::uint32_t value = 0x5A5A1234;
+                    std::memcpy(pages.Data + test.Offset, &value, sizeof(value));
+                }
+                else
+                    pages.Data[test.Offset] = 0x77;
+                ScanOptions options;
+                options.Value = test.Value;
+                options.Start = pages.At(0);
+                options.Stop = pages.At(3 * Pages::kPage);
+                options.Alignment = test.Alignment;
+                options.Type = test.Single;
+                Scanner single;
+                const bool control = single.Start(process, options, true) && Wait(single) && single.Count() == 1;
+                CHECK_MSG(control, Format("%s of a region, the type alone: %llu results", test.What, static_cast<unsigned long long>(single.Count())));
+                options.Kind = ScanKind::All;
+                Scanner all;
+                const bool first = all.Start(process, options, true) && Wait(all);
+                ScanRecord record;
+                CHECK_MSG(first && all.Count() == 1 && all.Record(0, record) && record.Address == pages.At(test.Offset),
+                    Format("%s of a region, all types: %llu results", test.What, static_cast<unsigned long long>(all.Count())));
+                CHECK_MSG(NextCount(process, all, options, Compare::Exact) == 1,
+                    Format("%s of a region, all types, next scan: %llu results", test.What, static_cast<unsigned long long>(all.Count())));
+                options.Mode = Compare::Unknown;
+                const std::string value = options.Value;
+                options.Value.clear();
+                Scanner unknown;
+                const bool snapshot = unknown.Start(process, options, true) && Wait(unknown);
+                // every position counts once for each type that fits in the region, and every entry can be read
+                std::uint64_t expected = 0;
+                for (std::size_t offset = 0; offset < 3 * Pages::kPage; offset += test.Alignment)
+                {
+                    for (std::size_t size : { 1, 2, 4, 8, 4, 8 })
+                        expected += offset + size <= 3 * Pages::kPage ? 1 : 0;
+                }
+                CHECK_MSG(snapshot && unknown.Count() == expected, Format("%s of a region, all types, unknown initial value: %llu entries, %llu fit", test.What,
+                    static_cast<unsigned long long>(unknown.Count()), static_cast<unsigned long long>(expected)));
+                std::uint64_t unreadable = 0;
+                std::uint64_t misplaced = 0;
+                std::uint64_t previousAddress = 0;
+                for (std::uint64_t i = 0; snapshot && i < unknown.Count(); ++i)
+                {
+                    ScanRecord entry;
+                    if (!unknown.Record(i, entry))
+                    {
+                        ++unreadable;
+                        continue;
+                    }
+                    if (entry.Address < previousAddress || entry.Address + entry.Previous.size() > pages.At(3 * Pages::kPage))
+                        ++misplaced;
+                    previousAddress = entry.Address;
+                }
+                CHECK_MSG(unreadable == 0 && misplaced == 0, Format("%s of a region, all types, unknown initial value: %llu entries cannot be read, %llu out of order or past the region",
+                    test.What, static_cast<unsigned long long>(unreadable), static_cast<unsigned long long>(misplaced)));
+                ScanRecord last;
+                const bool lastRead = unknown.Count() > 0 && unknown.Record(unknown.Count() - 1, last);
+                CHECK_MSG(lastRead && last.Address + last.Previous.size() == pages.At(3 * Pages::kPage) && last.Address >= pages.At(test.Offset),
+                    Format("%s of a region, all types, unknown initial value: the last entry %s", test.What, lastRead ? "is not the last value that fits" : "cannot be read"));
+                Scanner compared;
+                CHECK(compared.Start(process, options, true) && Wait(compared) && compared.SaveResults("tail"));
+                pages.Data[test.Offset] ^= 0x01;
+                options.Mode = Compare::Changed;
+                options.Against = CompareTo::Saved;
+                options.SavedName = "tail";
+                const bool changed = compared.Start(process, options, false) && Wait(compared);
+                bool tailFound = false;
+                for (std::uint64_t i = 0; changed && i < compared.Count(); ++i)
+                {
+                    ScanRecord record;
+                    if (compared.Record(i, record) && record.Address == pages.At(test.Offset) && record.Type == test.Single)
+                        tailFound = true;
+                }
+                CHECK_MSG(tailFound, Format("%s of a region, all types, changed compared to a saved unknown initial value: not found", test.What));
+                pages.Data[test.Offset] ^= 0x01;
+                options.Against = CompareTo::Previous;
+                options.SavedName.clear();
+                options.Mode = Compare::Unknown;
+                options.Value = value;
+                CHECK_MSG(snapshot && NextCount(process, unknown, options, Compare::Exact) == 1,
+                    Format("%s of a region, all types, unknown initial value then exact: %llu results", test.What, static_cast<unsigned long long>(unknown.Count())));
+            }
+        }
+
         // Changed, Unchanged and Same as first after an eight-byte array scan compare all eight bytes, not four.
         void ByteArrayNextScanWidth(const std::shared_ptr<Target::Process>& process)
         {
@@ -435,6 +540,7 @@ namespace Manifold::Tests
             ValueReads(process);
             UnreadablePages(process);
             ByteArrayNextScanWidth(process);
+            AllTypesAtRegionEnd(process);
             UnalignedSnapshotStart(process);
             PageFailsAfterListing(process);
             MiddlePageFailsAfterListing(process);
