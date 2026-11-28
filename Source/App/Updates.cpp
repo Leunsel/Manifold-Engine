@@ -623,6 +623,13 @@ namespace Manifold::Updates
         return Status::Success();
     }
 
+    // ∑ After an install and Later, the files on disk are the installed version's: a second install backs those up in a
+    //   folder of their own, so it does not overwrite the user's edits that the first one kept.
+    std::string BackupFolderName(std::string_view running, std::string_view installed)
+    {
+        return "update-" + std::string(installed.empty() ? running : installed);
+    }
+
     std::vector<std::string> RemoveLeftovers(const std::filesystem::path& folder)
     {
         std::vector<std::string> still;

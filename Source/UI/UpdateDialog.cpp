@@ -175,7 +175,7 @@ namespace Manifold::UI
         const Updates::Asset asset = *found;
         const std::string version = m_shown->Version;
         const std::filesystem::path folder = Paths::ProgramFolder();
-        const std::filesystem::path backup = Paths::BackupFolder() / Utf8ToWide("update-" MANIFOLD_VERSION_TEXT);
+        const std::filesystem::path backup = Paths::BackupFolder() / Utf8ToWide(Updates::BackupFolderName(MANIFOLD_VERSION_TEXT, m_installed));
         std::weak_ptr<int> alive = m_alive;
         m_phase = Phase::Downloading;
         m_error.clear();

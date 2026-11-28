@@ -275,6 +275,21 @@ namespace Manifold::Tests
             CHECK(Updates::RemoveLeftovers(folder).empty() && ReadText(folder / "configs/settings.ini") == "keep");
         }
 
+        // #15 (O5): a second install before a restart keeps the backup of the first: the user's edited autorun file stays there.
+        void SecondInstallKeepsBackup(const std::filesystem::path& root)
+        {
+            const std::filesystem::path folder = root / "second-program";
+            const std::filesystem::path backups = root / "second-backups";
+            WriteText(folder / "autorun/modules/a.lua", "mine, edited");
+            const std::filesystem::path first = backups / Updates::BackupFolderName("1.0.0", "");
+            CHECK(Updates::Apply(folder, { { "autorun/modules/a.lua", ToBytes("stock 1.1.0") } }, first).Ok());
+            CHECK(ReadText(first / "autorun/modules/a.lua") == "mine, edited");
+            const std::filesystem::path second = backups / Updates::BackupFolderName("1.0.0", "1.1.0");
+            CHECK(Updates::Apply(folder, { { "autorun/modules/a.lua", ToBytes("stock 1.1.1") } }, second).Ok());
+            CHECK_MSG(ReadText(first / "autorun/modules/a.lua") == "mine, edited", "after a second install the first backup holds: " + ReadText(first / "autorun/modules/a.lua"));
+            CHECK_MSG(ReadText(second / "autorun/modules/a.lua") == "stock 1.1.0", "the second install did not keep the text it replaced: " + ReadText(second / "autorun/modules/a.lua"));
+        }
+
         void Rollback(const std::filesystem::path& root)
         {
             const std::filesystem::path folder = root / "rollback";
@@ -342,6 +357,7 @@ namespace Manifold::Tests
         Sha();
         Unpacking();
         Install(root);
+        SecondInstallKeepsBackup(root);
         Rollback(root);
         LeftoversAfterFailure(root);
         Blocker(root);

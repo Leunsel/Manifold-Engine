@@ -108,4 +108,7 @@ namespace Manifold::Updates
     // Removes the <name>.update-old files the last install left (listed in
     // the folder's update-leftovers.txt, nothing else). Returns what is still locked.
     std::vector<std::string> RemoveLeftovers(const std::filesystem::path& folder);
+    // The folder below the backup folder that an install keeps the replaced autorun files in. running: the version of the
+    // running program; installed: the version an install of this session put on disk, or empty.
+    std::string BackupFolderName(std::string_view running, std::string_view installed);
 }
