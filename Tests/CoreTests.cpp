@@ -445,6 +445,37 @@ namespace Manifold::Tests
             CHECK_EQ(again.Structures.size(), 1u);
         }
 
+        // CE's <LastState> of a record (the last value and address, or whether a script was on) is written back with its record,
+        // as it was loaded; 26,319 of them in 97 real tables were lost on save.
+        void LastStateKept()
+        {
+            const std::string input = "<CheatTable><CheatEntries>"
+                "<CheatEntry><ID>1</ID><Description>\"Health\"</Description><LastState Value=\"100\" RealAddress=\"7FF600001000\"/>"
+                "<VariableType>4 Bytes</VariableType><Address>game.exe+10</Address></CheatEntry>"
+                "<CheatEntry><ID>2</ID><Description>\"Hook\"</Description><LastState Activated=\"1\"/><VariableType>Auto Assembler Script</VariableType>"
+                "<AssemblerScript>[ENABLE]\n[DISABLE]\n</AssemblerScript></CheatEntry>"
+                "<CheatEntry><ID>3</ID><Description>\"Plain\"</Description><VariableType>4 Bytes</VariableType><Address>game.exe+20</Address></CheatEntry>"
+                "</CheatEntries></CheatTable>";
+            Table::LoadedTable loaded;
+            CHECK(Table::ParseTable(input, loaded).Ok());
+            const std::string saved = Resave(loaded);
+            const Xml::ParseResult parsed = Xml::Parse(saved);
+            const Xml::Node* entries = parsed.Root ? parsed.Root->Child("CheatEntries") : nullptr;
+            std::map<std::string, std::string> states;
+            if (entries)
+            {
+                for (const Xml::Node* entry : entries->ChildrenNamed("CheatEntry"))
+                {
+                    const Xml::Node* last = entry->Child("LastState");
+                    states[entry->ChildText("ID")] = last ? Xml::Write(*last, false) : std::string("none");
+                }
+            }
+            CHECK_MSG(states["1"].find("Value=\"100\"") != std::string::npos && states["1"].find("RealAddress=\"7FF600001000\"") != std::string::npos,
+                "the LastState of a value record after a save: " + states["1"]);
+            CHECK_MSG(states["2"].find("Activated=\"1\"") != std::string::npos, "the LastState of a script after a save: " + states["2"]);
+            CHECK_MSG(states["3"] == "none", "a record without a LastState got one: " + states["3"]);
+        }
+
         // #10: CE's code list (<CheatCodes>) survives a load and a save, and every section the reader takes as its own is written
         // back, so no other known section can vanish the same way.
         void TableSectionsKept()
@@ -2508,6 +2539,7 @@ hostileRan = true
         TableRoundTrip();
         TableSectionsKept();
         LocalChildStructuresKept();
+        LastStateKept();
         TableDisassemblerComments();
         TableStructureCustomType();
         TableStructureElementAttributes();

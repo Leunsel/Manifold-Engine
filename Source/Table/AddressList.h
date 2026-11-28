@@ -94,6 +94,7 @@ namespace Manifold::Table
         std::vector<std::string> Offsets;
         std::string Script;
         std::string Comment;
+        std::string LastState;  // Cheat Engine's <LastState> element as loaded, written back unchanged; Manifold does not use it
         std::uint32_t Color = 0;
         bool HasColor = false;
         RecordOptions Options;

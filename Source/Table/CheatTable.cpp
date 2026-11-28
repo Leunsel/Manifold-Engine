@@ -143,6 +143,8 @@ namespace Manifold::Table
                 record->HasColor = (*color & 0xFF000000u) == 0;
             }
             record->Comment = node.ChildText("Comment");
+            if (const Xml::Node* last = node.Child("LastState"))
+                record->LastState = Xml::Write(*last, false);
 
             if (const Xml::Node* options = node.Child("Options"))
             {
@@ -237,6 +239,11 @@ namespace Manifold::Table
             {
                 Xml::Node& written = node.Add("Options");
                 written.Attributes = options.Attributes;
+            }
+            if (!record.LastState.empty())
+            {
+                if (Xml::ParseResult last = Xml::Parse(record.LastState); last.Root)
+                    node.Children.push_back(std::move(last.Root));
             }
             if (record.HasColor)
                 node.Add("Color", Hex(record.Color, 6));
