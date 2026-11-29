@@ -82,6 +82,13 @@ namespace Manifold::UI
 
     namespace
     {
+        // ∑ A pointer lands ChildStructStart bytes into its child structure (Cheat Engine's "Offset into"): the child's
+        //   offsets count from the pointer value - the start.
+        std::uint64_t ChildBase(const Table::StructField& pointer, std::uint64_t target)
+        {
+            return target ? target - static_cast<std::uint64_t>(static_cast<std::int64_t>(pointer.ChildStructStart)) : 0;
+        }
+
         std::string FieldKey(const std::string& path, int offset, int twin)
         {
             std::string key = path + "/" + std::to_string(offset);
@@ -203,6 +210,8 @@ namespace Manifold::UI
                 return "AOB[" + std::to_string(field.Size) + "]";
             if (field.Type == Scan::ValueType::Binary)
                 return field.BitLength <= 1 ? "Bit " + std::to_string(field.BitStart) : "Bits " + std::to_string(field.BitStart) + "-" + std::to_string(field.BitStart + field.BitLength - 1);
+            if (field.Type == Scan::ValueType::Pointer && field.ChildStructStart != 0 && !field.ChildStructure.empty())
+                return std::string(Scan::TypeName(field.Type)) + " to " + field.ChildStructure + "+" + Hex(static_cast<std::uint32_t>(field.ChildStructStart));
             return Scan::TypeName(field.Type);
         }
 
@@ -444,14 +453,15 @@ namespace Manifold::UI
         const bool lookups = target && m_engine.HasProcess() && NativeLookups(m_engine);
         if (!lookups)
         {
-            field.ChildStructure = Guess(parent.Name + "." + field.Name, target, 256).Name;
+            field.ChildStructure = Guess(parent.Name + "." + field.Name, ChildBase(field, target), 256).Name;
             return;
         }
         m_childLookups.insert(path);
         const std::string parentName = parent.Name;
         const std::string fieldName = field.Name;
         const int offset = field.Offset;
-        LookupName(target, false, [this, parentName, fieldName, offset, target, path](std::optional<Lua::StructureLookup> found)
+        const std::uint64_t base = ChildBase(field, target);
+        LookupName(target, false, [this, parentName, fieldName, offset, target, base, path](std::optional<Lua::StructureLookup> found)
             {
                 m_childLookups.erase(path);
                 Table::StructureStore& store = m_engine.Structures();
@@ -465,6 +475,9 @@ namespace Manifold::UI
                 std::string child;
                 if (found && !found->Name.empty() && found->Address == target)
                 {
+                    // ∑ The class starts at the pointer value, so the pointer lands at its start: Cheat Engine sets
+                    //   ChildStructStart to the address - the class's start for a class it finds.
+                    owner->Fields[index].ChildStructStart = 0;
                     if (Table::StructDefinition* existing = store.Find(found->Name); existing && existing != owner)
                         child = existing->Name;
                     else
@@ -472,7 +485,7 @@ namespace Manifold::UI
                 }
                 else
                 {
-                    child = Guess(parentName + "." + fieldName, target, 256).Name;
+                    child = Guess(parentName + "." + fieldName, base, 256).Name;
                 }
                 owner->Fields[index].ChildStructure = child;
                 ++store.Generation;
@@ -1602,6 +1615,12 @@ namespace Manifold::UI
         const bool ordered = std::is_sorted(definition.Fields.begin(), definition.Fields.end(), [](const Table::StructField& a, const Table::StructField& b) { return a.Offset < b.Offset; });
         std::map<int, int> seen;
         int twin = 0;
+        // ∑ Cheat Engine lists a child structure from the first field at or after the parent's ChildStructStart. Only a
+        //   pointer's start counts, as Cheat Engine's element dialog offers it only for pointers; Add to Address List
+        //   puts an embedded structure's fields at their plain offsets.
+        const Table::StructField* parent = parentDefinition && parentField >= 0 && parentField < static_cast<int>(parentDefinition->Fields.size()) ?
+            &parentDefinition->Fields[static_cast<std::size_t>(parentField)] : nullptr;
+        const int start = parent && parent->Type == Scan::ValueType::Pointer ? parent->ChildStructStart : 0;
         for (std::size_t index = 0; index < definition.Fields.size(); ++index)
         {
             const Table::StructField& field = definition.Fields[index];
@@ -1609,6 +1628,8 @@ namespace Manifold::UI
                 twin = index > 0 && definition.Fields[index - 1].Offset == field.Offset ? twin + 1 : 0;
             else
                 twin = seen[field.Offset]++;
+            if (start != 0 && field.Offset < start)
+                continue;
             Row row{ &definition, static_cast<int>(index), depth, block, false, twin };
             const bool embedded = Embedded(field);
             if (!anyExpanded || (field.Type != Scan::ValueType::Pointer && !embedded))
@@ -1630,9 +1651,12 @@ namespace Manifold::UI
             {
                 const std::uint64_t address = FieldAddress(base, field.Offset);
                 if (embedded)
+                {
                     childBases.push_back(address);
-                else
-                    childBases.push_back(address && m_engine.HasProcess() ? m_engine.Process()->ReadPointer(address).value_or(0) : 0);
+                    continue;
+                }
+                const std::uint64_t target = address && m_engine.HasProcess() ? m_engine.Process()->ReadPointer(address).value_or(0) : 0;
+                childBases.push_back(ChildBase(field, target));
             }
             BuildRows(*child, std::move(childBases), fieldPath, depth + 1, block, static_cast<int>(index), &definition);
         }
@@ -1798,6 +1822,8 @@ namespace Manifold::UI
                 break;
             const Table::StructField& parent = current.ParentDefinition->Fields[static_cast<std::size_t>(current.ParentField)];
             names.push_back(parent.Name);
+            if (parent.Type == Scan::ValueType::Pointer)
+                levels.back() -= parent.ChildStructStart;
             if (Embedded(parent))
                 levels.back() += parent.Offset;
             else

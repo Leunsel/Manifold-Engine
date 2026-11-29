@@ -577,6 +577,247 @@ namespace Manifold::Tests
                 "a field pointing into a renamed structure lost its offset: " + element);
         }
 
+        alignas(16) volatile std::uint8_t g_childBlock[0x40] = {};
+        volatile std::uintptr_t g_childPointer = 0;
+
+        // Cheat Engine's ChildStructStart: the pointer lands that many bytes into its child structure, so a child field sits at
+        // the pointer value + (its offset - the start), and the child list starts at the first field at or after the start.
+        void DissectFollowsChildStart()
+        {
+            const std::filesystem::path path = TestFolder() / "child-start-dissect.CT";
+            {
+                std::ofstream file(path, std::ios::binary | std::ios::trunc);
+                file << "<CheatTable><Structures StructVersion=\"2\">"
+                        "<Structure Name=\"A\"><Elements>"
+                        "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"before\"/>"
+                        "<Element Offset=\"24\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"hp\"/>"
+                        "<Element Offset=\"48\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"mp\"/>"
+                        "</Elements></Structure>"
+                        "<Structure Name=\"Player\"><Elements>"
+                        "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\" ChildStruct=\"A\" ChildStructStart=\"16\"/>"
+                        "</Elements></Structure></Structures></CheatTable>";
+            }
+            const std::uint64_t block = reinterpret_cast<std::uintptr_t>(&g_childBlock[0]);
+            g_childPointer = static_cast<std::uintptr_t>(block + 0x10);
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.LoadTable(path, false).Ok());
+            UiFrames frames;
+            static std::string clipboard;
+            clipboard.clear();
+            ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) { clipboard = text ? text : ""; };
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            const std::uint64_t base = reinterpret_cast<std::uintptr_t>(&g_childPointer);
+            workspace.OpenStructure(base, "Player");
+            frames.Frames(workspace, 5);
+            frames.Key(workspace, ImGuiKey_DownArrow, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_RightArrow, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            frames.Key(workspace, ImGuiKey_RightArrow, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_DownArrow, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            std::vector<std::pair<std::string, std::uint64_t>> added;
+            engine.Table().ForEach([&](Table::MemoryRecord& record) { added.emplace_back(record.Description, engine.Evaluate(record.Address).value_or(0)); });
+            const auto shown = [&]() {
+                std::string text;
+                for (const auto& [name, at] : added)
+                    text += name + " at " + Hex(at) + "; ";
+                return text;
+            };
+            CHECK_MSG(added.size() == 2 && added[0].first == "hp" && added[1].first == "mp",
+                "the child list does not start at the field the start offset points to: " + shown());
+            CHECK_MSG(added.size() == 2 && added[0].second == block + 0x18 && added[1].second == block + 0x30,
+                "child fields at the pointer value + their offset instead of + (offset - start), the block is at " + Hex(block) + ": " + shown());
+
+            const std::string expected = "[" + engine.Symbols().ModuleOffset(base) + "+0]+20";
+            frames.Frame([&] {
+                for (ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (candidate->WasActive && !candidate->ParentWindow && std::string(candidate->Name).find("Structure Dissect") != std::string::npos)
+                        ImGui::ActivateItemByID(ImHashStr(expected.c_str(), 0, candidate->ID));
+                }
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 2);
+            CHECK_MSG(clipboard == expected, "the pointer path of mp is not " + expected + ": the footer copied '" + clipboard + "'");
+            ImGui::GetPlatformIO().Platform_SetClipboardTextFn = nullptr;
+
+            // The pointer says where it lands, as Cheat Engine's "Pointer to A+10"; the field filter searches that text.
+            frames.Frame([&] {
+                for (ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (candidate->WasActive && !candidate->ParentWindow && std::string(candidate->Name).find("Structure Dissect") != std::string::npos)
+                    {
+                        ImGui::FocusWindow(candidate);
+                        ImGui::ActivateItemByID(ImHashStr("##fieldfilter", 0, candidate->ID));
+                    }
+                }
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 2);
+            ImGui::GetIO().AddInputCharactersUTF8("to A+10");
+            frames.Frames(workspace, 2);
+            // ∑ a click beside the field ends the typing; Escape would undo it
+            frames.Frame([&] {
+                ImGui::ClearActiveID();
+                workspace.Draw();
+            });
+            frames.Key(workspace, ImGuiKey_End, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            std::vector<std::string> names;
+            engine.Table().ForEach([&](Table::MemoryRecord& record) { names.push_back(record.Description); });
+            CHECK_MSG(names.size() == 3 && names[2] == "weapon", "filtering the fields for 'to A+10' did not find the pointer; records: " + (names.empty() ? std::string() : names.back()) + ", " + std::to_string(names.size()) + " in all");
+            engine.NewTable();
+        }
+
+        struct AddedField
+        {
+            std::string Name;
+            std::uint64_t Address = 0;
+            Scan::ValueType Type = Scan::ValueType::FourBytes;
+        };
+
+        // A table loaded, Structure Dissect opened on structure Player at base, the keys pressed in it (A adds the selected
+        // field to the address list); the records it added.
+        // With rtti false, Structure Dissect does not ask RTTI what a pointer points to; start gets the ChildStructStart of
+        // Player's first field afterwards.
+        std::vector<AddedField> DissectAndAdd(const char* name, const std::string& structures, std::uint64_t base, std::initializer_list<ImGuiKey> keys,
+            bool rtti = true, int* start = nullptr, std::string* child = nullptr)
+        {
+            const std::filesystem::path path = TestFolder() / name;
+            {
+                std::ofstream file(path, std::ios::binary | std::ios::trunc);
+                file << "<CheatTable><Structures StructVersion=\"2\">" << structures << "</Structures></CheatTable>";
+            }
+            Settings settings;
+            settings.StructureRtti = rtti;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.LoadTable(path, false).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            std::vector<AddedField> added;
+            {
+                Workspace workspace(engine, shell);
+                workspace.OpenStructure(base, "Player");
+                frames.Frames(workspace, 5);
+                for (const ImGuiKey key : keys)
+                {
+                    frames.Key(workspace, key, "Structure Dissect");
+                    // a pointer opened without its structure asks RTTI first, in the background
+                    for (int i = 0; i < 300 && (i < 2 || engine.Work().Busy()); ++i)
+                    {
+                        ::Sleep(i < 2 ? 0 : 10);
+                        engine.Tick();
+                        frames.Frames(workspace, 1);
+                    }
+                    frames.Frames(workspace, 2);
+                }
+                engine.Table().ForEach([&](Table::MemoryRecord& record) { added.push_back({ record.Description, engine.Evaluate(record.Address).value_or(0), record.Type }); });
+                CHECK_MSG(!engine.Work().Busy(), "background work did not finish");
+                if (const Table::StructDefinition* player = engine.Structures().Find("Player"); start && player && !player->Fields.empty())
+                {
+                    *start = player->Fields.front().ChildStructStart;
+                    if (child)
+                        *child = player->Fields.front().ChildStructure;
+                }
+            }
+            engine.NewTable();
+            return added;
+        }
+
+        std::string AddedText(const std::vector<AddedField>& added)
+        {
+            std::string text;
+            for (const AddedField& field : added)
+                text += field.Name + " at " + Hex(field.Address) + " (" + Scan::TypeName(field.Type) + "); ";
+            return text.empty() ? "nothing" : text;
+        }
+
+        alignas(16) volatile std::uint8_t g_edgeBlock[0x200] = {};
+        struct ChildStartShape
+        {
+            virtual ~ChildStartShape() = default;
+            virtual int Sides() const { return sides; }
+            std::int32_t sides = 4;
+        };
+        ChildStartShape g_childStartShape;
+        volatile std::uintptr_t g_edgePointer = 0;
+
+        // Edges of ChildStructStart in Structure Dissect: it moves only the fields under a pointer, and only when it is set.
+        void DissectChildStartEdges()
+        {
+            const std::uint64_t block = reinterpret_cast<std::uintptr_t>(&g_edgeBlock[0]);
+            const std::uint64_t pointer = reinterpret_cast<std::uintptr_t>(&g_edgePointer);
+
+            // A field before the structure's base (a negative offset) is still listed.
+            g_edgePointer = static_cast<std::uintptr_t>(block + 0x10);
+            const auto negative = DissectAndAdd("child-start-negative.CT",
+                "<Structure Name=\"A\"><Elements><Element Offset=\"16\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"hp\"/></Elements></Structure>"
+                "<Structure Name=\"Player\"><Elements>"
+                "<Element Offset=\"-8\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"header\"/>"
+                "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\" ChildStruct=\"A\" ChildStructStart=\"16\"/>"
+                "</Elements></Structure>", pointer, { ImGuiKey_Home, ImGuiKey_A });
+            CHECK_MSG(negative.size() == 1 && negative[0].Name == "header" && negative[0].Address == pointer - 8,
+                "a field at offset -8 is not listed: " + AddedText(negative));
+
+            // An embedded structure is not a pointer: its fields stay at the field's address + their offset, as Add to Address
+            // List puts them.
+            const auto embedded = DissectAndAdd("child-start-embedded.CT",
+                "<Structure Name=\"Vec\"><Elements>"
+                "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"x\"/>"
+                "<Element Offset=\"4\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"y\"/>"
+                "</Elements></Structure>"
+                "<Structure Name=\"Player\"><Elements>"
+                "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"8\" Description=\"pos\" ChildStruct=\"Vec\" ChildStructStart=\"4\"/>"
+                "</Elements></Structure>", block, { ImGuiKey_DownArrow, ImGuiKey_RightArrow, ImGuiKey_RightArrow, ImGuiKey_A, ImGuiKey_DownArrow, ImGuiKey_A });
+            CHECK_MSG(embedded.size() == 2 && embedded[0].Name == "x" && embedded[0].Address == block && embedded[1].Name == "y" && embedded[1].Address == block + 4,
+                "an embedded structure's fields moved by ChildStructStart, the block is at " + Hex(block) + ": " + AddedText(embedded));
+
+            // A child structure guessed when the pointer is opened starts where the field's offsets count from: the pointer
+            // value - ChildStructStart. The float the pointer lands on is the field at the start offset.
+            for (std::size_t at = 0x20; at + 4 <= sizeof(g_edgeBlock); at += 4)
+            {
+                const std::int32_t filler = 7;
+                std::memcpy(const_cast<std::uint8_t*>(&g_edgeBlock[at]), &filler, sizeof(filler));
+            }
+            const float landed = 1.5f;
+            std::memcpy(const_cast<std::uint8_t*>(&g_edgeBlock[0x40]), &landed, sizeof(landed));
+            g_edgePointer = static_cast<std::uintptr_t>(block + 0x40);
+            const auto guessed = DissectAndAdd("child-start-guess.CT",
+                "<Structure Name=\"Player\"><Elements>"
+                "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\" ChildStruct=\"Missing\" ChildStructStart=\"16\"/>"
+                "</Elements></Structure>", pointer, { ImGuiKey_DownArrow, ImGuiKey_RightArrow, ImGuiKey_RightArrow, ImGuiKey_A });
+            CHECK_MSG(guessed.size() == 1 && guessed[0].Address == block + 0x40 && guessed[0].Type == Scan::ValueType::Float,
+                "the guessed field the pointer lands on is not the float there, the pointer is " + Hex(block + 0x40) + ": " + AddedText(guessed));
+            // The same without RTTI: the guess is made right away.
+            const auto plain = DissectAndAdd("child-start-guess-plain.CT",
+                "<Structure Name=\"Player\"><Elements>"
+                "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\" ChildStruct=\"Missing\" ChildStructStart=\"16\"/>"
+                "</Elements></Structure>", pointer, { ImGuiKey_DownArrow, ImGuiKey_RightArrow, ImGuiKey_RightArrow, ImGuiKey_A }, false);
+            CHECK_MSG(plain.size() == 1 && plain[0].Address == block + 0x40 && plain[0].Type == Scan::ValueType::Float,
+                "without RTTI, the guessed field the pointer lands on is not the float there, the pointer is " + Hex(block + 0x40) + ": " + AddedText(plain));
+
+            // A class that RTTI finds at the pointer value starts there: as Cheat Engine does for a class it finds, the start
+            // becomes the pointer value - the class's start, 0, and the child list starts at the class's first field.
+            g_edgePointer = static_cast<std::uintptr_t>(reinterpret_cast<std::uintptr_t>(&g_childStartShape));
+            int classStart = -1;
+            std::string className;
+            const auto named = DissectAndAdd("child-start-class.CT",
+                "<Structure Name=\"Player\"><Elements>"
+                "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\" ChildStruct=\"Missing\" ChildStructStart=\"16\"/>"
+                "</Elements></Structure>", pointer, { ImGuiKey_DownArrow, ImGuiKey_RightArrow, ImGuiKey_RightArrow, ImGuiKey_A }, true, &classStart, &className);
+            CHECK_MSG(className.find("ChildStartShape") != std::string::npos, "RTTI did not name the class at the pointer: '" + className + "'");
+            const std::uint64_t shape = reinterpret_cast<std::uintptr_t>(&g_childStartShape);
+            CHECK_MSG(classStart == 0 && named.size() == 1 && named[0].Address == shape,
+                "a class found at the pointer value " + Hex(shape) + " kept ChildStructStart " + std::to_string(classStart) + ": " + AddedText(named));
+        }
+
         int RunWorkspaceTests()
         {
             const int before = Totals().Failures;
@@ -589,6 +830,8 @@ namespace Manifold::Tests
             ValueUndoAfterTableReplaced();
             RecordEditorAfterTableReplaced();
             RenamedStructureKeepsChildStart();
+            DissectFollowsChildStart();
+            DissectChildStartEdges();
             return Totals().Failures - before;
         }
     }
