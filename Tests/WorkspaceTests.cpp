@@ -818,6 +818,86 @@ namespace Manifold::Tests
                 "a class found at the pointer value " + Hex(shape) + " kept ChildStructStart " + std::to_string(classStart) + ": " + AddedText(named));
         }
 
+        // Cheat Engine's element dialog shows ChildStructStart as "Offset into" and lets it be changed; Structure Dissect has it
+        // in the field menu under Points to Structure, in hex.
+        void DissectEditsOffsetInto()
+        {
+            const std::filesystem::path path = TestFolder() / "child-start-edit.CT";
+            {
+                std::ofstream file(path, std::ios::binary | std::ios::trunc);
+                file << "<CheatTable><Structures StructVersion=\"2\">"
+                        "<Structure Name=\"A\"><Elements><Element Offset=\"16\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"hp\"/></Elements></Structure>"
+                        "<Structure Name=\"Player\"><Elements>"
+                        "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\" ChildStruct=\"A\" ChildStructStart=\"16\"/>"
+                        "</Elements></Structure></Structures></CheatTable>";
+            }
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.LoadTable(path, false).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenStructure(0, "Player");
+            frames.Frames(workspace, 5);
+            ImGuiWindow* dissect = nullptr;
+            for (ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+            {
+                if (!dissect && candidate->WasActive && !candidate->ParentWindow && std::string(candidate->Name).find("Structure Dissect") != std::string::npos)
+                    dissect = candidate;
+            }
+            CHECK_MSG(dissect != nullptr, "no Structure Dissect window");
+            if (!dissect)
+                return;
+            // ∑ the menu of the row of field 0: "##fieldmenu" under the row's ID (its field path, "/0") in the table "##fields"
+            const ImGuiID table = ImHashStr("##fields", 0, dissect->ID);
+            const ImGuiID menu = ImHashStr("##fieldmenu", 0, ImHashStr("/0", 0, table));
+            frames.Frame([&] {
+                ImGui::OpenPopupEx(menu);
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 1);
+            const auto shown = [](const char* part, ImGuiWindowFlags flag) -> ImGuiWindow* {
+                for (ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (candidate->WasActive && (candidate->Flags & flag) && std::string(candidate->Name).find(part) != std::string::npos)
+                        return candidate;
+                }
+                return nullptr;
+            };
+            ImGuiWindow* popup = shown("##Popup_", ImGuiWindowFlags_Popup);
+            CHECK_MSG(popup != nullptr, "the field menu did not open");
+            if (!popup)
+                return;
+            frames.Frame([&] {
+                ImGui::ActivateItemByID(ImHashStr(ICON_FA_LINK "  Points to Structure", 0, popup->ID));
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 2);
+            ImGuiWindow* submenu = shown("###Menu_", ImGuiWindowFlags_ChildMenu);
+            CHECK_MSG(submenu != nullptr, "Points to Structure did not open");
+            if (!submenu)
+                return;
+            frames.Frame([&] {
+                ImGui::ActivateItemByID(ImHashStr("Offset Into", 0, submenu->ID));
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 1);
+            ImGuiIO& io = ImGui::GetIO();
+            io.AddKeyEvent(ImGuiMod_Ctrl, true);
+            io.AddKeyEvent(ImGuiKey_A, true);
+            frames.Frames(workspace, 1);
+            io.AddKeyEvent(ImGuiKey_A, false);
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            frames.Frames(workspace, 1);
+            io.AddInputCharactersUTF8("28");
+            frames.Frames(workspace, 1);
+            frames.Key(workspace, ImGuiKey_Enter);
+            const Table::StructDefinition* player = engine.Structures().Find("Player");
+            const int start = player && !player->Fields.empty() ? player->Fields.front().ChildStructStart : -1;
+            CHECK_MSG(start == 0x28, "Offset Into typed as 28 gave ChildStructStart " + std::to_string(start));
+            engine.NewTable();
+        }
+
         int RunWorkspaceTests()
         {
             const int before = Totals().Failures;
@@ -832,6 +912,7 @@ namespace Manifold::Tests
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();
             DissectChildStartEdges();
+            DissectEditsOffsetInto();
             return Totals().Failures - before;
         }
     }

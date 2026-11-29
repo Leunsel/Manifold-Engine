@@ -2757,6 +2757,15 @@ namespace Manifold::UI
                 if (ImGui::MenuItem(item->Name.c_str(), nullptr, item->Name == field.ChildStructure))
                     EditFields(definition, "Points to Structure", [&]() { field.ChildStructure = item->Name; });
             }
+            if (!field.ChildStructure.empty())
+            {
+                ImGui::Separator();
+                int into = field.ChildStructStart;
+                ImGui::SetNextItemWidth(Px(100.0f));
+                if (ImGui::InputScalar("Offset Into", ImGuiDataType_S32, &into, nullptr, nullptr, "%X", ImGuiInputTextFlags_CharsHexadecimal))
+                    EditFields(definition, "Change Offset Into", [&]() { field.ChildStructStart = std::clamp(into, -Table::kMaxFieldOffset, Table::kMaxFieldOffset); }, "into " + path);
+                ItemTooltip("How many bytes into the structure the pointer lands (Cheat Engine's ChildStructStart), in hex.");
+            }
             ImGui::EndMenu();
         }
         ImGui::Separator();
