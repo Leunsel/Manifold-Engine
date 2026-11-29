@@ -2038,6 +2038,69 @@ hostileRan = true
         engine.NewTable();
     }
 
+    // Cheat Engine's ChildStructStart: an offset into a pointer field's child structure, read and written in decimal and only
+    // when it is not 0. Lua reads and sets it, and pointing the field at another structure keeps it, as Cheat Engine does.
+    void ChildStructStartLikeCheatEngine()
+    {
+        std::error_code ignored;
+        const std::filesystem::path folder = Paths::DataFolder() / L"child-struct-start";
+        std::filesystem::create_directories(folder, ignored);
+        const std::filesystem::path path = folder / L"Start.CT";
+        const std::filesystem::path saved = folder / L"Saved.CT";
+        {
+            std::ofstream file(path, std::ios::binary | std::ios::trunc);
+            file << "<CheatTable><Structures StructVersion=\"2\">"
+                    "<Structure Name=\"A\"><Elements><Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"a\"/></Elements></Structure>"
+                    "<Structure Name=\"B\"><Elements><Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"b\"/></Elements></Structure>"
+                    "<Structure Name=\"Player\"><Elements>"
+                    "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\" ChildStruct=\"A\" ChildStructStart=\"10\"/>"
+                    "<Element Offset=\"8\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"armor\" ChildStruct=\"A\" ChildStructStart=\"20\"/>"
+                    "<Element Offset=\"16\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"shield\" ChildStruct=\"A\" ChildStructStart=\"4\"/>"
+                    "<Element Offset=\"24\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"gloves\" ChildStruct=\"A\" ChildStructStart=\"$10\"/>"
+                    "<Element Offset=\"32\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"boots\" ChildStruct=\"A\" ChildStructStart=\"0x20\"/>"
+                    "</Elements></Structure></Structures></CheatTable>";
+        }
+        Settings settings;
+        Engine engine(settings);
+        CHECK(engine.LoadTable(path, false).Ok());
+        const auto lua = engine.Lua().Run("local player, b\n"
+                                          "for i = 0, getStructureCount() - 1 do\n"
+                                          "  local s = getStructure(i)\n"
+                                          "  if s.Name == 'Player' then player = s elseif s.Name == 'B' then b = s end\n"
+                                          "end\n"
+                                          "local weapon, armor, shield = player.Element[0], player.Element[1], player.Element[2]\n"
+                                          "if weapon.ChildStructStart ~= 10 or armor.getChildStructStart() ~= 20 then\n"
+                                          "  error('read ' .. tostring(weapon.ChildStructStart) .. ', ' .. tostring(armor.getChildStructStart()))\n"
+                                          "end\n"
+                                          "weapon.ChildStruct = b\n"
+                                          "armor.ChildStructStart = 0x30\n"
+                                          "shield.setChildStructStart(0)\n"
+                                          "if armor.ChildStructStart ~= 0x30 or shield.ChildStructStart ~= 0 then error('set') end\n", "child struct start");
+        CHECK_MSG(lua.Ok(), lua.Text);
+        CHECK(engine.SaveTable(saved).Ok());
+        std::ifstream in(saved, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const auto elementOf = [&](const char* description) {
+            const std::size_t at = text.find(std::string("Description=\"") + description + "\"");
+            const std::size_t open = at == std::string::npos ? std::string::npos : text.rfind("<Element ", at);
+            const std::size_t close = at == std::string::npos ? std::string::npos : text.find('>', at);
+            return open == std::string::npos || close == std::string::npos ? std::string() : text.substr(open, close - open);
+        };
+        const std::string weapon = elementOf("weapon");
+        const std::string armor = elementOf("armor");
+        const std::string shield = elementOf("shield");
+        CHECK_MSG(weapon.find("ChildStruct=\"B\"") != std::string::npos && weapon.find("ChildStructStart=\"10\"") != std::string::npos,
+            "a field pointed at another structure lost its offset: " + weapon);
+        CHECK_MSG(armor.find("ChildStructStart=\"48\"") != std::string::npos, "an offset set through Lua was not saved: " + armor);
+        CHECK_MSG(shield.find("ChildStructStart") == std::string::npos, "an offset of 0 was saved: " + shield);
+        // Cheat Engine reads it with StrToInt, which also takes hex written with $ or 0x.
+        const std::string gloves = elementOf("gloves");
+        const std::string boots = elementOf("boots");
+        CHECK_MSG(gloves.find("ChildStructStart=\"16\"") != std::string::npos && boots.find("ChildStructStart=\"32\"") != std::string::npos,
+            "an offset written in hex was lost: " + gloves + " | " + boots);
+        engine.NewTable();
+    }
+
     void TableSaves()
     {
         std::error_code ignored;
@@ -2567,6 +2630,7 @@ hostileRan = true
         TableSaves();
         MergeKeepsChanges();
         DuplicateStructureNamesKept();
+        ChildStructStartLikeCheatEngine();
         DiagnosticsInfo();
         CreditsList();
         return Totals().Failures - before;

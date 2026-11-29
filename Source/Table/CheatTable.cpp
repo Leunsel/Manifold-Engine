@@ -376,7 +376,13 @@ namespace Manifold::Table
             field.Display = EqualsNoCase(display, "hexadecimal") ? FieldDisplay::Hex : EqualsNoCase(display, "signed integer") ? FieldDisplay::Signed :
                 EqualsNoCase(display, "binary") ? FieldDisplay::Binary : FieldDisplay::Unsigned;
             field.ChildStructure = element.Attribute("ChildStruct").value_or("");
-            field.ChildStructStart = element.Attribute("ChildStructStart").value_or("");
+            // ∑ Cheat Engine reads ChildStructStart with StrToInt: decimal, or hex written with $ or 0x.
+            const std::string start = element.Attribute("ChildStructStart").value_or("0");
+            std::optional<std::int64_t> parsedStart = ParseDecimal(start);
+            if (!parsedStart && start.find_first_of("$xX") != std::string::npos)
+                if (const auto hex = ParseHex(start))
+                    parsedStart = static_cast<std::int64_t>(*hex);
+            field.ChildStructStart = static_cast<int>(std::clamp<std::int64_t>(parsedStart.value_or(0), -kMaxFieldOffset, kMaxFieldOffset));
             field.BackgroundColor = element.Attribute("BackgroundColor").value_or("");
             field.ExpandChangesAddress = element.Attribute("ExpandChangesAddress").value_or("");
             if (field.Type == Scan::ValueType::Binary)
@@ -451,8 +457,8 @@ namespace Manifold::Table
             }
             if (!field.ChildStructure.empty())
                 element.SetAttribute("ChildStruct", field.ChildStructure);
-            if (!field.ChildStructStart.empty())
-                element.SetAttribute("ChildStructStart", field.ChildStructStart);
+            if (field.ChildStructStart != 0)
+                element.SetAttribute("ChildStructStart", std::to_string(field.ChildStructStart));
             if (!field.BackgroundColor.empty())
                 element.SetAttribute("BackgroundColor", field.BackgroundColor);
             if (!field.ExpandChangesAddress.empty())

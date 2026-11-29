@@ -605,6 +605,31 @@ namespace Manifold::Tests
             CHECK_MSG(restored == fields, std::to_string(restored) + " structures back after the undo");
             CHECK(!spread.CanUndo());
         }
+        // O7: an undo across a structure rename brings back fields that point into the renamed structure; they keep their
+        // ChildStructStart when they are written again.
+        void UndoAcrossRenameKeepsChildStart()
+        {
+            auto pasted = Table::FieldsFromXml("<Elements><Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\" "
+                                               "ChildStruct=\"A\" ChildStructStart=\"10\"/></Elements>");
+            CHECK(pasted && pasted->Fields.size() == 1);
+            if (!pasted || pasted->Fields.size() != 1)
+                return;
+            Table::StructureStore store;
+            Table::StructDefinition& child = store.Add("A");
+            Table::StructDefinition& player = store.Add("Player");
+            player.Fields = pasted->Fields;
+            Table::StructureHistory history;
+            std::vector<Table::StructField> before = player.Fields;
+            player.Fields[0].Name = "sword";
+            history.Record("Player", std::move(before), player.Fields, "Rename Field");
+            history.Renamed("A", "A2");
+            child.Name = "A2";
+            player.Fields[0].ChildStructure = "A2";
+            CHECK(history.Undo(store) && player.Fields[0].Name == "weapon");
+            const std::string written = Table::FieldsToXml(store, player.Fields);
+            CHECK_MSG(written.find("ChildStruct=\"A2\"") != std::string::npos && written.find("ChildStructStart=\"10\"") != std::string::npos,
+                "a field brought back by an undo across a rename lost its offset: " + written);
+        }
     }
 
     int RunStructureTests()
@@ -620,6 +645,7 @@ namespace Manifold::Tests
         PastingFields();
         ClipboardFormat();
         UndoHistory();
+        UndoAcrossRenameKeepsChildStart();
         auto opened = Target::Process::Open(MakeProcessId(::GetCurrentProcessId()));
         CHECK(opened.Ok());
         if (opened.Ok())

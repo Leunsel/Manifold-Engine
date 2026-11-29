@@ -524,6 +524,59 @@ namespace Manifold::Tests
             CHECK_MSG(ShowsWindow("###record5"), "opening record 5 of table b showed no record editor");
         }
 
+        // O7: a structure renamed in Structure Dissect is still the structure a field's ChildStructStart points into, so the
+        // field keeps that offset when the table is saved.
+        void RenamedStructureKeepsChildStart()
+        {
+            const std::filesystem::path folder = TestFolder();
+            const std::filesystem::path path = folder / "rename-child.CT";
+            const std::filesystem::path saved = folder / "rename-child-saved.CT";
+            {
+                std::ofstream file(path, std::ios::binary | std::ios::trunc);
+                file << "<CheatTable><Structures StructVersion=\"2\">"
+                        "<Structure Name=\"A\"><Elements><Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"a\"/></Elements></Structure>"
+                        "<Structure Name=\"Player\"><Elements>"
+                        "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\" ChildStruct=\"A\" ChildStructStart=\"10\"/>"
+                        "</Elements></Structure></Structures></CheatTable>";
+            }
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            CHECK(engine.LoadTable(path, false).Ok());
+            workspace.OpenStructure(0, "A");
+            frames.Frames(workspace, 5);
+            bool found = false;
+            frames.Frame([&] {
+                for (ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (!found && candidate->WasActive && std::string(candidate->Name).find("Structure Dissect") != std::string::npos)
+                    {
+                        ImGui::FocusWindow(candidate);
+                        ImGui::ActivateItemByID(ImHashStr(ICON_FA_I_CURSOR, 0, ImHashStr("Rename the Structure", 0, candidate->ID)));
+                        found = true;
+                    }
+                }
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 3);
+            CHECK_MSG(found, "no Structure Dissect window");
+            ImGui::GetIO().AddInputCharactersUTF8("A2");
+            frames.Frames(workspace, 2);
+            frames.Key(workspace, ImGuiKey_Enter);
+            CHECK_MSG(engine.Structures().Find("A2") != nullptr, "the structure was not renamed");
+            CHECK(engine.SaveTable(saved).Ok());
+            std::ifstream in(saved, std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const std::size_t weapon = text.find("Description=\"weapon\"");
+            const std::size_t open = weapon == std::string::npos ? std::string::npos : text.rfind("<Element ", weapon);
+            const std::size_t close = weapon == std::string::npos ? std::string::npos : text.find('>', weapon);
+            const std::string element = open == std::string::npos || close == std::string::npos ? std::string() : text.substr(open, close - open);
+            CHECK_MSG(element.find("ChildStruct=\"A2\"") != std::string::npos && element.find("ChildStructStart=\"10\"") != std::string::npos,
+                "a field pointing into a renamed structure lost its offset: " + element);
+        }
+
         int RunWorkspaceTests()
         {
             const int before = Totals().Failures;
@@ -535,6 +588,7 @@ namespace Manifold::Tests
             UpdateDialogShownTwice();
             ValueUndoAfterTableReplaced();
             RecordEditorAfterTableReplaced();
+            RenamedStructureKeepsChildStart();
             return Totals().Failures - before;
         }
     }

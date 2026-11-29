@@ -3154,7 +3154,7 @@ namespace Manifold::Lua
             if (key == "name") { lua_pushstring(state, field.Name.c_str()); return 1; }
             if (key == "vartype") { lua_pushinteger(state, ElementVarType(field)); return 1; }
             if (key == "bytesize") { lua_pushinteger(state, field.Size); return 1; }
-            if (key == "childstructstart") { lua_pushinteger(state, 0); return 1; }
+            if (key == "childstructstart") { lua_pushinteger(state, field.ChildStructStart); return 1; }
             if (key == "classname") { lua_pushstring(state, "TStructelement"); return 1; }
             if (key == "bitstart") { lua_pushinteger(state, field.BitStart); return 1; }
             if (key == "bitlength") { lua_pushinteger(state, field.BitLength); return 1; }
@@ -3236,6 +3236,8 @@ namespace Manifold::Lua
                 ApplyElementVarType(field, luaL_checkinteger(state, 3), Owner(state).Process() ? Owner(state).Process()->PointerSize() : 8);
             else if (key == "bytesize")
                 field.Size = static_cast<int>(std::clamp<lua_Integer>(luaL_checkinteger(state, 3), 1, Table::kMaxFieldBytes));
+            else if (key == "childstructstart")
+                field.ChildStructStart = static_cast<int>(std::clamp<lua_Integer>(luaL_checkinteger(state, 3), -Table::kMaxFieldOffset, Table::kMaxFieldOffset));
             else if (key == "displaymethod")
             {
                 const std::string method = Lower(luaL_checkstring(state, 3));

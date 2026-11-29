@@ -39,7 +39,7 @@ namespace Manifold::Table
         std::string CustomType;
         int BitStart = 0;
         int BitLength = 1;
-        std::string ChildStructStart;
+        int ChildStructStart = 0;
         std::string BackgroundColor;
         std::string ExpandChangesAddress;
         // ∑ Cheat Engine's local child structures, nested in this element in a table file: kept as written so a save does not lose
