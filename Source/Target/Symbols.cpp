@@ -402,7 +402,7 @@ namespace Manifold::Target
     bool Symbols::IsNameChar(char c)
     {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '!' || c == '@' || c == '?' ||
-               c == ':' || static_cast<unsigned char>(c) >= 0x80;
+               c == ':' || c == '~' || static_cast<unsigned char>(c) >= 0x80;
     }
 
     void Symbols::Attach(std::shared_ptr<Process> process)

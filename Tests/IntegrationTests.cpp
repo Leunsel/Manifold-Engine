@@ -8,6 +8,7 @@
 #include "Lua/LuaEngine.h"
 #include "Target/PatchScan.h"
 #include "Disasm/AssemblySearch.h"
+#include "Asm/Assembler.h"
 
 #include <algorithm>
 #include <chrono>
@@ -464,6 +465,39 @@ namespace Manifold::Tests
         CHECK_EQ(engine.Evaluate("TestTarget.mfTwin").value_or(0), plain);
         CHECK_EQ(engine.Evaluate("mfTwin").value_or(0), plain);
         CHECK_EQ(engine.Evaluate("TestTarget._mfTwin").value_or(0), underscore);
+
+        // A C++ name with :: and ~ is one word, as Cheat Engine reads it: it
+        // resolves, and disassembler text assembled again calls the same export.
+        const std::uint64_t destructor = exported("??1Widget@mf@@QEAA@XZ");
+        CHECK(destructor != 0);
+        CHECK_EQ(symbols.Describe(destructor), std::string("TestTarget.mf::Widget::~Widget"));
+        CHECK_EQ(engine.Evaluate("TestTarget.mf::Widget::~Widget").value_or(0), destructor);
+        CHECK_EQ(engine.Evaluate("TestTarget.mf::Widget::~Widget+2").value_or(0), destructor + 2);
+        const auto assembledAgain = [&](std::uint64_t address)
+            {
+                const std::uint64_t at = module->Base + 0x1000;
+                const std::int32_t relative = static_cast<std::int32_t>(address - (at + 5));
+                std::uint8_t call[5] = { 0xE8 };
+                std::memcpy(call + 1, &relative, sizeof(relative));
+                const Disasm::Instruction shown = engine.Disassembler().Decode(at, call, sizeof(call), &symbols);
+                Asm::AssembleOptions options;
+                options.Address = at;
+                options.Resolve = [&](std::string_view text) -> Asm::SymbolValue
+                    {
+                        if (const auto value = symbols.Resolve(text))
+                            return { Asm::SymbolState::Known, *value };
+                        return {};
+                    };
+                const Asm::AssembleResult again = Asm::Assemble(shown.Text(), options);
+                const Disasm::Instruction written = again.Ok ? engine.Disassembler().Decode(at, again.Bytes.data(), again.Bytes.size(), nullptr) : Disasm::Instruction{};
+                CHECK_MSG(again.Ok && written.Target == address, "'" + shown.Text() + "' assembles " + (again.Ok ? "to a call of " + (written.Target ? Hex(*written.Target) : std::string("?")) : "not: " + again.Message) + ", not of " + Hex(address));
+                return shown.Text();
+            };
+        CHECK_EQ(assembledAgain(alias), std::string("call TestTarget.mfAliasA"));
+        CHECK_EQ(assembledAgain(stdcall), std::string("call TestTarget.mfStd"));
+        CHECK_EQ(assembledAgain(member), std::string("call TestTarget.mf::Widget::mfMember"));
+        if (destructor)
+            CHECK_EQ(assembledAgain(destructor), std::string("call TestTarget.mf::Widget::~Widget"));
 
         // An export with only an ordinal: OrdinalN, N decimal.
         const std::vector<Target::ExportSymbol> exports = symbols.ExportsOf(*module);

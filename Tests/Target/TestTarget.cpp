@@ -94,6 +94,7 @@ extern "C" __declspec(noinline) int ExportNameStd() { return 0x5103; }
 extern "C" __declspec(noinline) int ExportNameMember() { return 0x5104; }
 extern "C" __declspec(noinline) int ExportNameUnderscore() { return 0x5105; }
 extern "C" __declspec(noinline) int ExportNamePlain() { return 0x5106; }
+extern "C" __declspec(noinline) int ExportNameDestructor() { return 0x5109; }
 #pragma section(".mfgap$a", read, write)
 #pragma section(".mfgap$b", read, write)
 extern "C" __declspec(allocate(".mfgap$a")) volatile unsigned char ExportGapLow[0x10100] = { 1 };
@@ -105,6 +106,7 @@ extern "C" __declspec(allocate(".mfgap$b")) volatile unsigned char ExportGapHigh
 #pragma comment(linker, "/EXPORT:?mfMember@Widget@mf@@QEAAHH@Z=ExportNameMember")
 #pragma comment(linker, "/EXPORT:_mfTwin=ExportNameUnderscore")
 #pragma comment(linker, "/EXPORT:mfTwin=ExportNamePlain")
+#pragma comment(linker, "/EXPORT:??1Widget@mf@@QEAA@XZ=ExportNameDestructor")
 #pragma comment(linker, "/EXPORT:mfGapLow=ExportGapLow,DATA")
 #pragma comment(linker, "/EXPORT:mfGapHigh=ExportGapHigh,DATA")
 #endif

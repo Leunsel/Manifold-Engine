@@ -305,9 +305,24 @@ namespace Manifold::Asm
                 if (IsWordCharacter(c))
                 {
                     std::size_t end = position;
-                    while (end < line.size() && IsWordCharacter(line[end]))
+                    // ∑ Cheat Engine splits an operand only at blanks and commas, so a C++ name such as
+                    //   game.mf::Widget::~Widget is one word; a single ':' stays a segment or far pointer
+                    //   colon, and '~' anywhere else stays a syntax error.
+                    while (end < line.size())
                     {
-                        ++end;
+                        const std::size_t scope = line.compare(end, 3, "::~") == 0 ? 3 : line.compare(end, 2, "::") == 0 ? 2 : 0;
+                        if (IsWordCharacter(line[end]))
+                        {
+                            ++end;
+                        }
+                        else if (scope != 0 && end + scope < line.size() && IsWordCharacter(line[end + scope]))
+                        {
+                            end += scope;
+                        }
+                        else
+                        {
+                            break;
+                        }
                     }
                     token.Kind = TokenKind::Word;
                     token.Text = std::string(line.substr(position, end - position));

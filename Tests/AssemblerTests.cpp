@@ -756,6 +756,8 @@ namespace Manifold::Tests
                 { "game.exe", Known(0x140000000) },
                 { "kernel32.Sleep", Known(0x7FF812340000) },
                 { "data_1", Known(0x140003000) },
+                { "game.mf::Widget::mfMember", Known(0x140002000) },
+                { "game.mf::Widget::~Widget", Known(0x140001010) },
             };
             const AssembleOptions image = WithSymbols(Mode64(0x140001000), symbols, true);
             ExpectBytes(report, "jmp target", image, "EB 0E");
@@ -770,6 +772,9 @@ namespace Manifold::Tests
             ExpectBytes(report, "lea rcx, [data_1+8]", image, "48 8D 0D 01 20 00 00");
             ExpectBytes(report, "mov eax, [rbx+beef-140001FF0]", image, "8B 43 10");
             ExpectBytes(report, "dq kernel32.Sleep", image, "00 00 34 12 F8 7F 00 00");
+            ExpectBytes(report, "call game.mf::Widget::mfMember", image, "E8 FB 0F 00 00");
+            ExpectBytes(report, "mov rax, [game.mf::Widget::mfMember]", image, "48 8B 05 F9 0F 00 00");
+            ExpectBytes(report, "call game.mf::Widget::~Widget+10", image, "E8 1B 00 00 00");
             const AssembleResult pending = Asm::Assemble("mov eax, dead", image);
             ++report.Cases;
             if (!pending.Ok || !pending.UsedPending || pending.Bytes.size() != 5)
@@ -1122,6 +1127,24 @@ namespace Manifold::Tests
             Expect(report, result.Ok(), "an unused label that is never placed stays allowed", AaOutcome(result));
             result = check("alloc(cave,$100)\nlabel(later)\ncave:\njmp later\nnop\nlater:\nret\n");
             Expect(report, result.Ok(), "a forward reference to a placed label is fine", AaOutcome(result));
+
+            // a module name with '~' (an 8.3 short name) is written unquoted by the templates now
+            {
+                Target::Symbols symbols;
+                Expect(report, symbols.Register("GAME~1.EXE", 0x140000000).Ok(), "register GAME~1.EXE");
+                Asm::AaHost named;
+                named.Symbols = &symbols;
+                for (const std::string& module : { std::string("GAME~1.EXE"), std::string("\"GAME~1.EXE\"") })
+                {
+                    for (const std::string& script : { "alloc(newmem,$1000," + module + "+1234)\nlabel(returnhere)\nnewmem:\njmp returnhere\n" + module + "+1234:\njmp newmem\nreturnhere:\n",
+                                                      "define(hook," + module + "+1234)\nassert(hook,90)\nalloc(newmem,$1000,hook)\nnewmem:\nret\nhook:\njmp newmem\n" })
+                    {
+                        Asm::AaMemory memory;
+                        const Asm::AaResult named64 = Asm::RunAutoAssembler(script, named, memory, options);
+                        Expect(report, named64.Ok(), "template with " + module, AaOutcome(named64));
+                    }
+                }
+            }
 
             // alloc sizes above 7FFFFFFF are refused; they wrapped the 16-byte rounding
             result = check("alloc(huge,$FFFFFFFFFFFFFFF8)\nalloc(next,$10)\n");
