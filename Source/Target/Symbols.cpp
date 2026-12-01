@@ -1030,6 +1030,23 @@ namespace Manifold::Target
         return module ? module->Name + "+" + Hex(address - module->Base) : Hex(address);
     }
 
+    std::string Symbols::DescribeForAssembly(std::uint64_t address) const
+    {
+        std::string name = Describe(address);
+        const auto module = m_process ? m_process->ModuleAt(address) : std::nullopt;
+        if (!module || address == module->Base)
+            return name;
+        const auto table = Exports(*module);
+        const ExportSymbol* found = ExportAtOrBelow(*table, address);
+        if (!found || found->Shown.empty() || found->Shown == found->Name)
+            return name;
+        const std::string offset = address == found->Address ? std::string() : "+" + Hex(address - found->Address);
+        const std::string shown = ShownName(*module, *found);
+        if (name != shown + offset || ResolveBuiltin(shown, {}) == found->Address)
+            return name;
+        return StemOf(*module) + "." + found->Name + offset;
+    }
+
     Evaluation Symbols::Evaluate(std::string_view expression, const ExtraResolver& extra) const
     {
         Parser parser(TrimView(expression), *this, extra, m_process);

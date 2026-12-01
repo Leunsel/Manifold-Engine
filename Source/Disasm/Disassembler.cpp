@@ -420,7 +420,7 @@ namespace Manifold::Disasm
             const auto replace = [&](std::uint64_t value)
                 {
                     const std::string written = Hex(value);
-                    const std::string name = symbols->Describe(value);
+                    const std::string name = symbols->DescribeForAssembly(value);
                     if (name == written)
                         return;
                     std::size_t at = result.Operands.find(written);

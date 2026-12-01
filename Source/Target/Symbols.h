@@ -88,6 +88,10 @@ namespace Manifold::Target
         std::optional<std::uint64_t> Resolve(std::string_view name) const;
         std::uint64_t ResolveExport(std::string_view module, std::string_view name) const;
         std::string Describe(std::uint64_t address) const;
+        // Describe, but an export whose shown name resolves to another address
+        // (a C twin, overloads) gets its export table name, so that text
+        // assembled again reaches the same address.
+        std::string DescribeForAssembly(std::uint64_t address) const;
         std::string ModuleOffset(std::uint64_t address) const;
         std::string AddressText(std::uint64_t address, AddressStyle style) const;
         // The address as a rebased module shows it (see Rebases), or nullopt

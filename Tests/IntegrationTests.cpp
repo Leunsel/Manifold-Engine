@@ -499,6 +499,28 @@ namespace Manifold::Tests
         if (destructor)
             CHECK_EQ(assembledAgain(destructor), std::string("call TestTarget.mf::Widget::~Widget"));
 
+        // A shown name that resolves to another export (a C twin, overloads)
+        // keeps Cheat Engine's name, but the disassembler writes the export
+        // table name, so its text assembles to the same call.
+        const std::uint64_t overInt = exported("?mfOver@@YAHH@Z");
+        const std::uint64_t overDouble = exported("?mfOver@@YAHN@Z");
+        CHECK(overInt && overDouble && overInt != overDouble);
+        CHECK_EQ(symbols.Describe(overInt), std::string("TestTarget.mfOver"));
+        CHECK_EQ(symbols.Describe(overDouble), std::string("TestTarget.mfOver"));
+        CHECK_EQ(assembledAgain(plain), std::string("call TestTarget.mfTwin"));
+        CHECK_EQ(assembledAgain(underscore), std::string("call TestTarget._mfTwin"));
+        CHECK_EQ(assembledAgain(underscore + 1), std::string("call TestTarget._mfTwin+1"));
+        CHECK(symbols.Register("mf_inside_twin", underscore + 2).Ok());
+        CHECK_EQ(assembledAgain(underscore + 2), std::string("call mf_inside_twin"));
+        symbols.Unregister("mf_inside_twin");
+        if (overInt && overDouble)
+        {
+            const std::string texts[] = { assembledAgain(overInt), assembledAgain(overDouble) };
+            const bool intShown = texts[0] == "call TestTarget.mfOver";
+            CHECK_MSG(intShown != (texts[1] == "call TestTarget.mfOver"), texts[0] + " / " + texts[1]);
+            CHECK_EQ(texts[intShown ? 1 : 0], std::string(intShown ? "call TestTarget.?mfOver@@YAHN@Z" : "call TestTarget.?mfOver@@YAHH@Z"));
+        }
+
         // An export with only an ordinal: OrdinalN, N decimal.
         const std::vector<Target::ExportSymbol> exports = symbols.ExportsOf(*module);
         const auto ordinal = std::find_if(exports.begin(), exports.end(), [](const Target::ExportSymbol& symbol) { return symbol.Name == "Ordinal4321"; });
