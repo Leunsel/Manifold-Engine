@@ -1051,7 +1051,7 @@ namespace
                     RememberArmed(addresses[slot]);
                 const std::uint32_t command = block->Command;
                 if (dr7 != 0 || block->Applied != command)
-                    Sweep(block, addresses, dr7, false);
+                    Sweep(block, addresses, dr7, block->Applied != command);
                 block->Applied = command;
             }
             ::Sleep(kSweepMs);

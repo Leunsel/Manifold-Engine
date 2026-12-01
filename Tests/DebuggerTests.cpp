@@ -413,6 +413,79 @@ namespace Manifold::Tests
         CHECK_MSG(engine.Process()->Alive(), "in-process, slot reuse: the target died");
     }
 
+    std::vector<DWORD> TargetThreads(DWORD processId)
+    {
+        std::vector<DWORD> threads;
+        HANDLE snapshot = ::CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snapshot == INVALID_HANDLE_VALUE)
+            return threads;
+        THREADENTRY32 entry{ sizeof(entry) };
+        if (::Thread32First(snapshot, &entry))
+        {
+            do
+            {
+                if (entry.th32OwnerProcessID == processId)
+                    threads.push_back(entry.th32ThreadID);
+            } while (::Thread32Next(snapshot, &entry));
+        }
+        ::CloseHandle(snapshot);
+        return threads;
+    }
+
+    // Threads that hold `address` in one of their debug registers. Reads only
+    // the given threads: a thread snapshot takes tens of milliseconds.
+    std::vector<DWORD> ThreadsHolding(const std::vector<DWORD>& threads, std::uint64_t address)
+    {
+        std::vector<DWORD> holding;
+        for (DWORD id : threads)
+        {
+            HANDLE thread = ::OpenThread(THREAD_GET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, id);
+            if (!thread)
+                continue;
+            alignas(16) CONTEXT context{};
+            context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+            if (::SuspendThread(thread) != static_cast<DWORD>(-1))
+            {
+                if (::GetThreadContext(thread, &context) && (context.Dr0 == address || context.Dr1 == address || context.Dr2 == address || context.Dr3 == address))
+                    holding.push_back(id);
+                ::ResumeThread(thread);
+            }
+            ::CloseHandle(thread);
+        }
+        return holding;
+    }
+
+    // No thread touches `quiet`, so nothing traps on the first watch: the
+    // second can reach the threads only through the agent's sweep.
+    void CheckNewWatchReachesArmedThreads(Engine& engine, DWORD processId)
+    {
+        Debug::Debugger& debugger = engine.Debugger();
+        const std::uint64_t quiet = engine.Evaluate("TestTarget.mfGapHigh").value_or(0);
+        const std::uint64_t flag = engine.Evaluate("TestTarget.g_faultsOn").value_or(0);
+        CHECK_MSG(quiet && flag, "in-process, new watch on armed threads");
+        if (!quiet || !flag)
+            return;
+        Wait(engine, 300);
+        const std::vector<DWORD> threads = TargetThreads(processId);
+        int first = 0;
+        CHECK(debugger.StartWatch(Debug::WatchKind::Writes, quiet, 1, first).Ok());
+        std::vector<DWORD> armed;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+        while (armed.size() < 6 && std::chrono::steady_clock::now() < until)
+            armed = ThreadsHolding(threads, quiet);
+        const auto armedAt = std::chrono::steady_clock::now();
+        int second = 0;
+        CHECK(debugger.StartWatch(Debug::WatchKind::Accesses, flag, 4, second).Ok());
+        CHECK_MSG(armed.size() >= 6, "in-process, new watch on armed threads: the first watch reached " + std::to_string(armed.size()) + " threads");
+        while (std::chrono::steady_clock::now() - armedAt < std::chrono::milliseconds(120))
+            std::this_thread::yield();
+        const std::vector<DWORD> reached = ThreadsHolding(armed, flag);
+        CHECK_MSG(reached.size() == armed.size(), "in-process, new watch on armed threads: 120 ms after a second watch started, " + std::to_string(armed.size() - reached.size()) +
+            " of " + std::to_string(armed.size()) + " threads that the sweep for the first watch had just armed still lack it");
+        debugger.RemoveWatch(second);
+        debugger.RemoveWatch(first);
+    }
+
     void CheckHostSilence(Engine& engine)
     {
         Debug::Debugger& debugger = engine.Debugger();
@@ -1455,6 +1528,7 @@ namespace Manifold::Tests
                 CheckBreakActions(engine, true);
                 CheckWatchesOnOneInstruction(engine, true);
                 CheckSlotReuse(engine);
+                CheckNewWatchReachesArmedThreads(engine, info.dwProcessId);
                 CheckFpuAndExceptions(engine, true);
                 CheckStepOut(engine, true);
                 CheckTraceOneThread(engine, true);
