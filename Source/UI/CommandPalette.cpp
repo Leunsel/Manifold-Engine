@@ -198,7 +198,7 @@ namespace Manifold::UI
                     {
                         Engine& core = m_workspace.Core();
                         if (Table::MemoryRecord* found = core.Table().FindById(id))
-                            core.RequestActive(*found, !found->Active);
+                            m_workspace.RequestActive({ id }, !found->Active);
                     };
                 if (switches)
                     add(std::move(item), flip, reveal);

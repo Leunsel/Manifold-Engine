@@ -116,6 +116,8 @@ namespace Manifold::Table
         std::string LuaOnDeactivate;
 
         std::uint64_t ResolvedAddress = 0;
+        // The address of a plain ACTk copy whose hidden value the user lets this record's writes change too; not saved.
+        std::uint64_t ObscuredAt = 0;
         bool AddressOk = false;
         std::string AddressError;
         std::string ValueText;

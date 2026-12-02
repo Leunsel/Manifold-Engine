@@ -88,6 +88,7 @@ namespace Manifold::UI
         std::string ScanTypeLabel() const;
         Table::MemoryRecord* FocusRecord();
         void WriteValues(const std::vector<int>& ids, const std::string& text);
+        void WriteAnswered(const std::vector<int>& ids, const std::string& text);
         void UndoValueChange();
         void DeleteSelectedRecords(bool ask);
         void RunRecordCommand(Command command, Table::MemoryRecord* record);

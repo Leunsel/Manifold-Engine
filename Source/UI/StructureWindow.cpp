@@ -527,7 +527,8 @@ namespace Manifold::UI
             whole = *value;
         }
         std::memcpy(bytes.data(), &whole, bytes.size());
-        return m_engine.Process()->Write(address, bytes);
+        m_workspace.WriteMemory({ { address, bytes } });
+        return Status::Success();
     }
 
     Table::StructDefinition* StructureWindow::Current()
@@ -2228,7 +2229,7 @@ namespace Manifold::UI
                     if (custom && m_engine.Lua().CustomFromText(*custom, m_editText, address, converted))
                         m_workspace.Report(m_engine.Process()->Write(address, converted));
                     else if (const auto parsed = field.CustomType.empty() ? Scan::ParseValue(field.Type, m_editText, format) : std::nullopt)
-                        m_workspace.Report(m_engine.Process()->Write(address, *parsed));
+                        m_workspace.WriteMemory({ { address, *parsed } });
                     else
                         m_workspace.Report(Status::Fail(ErrorCode::ScanBadValue, m_editText));
                     m_editPath.clear();

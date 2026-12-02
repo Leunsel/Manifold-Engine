@@ -1,7 +1,9 @@
 #include "TestKit.h"
 
 #include "App/Engine.h"
+#include "App/ObscuredTypes.h"
 #include "App/Settings.h"
+#include "Core/RuntimeLog.h"
 #include "Core/Text.h"
 #include "Lua/LuaEngine.h"
 #include "Scan/Obscured.h"
@@ -382,6 +384,206 @@ namespace Manifold::Tests
             ::VirtualFree(page, 0, MEM_RELEASE);
         }
 
+        // #6: writes to the plain copy of a value that the game's detector watches.
+        void CheckHoneypotWrites()
+        {
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            auto* page = static_cast<std::uint8_t*>(::VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+            CHECK(page != nullptr);
+            if (!engine.Process() || !page)
+                return;
+            const std::uint64_t base = reinterpret_cast<std::uint64_t>(page);
+            const ObscuredLayout layout = ObscuredLayoutOf(ObscuredKind::Int, 8);
+            const std::uint64_t copyAt = base + static_cast<std::uint64_t>(layout.Fake);
+            const auto reset = [&]()
+                {
+                    const auto block = Make(ObscuredKind::Int, Plain<std::int32_t>(1234), 0x1A2B3C4D, true);
+                    std::memcpy(page, block.data(), block.size());
+                };
+            const auto copy = [&]()
+                {
+                    std::int32_t value = 0;
+                    std::memcpy(&value, page + layout.Fake, sizeof(value));
+                    return value;
+                };
+            const auto hidden = [&]() { return Decoded(ObscuredKind::Int, std::vector<std::uint8_t>(page, page + layout.Size), false); };
+            const auto check = [&](const char* what, std::int32_t wantedCopy, const char* wantedValue)
+                {
+                    CHECK_MSG(copy() == wantedCopy && hidden() == wantedValue, Format("#6 %s: the copy is %d, the value is %s, wanted %d and %s", what, copy(), hidden().c_str(), wantedCopy, wantedValue));
+                };
+            const auto frozen = [&](Table::MemoryRecord& record, std::int32_t wanted)
+                {
+                    record.FrozenBytes = Plain(wanted);
+                    record.Active = true;
+                    for (int i = 0; i < 200 && copy() != wanted; ++i)
+                    {
+                        engine.Tick();
+                        ::Sleep(5);
+                    }
+                    record.Active = false;
+                };
+
+            // without the user's answer only the copy changes; after "Write Both" the hidden value moves along
+            Table::MemoryRecord& record = engine.Table().AddValue("Gold", Hex(copyAt), ValueType::FourBytes);
+            reset();
+            CHECK(engine.WriteRecord(record, "5000").Ok());
+            check("not answered, value set", 5000, "1234");
+            record.ObscuredAt = copyAt;
+            reset();
+            CHECK(engine.WriteRecord(record, "5000").Ok());
+            check("value set", 5000, "5000");
+            reset();
+            CHECK(engine.AddToRecord(record, 5).Ok());
+            check("value increased", 1239, "1239");
+            reset();
+            frozen(record, 5001);
+            check("frozen", 5001, "5001");
+            // the answer is for one address: a record that points elsewhere writes as it is told
+            record.ObscuredAt = copyAt + 0x100;
+            reset();
+            CHECK(engine.WriteRecord(record, "5000").Ok());
+            check("answered for another address", 5000, "1234");
+            // a value the game is changing right now does not look like one: nothing is written rather than the copy alone
+            record.ObscuredAt = copyAt;
+            reset();
+            page[layout.Hidden] ^= 1;
+            const std::vector<std::uint8_t> half(page, page + layout.Size);
+            CHECK(!engine.WriteRecord(record, "5000").Ok());
+            CHECK(std::memcmp(page, half.data(), half.size()) == 0);
+
+            // an answer that no longer fits is dropped with one failed write; a frozen record stops instead of doing nothing unseen
+            const auto unwatched = [&]()
+                {
+                    reset();
+                    page[layout.FakeActive] = 0;
+                };
+            unwatched();
+            record.ObscuredAt = copyAt;
+            CHECK(!engine.WriteRecord(record, "5000").Ok());
+            CHECK_EQ(record.ObscuredAt, 0ull);
+            CHECK(engine.WriteRecord(record, "5000").Ok());
+            CHECK_EQ(copy(), 5000);
+            unwatched();
+            record.ObscuredAt = copyAt;
+            record.FrozenBytes = Plain<std::int32_t>(5000);
+            record.Active = true;
+            for (int i = 0; i < 100 && record.Active; ++i)
+            {
+                engine.Tick();
+                ::Sleep(5);
+            }
+            CHECK_MSG(!record.Active && record.ObscuredAt == 0 && copy() == 1234, "a frozen record whose answer no longer fits still shows as frozen");
+            record.Active = false;
+            // an answer for another address: a write that fails does not stop the freezing
+            record.Address = "10";
+            record.ObscuredAt = copyAt;
+            record.FrozenBytes = Plain<std::int32_t>(5000);
+            record.Active = true;
+            const double until = engine.Now() + 0.5;
+            while (engine.Now() < until)
+            {
+                engine.Tick();
+                ::Sleep(5);
+            }
+            CHECK_MSG(record.Active, "a failed write at another address stopped the freezing");
+            record.Active = false;
+            record.Address = Hex(copyAt);
+            // another process: the answer is gone
+            record.ObscuredAt = copyAt;
+            engine.CloseProcess();
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK_MSG(record.ObscuredAt == 0, "the answer survived a change of the process");
+            if (!engine.Process())
+                return;
+
+            // ordinary numbers side by side that happen to add up like a struct: only the written one changes
+            record.ObscuredAt = 0;
+            const std::vector<std::vector<std::int32_t>> lists = { { 1, 1, 1, 0, 1 }, { 1, 2, 1, 3, 1 }, { 3, 2, 1, 1, 1 }, { 300, 300, 1, 0, 1 } };
+            for (const std::vector<std::int32_t>& list : lists)
+            {
+                std::memset(page, 0, 0x100);
+                std::memcpy(page, list.data(), list.size() * 4);
+                CHECK(engine.WriteRecord(record, "77").Ok());
+                std::vector<std::int32_t> after(list.size());
+                std::memcpy(after.data(), page, list.size() * 4);
+                std::vector<std::int32_t> expected = list;
+                expected[3] = 77;
+                std::string text;
+                for (const std::int32_t number : after)
+                    text += std::to_string(number) + " ";
+                CHECK_MSG(after == expected, "#6 a write to an ordinary list changed another number: " + text);
+            }
+
+            // every number of 4 or 8 bytes is recognised; a copy the game does not watch, one that differs already and a write of
+            // another size are not
+            struct Case
+            {
+                ObscuredKind Kind;
+                std::vector<std::uint8_t> Old;
+                std::vector<std::uint8_t> New;
+            };
+            const Case cases[] = { { ObscuredKind::Int, Plain<std::int32_t>(1234), Plain<std::int32_t>(-7) },
+                { ObscuredKind::UInt, Plain<std::uint32_t>(3000000000u), Plain<std::uint32_t>(4000000000u) },
+                { ObscuredKind::Long, Plain<std::int64_t>(-5), Plain<std::int64_t>(1ll << 40) }, { ObscuredKind::ULong, Plain<std::uint64_t>(77), Plain<std::uint64_t>(78) },
+                { ObscuredKind::Float, Plain(3.5f), Plain(-0.25f) }, { ObscuredKind::Double, Plain(2.5), Plain(1e100) } };
+            for (const Case& test : cases)
+            {
+                const ObscuredLayout at = ObscuredLayoutOf(test.Kind, 8);
+                const std::uint64_t target = base + static_cast<std::uint64_t>(at.Fake);
+                const auto write = [&](const std::vector<std::uint8_t>& block, std::size_t size, bool known, const char* what)
+                    {
+                        std::memset(page, 0, 0x100);
+                        std::memcpy(page, block.data(), block.size());
+                        const std::string label = std::string(TypeOf(test.Kind).Name) + ", " + what;
+                        CHECK_MSG(FindObscuredCopy(*engine.Process(), target, size).has_value() == known, label);
+                        CHECK_MSG(WriteWithHidden(*engine.Process(), target, std::span<const std::uint8_t>(test.New).first(size)).Ok() == known, label);
+                        const std::vector<std::uint8_t> after(page, page + at.Size);
+                        if (!known)
+                        {
+                            CHECK_MSG(std::memcmp(after.data(), block.data(), block.size()) == 0, label + ": something was written");
+                            return;
+                        }
+                        CHECK_MSG(std::memcmp(after.data() + at.Fake, test.New.data(), size) == 0, label + ": the copy was not written");
+                        CHECK_MSG(Decoded(test.Kind, after, false) == ObscuredText(TypeOf(test.Kind), test.New), label + ": the value is " + Decoded(test.Kind, after, false));
+                        CHECK(std::memcmp(after.data() + at.Key, block.data() + at.Key, static_cast<std::size_t>(at.KeyBytes)) == 0);
+                    };
+                const auto active = Make(test.Kind, test.Old, 0x1122334455667788ull, true);
+                write(active, test.New.size(), true, "a copy the game watches");
+                write(Make(test.Kind, test.Old, 0x1122334455667788ull, false), test.New.size(), false, "a copy the game does not watch");
+                auto apart = active;
+                apart[static_cast<std::size_t>(at.Fake)] ^= 1;
+                write(apart, test.New.size(), false, "a copy that differs already");
+                write(active, 2, false, "two bytes of the copy");
+            }
+
+            // Lua and records without an answer write what they are told; the log says so once per address
+            const auto warnings = [&](std::uint64_t address)
+                {
+                    std::size_t count = 0;
+                    for (const LogEntry& entry : RuntimeLog::Entries())
+                        count += entry.Message.find("only the plain copy of an Anti-Cheat Toolkit value at " + Hex(address)) != std::string::npos;
+                    return count;
+                };
+            auto* other = page + 0x400;
+            const std::uint64_t otherCopy = base + 0x400 + static_cast<std::uint64_t>(layout.Fake);
+            const std::size_t before = warnings(otherCopy);
+            for (int i = 0; i < 2; ++i)
+            {
+                const auto block = Make(ObscuredKind::Int, Plain<std::int32_t>(1234), 0x1A2B3C4D, true);
+                std::memcpy(other, block.data(), block.size());
+                const std::string code = "writeInteger(0x" + Hex(otherCopy) + ", 42)";
+                CHECK(engine.Lua().Run(code, "actk").Ok());
+                std::int32_t written = 0;
+                std::memcpy(&written, other + layout.Fake, sizeof(written));
+                CHECK_EQ(written, 42);
+                CHECK_EQ(Decoded(ObscuredKind::Int, std::vector<std::uint8_t>(other, other + layout.Size), false), "1234");
+            }
+            CHECK_EQ(warnings(otherCopy) - before, std::size_t(1));
+            ::VirtualFree(page, 0, MEM_RELEASE);
+        }
+
         // Read only: how many structs in a running game read as each ACTk type, and how many of them carry the
         // honeypot copy, which has to equal the decrypted value (a check of the codec against the real game).
         int RunObscuredScan(const std::vector<std::string>& arguments)
@@ -667,6 +869,7 @@ namespace Manifold::Tests
             CheckCodec();
             CheckDissectTyping();
             CheckScansAndWrites();
+            CheckHoneypotWrites();
             return Totals().Failures - before;
         }
     }

@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -204,6 +205,23 @@ namespace Manifold::UI
         bool OnlySpinnersAnimating() const;
         void AddAddress(std::uint64_t address, Scan::ValueType type, std::string description = {});
         void Confirm(std::string title, std::string text, std::function<void()> yes, std::string yesLabel = "Yes");
+        // Asks when one of these writes changes the plain copy of a value the game's Anti-Cheat Toolkit watches; write gets the
+        // addresses whose hidden value is to move along. Without such a copy it runs at once.
+        struct PlainWrite
+        {
+            std::uint64_t Address = 0;
+            std::vector<std::uint8_t> Bytes;
+        };
+        void AskObscured(const std::vector<std::pair<std::uint64_t, std::size_t>>& places, std::function<void(const std::set<std::uint64_t>& hidden)> write);
+        void WriteMemory(std::vector<PlainWrite> writes);
+        // Switches records; freezing asks as a new value does.
+        void RequestActive(std::vector<int> ids, bool active);
+        // Remembers the answer for the records at these addresses.
+        void RememberObscured(const std::vector<int>& ids, const std::set<std::uint64_t>& hidden);
+        // The records and the ones below them that a new value (or a switch) reaches as well.
+        std::vector<int> WithChildren(const std::vector<int>& ids, bool Table::RecordOptions::* option);
+        // The records among these that have an address and no answer for it yet.
+        std::vector<std::pair<std::uint64_t, std::size_t>> UnansweredPlaces(const std::vector<int>& ids);
         void Report(const Status& status);
         void NoProcessState(const char* icon, std::string_view text);
 
@@ -318,6 +336,8 @@ namespace Manifold::UI
             std::string YesLabel;
             std::function<void()> Yes;
             unsigned int Viewport = 0;
+            std::string OtherLabel;
+            std::function<void()> Other;
         };
         std::vector<ConfirmRequest> m_confirms;
         std::vector<Backups::Abandoned> m_abandoned;

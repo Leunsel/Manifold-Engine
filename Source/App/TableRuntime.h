@@ -74,6 +74,7 @@ namespace Manifold
         std::string FormatRecord(const Table::MemoryRecord& record, std::span<const std::uint8_t> bytes) const;
         const std::vector<Table::DropDownEntry>& DropDownOf(const Table::MemoryRecord& record) const;
         void ApplyHotkey(Table::MemoryRecord& record, const Table::Hotkey& hotkey);
+        Status WriteBytes(Table::MemoryRecord& record, std::span<const std::uint8_t> bytes);
         Status WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive = true);
         Status AddToRecord(Table::MemoryRecord& record, double delta);
         void RefreshValues(bool force);

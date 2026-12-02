@@ -1321,6 +1321,7 @@ namespace Manifold::UI
             const Lua::CustomType* custom = scanner.Kind() == Scan::ScanKind::Custom ? m_engine.Lua().FindCustomType(scanner.CustomName()) : nullptr;
             if (m_engine.HasProcess())
             {
+                std::vector<Workspace::PlainWrite> writes;
                 for (const ResultTarget& target : m_resultValueTargets)
                 {
                     std::optional<std::vector<std::uint8_t>> bytes;
@@ -1340,13 +1341,9 @@ namespace Manifold::UI
                             custom || scanner.Kind() != Scan::ScanKind::Custom ? m_resultValueText : scanner.CustomName()));
                         break;
                     }
-                    const Status status = m_engine.Process()->Write(target.Address, *bytes);
-                    if (!status)
-                    {
-                        m_workspace.Report(status);
-                        break;
-                    }
+                    writes.push_back({ target.Address, std::move(*bytes) });
                 }
+                m_workspace.WriteMemory(std::move(writes));
                 m_liveValues.clear();
             }
             ImGui::CloseCurrentPopup();
@@ -2377,6 +2374,16 @@ namespace Manifold::UI
 
     void MainWindow::WriteValues(const std::vector<int>& ids, const std::string& text)
     {
+        const std::vector<int> all = m_workspace.WithChildren(ids, &Table::RecordOptions::RecursiveSetValue);
+        m_workspace.AskObscured(m_workspace.UnansweredPlaces(all), [this, ids, all, text](const std::set<std::uint64_t>& hidden)
+            {
+                m_workspace.RememberObscured(all, hidden);
+                WriteAnswered(ids, text);
+            });
+    }
+
+    void MainWindow::WriteAnswered(const std::vector<int>& ids, const std::string& text)
+    {
         Table::AddressList& list = m_engine.Table();
         std::vector<ValueUndo> undo;
         for (int id : ids)
@@ -2408,12 +2415,20 @@ namespace Manifold::UI
         }
         const std::vector<ValueUndo> undo = std::move(m_valueUndo);
         m_valueUndo.clear();
+        std::vector<int> ids;
         for (const ValueUndo& entry : undo)
-        {
-            if (Table::MemoryRecord* record = m_engine.Table().FindById(entry.Id))
-                m_workspace.Report(m_engine.WriteRecord(*record, entry.Text));
-        }
-        m_engine.RefreshValues(true);
+            ids.push_back(entry.Id);
+        const std::vector<int> all = m_workspace.WithChildren(ids, &Table::RecordOptions::RecursiveSetValue);
+        m_workspace.AskObscured(m_workspace.UnansweredPlaces(all), [this, undo, all](const std::set<std::uint64_t>& hidden)
+            {
+                m_workspace.RememberObscured(all, hidden);
+                for (const ValueUndo& entry : undo)
+                {
+                    if (Table::MemoryRecord* record = m_engine.Table().FindById(entry.Id))
+                        m_workspace.Report(m_engine.WriteRecord(*record, entry.Text));
+                }
+                m_engine.RefreshValues(true);
+            });
     }
 
     void MainWindow::DeleteSelectedRecords(bool ask)
@@ -2618,7 +2633,7 @@ namespace Manifold::UI
                         continue;
                     target->Freeze = mode;
                     if (!target->Active)
-                        engine.RequestActive(*target, true);
+                        m_workspace.RequestActive({ target->Id }, true);
                 }
             };
         switch (command)
@@ -2627,8 +2642,10 @@ namespace Manifold::UI
             if (record)
             {
                 const bool target = !record->Active;
+                std::vector<int> ids;
                 for (Table::MemoryRecord* item : selected)
-                    engine.RequestActive(*item, target);
+                    ids.push_back(item->Id);
+                m_workspace.RequestActive(std::move(ids), target);
             }
             break;
         case Command::ChangeRecordValue:
@@ -2783,7 +2800,7 @@ namespace Manifold::UI
         else
         {
             if (ImGui::Checkbox("##active", &active))
-                engine.RequestActive(record, active);
+                m_workspace.RequestActive({ record.Id }, active);
             ImGui::PopStyleVar();
             if (record.Kind == Table::RecordKind::Value)
                 ItemTooltip(record.Active ? "Frozen: the value is written back all the time" : "Freeze the value");
@@ -2870,7 +2887,7 @@ namespace Manifold::UI
                 if (record.Kind == Table::RecordKind::Value)
                     StartInlineEdit(record);
                 else
-                    engine.RequestActive(record, !record.Active);
+                    m_workspace.RequestActive({ record.Id }, !record.Active);
             }
             else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
             {

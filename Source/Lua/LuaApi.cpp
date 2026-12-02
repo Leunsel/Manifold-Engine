@@ -1,6 +1,7 @@
 #include "Lua/LuaApi.h"
 
 #include "App/Engine.h"
+#include "App/ObscuredTypes.h"
 #include "App/Settings.h"
 #include "Core/RuntimeLog.h"
 #include "Core/Text.h"
@@ -88,6 +89,7 @@ namespace Manifold::Lua
                 value = static_cast<T>(luaL_checknumber(state, 2));
             else
                 value = static_cast<T>(lua_isinteger(state, 2) ? lua_tointeger(state, 2) : static_cast<lua_Integer>(luaL_checknumber(state, 2)));
+            WarnObscuredWrite(*process, address, sizeof(T));
             lua_pushboolean(state, process->Write(address, &value, sizeof(T)).Ok());
             return 1;
         }

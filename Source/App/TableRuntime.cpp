@@ -1,6 +1,7 @@
 #include "App/TableRuntime.h"
 
 #include "App/Engine.h"
+#include "App/ObscuredTypes.h"
 #include "App/Sounds.h"
 #include "Core/Profiler.h"
 #include "Core/Text.h"
@@ -242,6 +243,20 @@ namespace Manifold
         return record.DropDown;
     }
 
+    Status TableRuntime::WriteBytes(Table::MemoryRecord& record, std::span<const std::uint8_t> bytes)
+    {
+        const Target::Process& process = *m_engine.Session().Process();
+        if (record.ObscuredAt != 0 && record.ObscuredAt == record.ResolvedAddress)
+        {
+            const Status written = WriteWithHidden(process, record.ResolvedAddress, bytes);
+            if (!written)
+                record.ObscuredAt = 0;
+            return written;
+        }
+        WarnObscuredWrite(process, record.ResolvedAddress, bytes.size());
+        return process.Write(record.ResolvedAddress, bytes);
+    }
+
     Status TableRuntime::WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive)
     {
         if (record.Kind == Table::RecordKind::Value)
@@ -298,7 +313,7 @@ namespace Manifold
                 bytes->assign(current.size(), 0);
                 std::memcpy(bytes->data(), &whole, std::min<std::size_t>(8, bytes->size()));
             }
-            const Status written = m_engine.Session().Process()->Write(record.ResolvedAddress, *bytes);
+            const Status written = WriteBytes(record, *bytes);
             if (!written)
                 return written;
             if (record.Active)
@@ -328,7 +343,7 @@ namespace Manifold
         if (!value)
             return Status::Fail(ErrorCode::ScanBadValue, record.Description);
         const std::vector<std::uint8_t> next = Scan::FromDouble(record.Type, *value + delta, m_engine.Session().Process()->PointerSize());
-        const Status written = m_engine.Session().Process()->Write(record.ResolvedAddress, next);
+        const Status written = WriteBytes(record, next);
         if (written && record.Active)
             record.FrozenBytes = next;
         return written;
@@ -453,7 +468,12 @@ namespace Manifold
                         }
                     }
                 }
-                m_engine.Session().Process()->Write(record.ResolvedAddress, record.FrozenBytes);
+                const bool answered = record.ObscuredAt != 0 && record.ObscuredAt == record.ResolvedAddress;
+                if (const Status written = WriteBytes(record, record.FrozenBytes); !written && answered)
+                {
+                    record.Active = false;
+                    m_engine.Notify(LogLevel::Warning, "\"" + record.Description + "\" is no longer frozen: " + written.Text);
+                }
             });
     }
 

@@ -1,5 +1,6 @@
 #include "UI/Workspace.h"
 
+#include "App/ObscuredTypes.h"
 #include "App/Updates.h"
 #include "Core/Profiler.h"
 #include "Core/Text.h"
@@ -1112,6 +1113,117 @@ namespace Manifold::UI
         m_confirms.push_back({ std::move(title), std::move(text), std::move(yesLabel), std::move(yes), CallerViewport() });
     }
 
+    void Workspace::AskObscured(const std::vector<std::pair<std::uint64_t, std::size_t>>& places, std::function<void(const std::set<std::uint64_t>& hidden)> write)
+    {
+        std::string first;
+        std::set<std::uint64_t> copies;
+        if (m_engine.HasProcess())
+        {
+            for (const auto& [address, size] : places)
+            {
+                const auto found = FindObscuredCopy(*m_engine.Process(), address, size);
+                if (!found)
+                    continue;
+                if (copies.empty())
+                    first = Hex(address) + " looks like the plain copy of an " + found->Type->Name + " at " + Hex(found->Start) + ".";
+                copies.insert(address);
+            }
+        }
+        if (copies.empty())
+        {
+            write({});
+            return;
+        }
+        if (copies.size() > 1)
+            first += " " + std::to_string(copies.size()) + " of the numbers look like that.";
+        const auto answer = [this, write = std::move(write), identity = m_engine.Table().Identity(), generation = m_engine.ProcessGeneration()](const std::set<std::uint64_t>& hidden)
+            {
+                if (m_engine.HasProcess() && m_engine.ProcessGeneration() == generation && m_engine.Table().Identity() == identity)
+                    write(hidden);
+            };
+        Confirm("Anti-Cheat Toolkit", first + " The game can notice when only the copy changes.\n\nWrite Both changes the protected value too. If this is an ordinary number, choose Only This Value.",
+            [answer, copies] { answer(copies); }, "Write Both");
+        m_confirms.back().OtherLabel = "Only This Value";
+        m_confirms.back().Other = [answer] { answer({}); };
+    }
+
+    void Workspace::WriteMemory(std::vector<PlainWrite> writes)
+    {
+        std::vector<std::pair<std::uint64_t, std::size_t>> places;
+        for (const PlainWrite& item : writes)
+            places.emplace_back(item.Address, item.Bytes.size());
+        AskObscured(places, [this, writes = std::move(writes)](const std::set<std::uint64_t>& hidden)
+            {
+                for (const PlainWrite& item : writes)
+                {
+                    const Target::Process& process = *m_engine.Process();
+                    const Status status = hidden.contains(item.Address) ? WriteWithHidden(process, item.Address, item.Bytes) : process.Write(item.Address, item.Bytes);
+                    Report(status);
+                    if (!status)
+                        break;
+                }
+            });
+    }
+
+    void Workspace::RememberObscured(const std::vector<int>& ids, const std::set<std::uint64_t>& hidden)
+    {
+        for (const int id : ids)
+        {
+            Table::MemoryRecord* record = m_engine.Table().FindById(id);
+            if (!record || hidden.empty())
+                continue;
+            m_engine.ResolveRecord(*record);
+            if (record->AddressOk && hidden.contains(record->ResolvedAddress))
+                record->ObscuredAt = record->ResolvedAddress;
+        }
+    }
+
+    std::vector<int> Workspace::WithChildren(const std::vector<int>& ids, bool Table::RecordOptions::* option)
+    {
+        std::vector<int> all = ids;
+        for (std::size_t i = 0; i < all.size(); ++i)
+        {
+            const Table::MemoryRecord* record = m_engine.Table().FindById(all[i]);
+            if (!record || !(record->Options.*option))
+                continue;
+            for (const auto& child : record->Children)
+            {
+                if (std::find(all.begin(), all.end(), child->Id) == all.end())
+                    all.push_back(child->Id);
+            }
+        }
+        return all;
+    }
+
+    std::vector<std::pair<std::uint64_t, std::size_t>> Workspace::UnansweredPlaces(const std::vector<int>& ids)
+    {
+        std::vector<std::pair<std::uint64_t, std::size_t>> places;
+        for (const int id : ids)
+        {
+            Table::MemoryRecord* record = m_engine.Table().FindById(id);
+            if (!record || record->Kind != Table::RecordKind::Value || !record->CustomTypeName.empty() || !m_engine.HasProcess())
+                continue;
+            m_engine.ResolveRecord(*record);
+            if (record->AddressOk && record->ObscuredAt != record->ResolvedAddress)
+                places.emplace_back(record->ResolvedAddress, static_cast<std::size_t>(record->Size(m_engine.Process()->PointerSize())));
+        }
+        return places;
+    }
+
+    void Workspace::RequestActive(std::vector<int> ids, bool active)
+    {
+        const std::vector<int> all = active ? WithChildren(ids, &Table::RecordOptions::ActivateChildren) : std::vector<int>{};
+        AskObscured(UnansweredPlaces(all), [this, ids = std::move(ids), all, active](const std::set<std::uint64_t>& hidden)
+            {
+                RememberObscured(all, hidden);
+                for (const int id : ids)
+                {
+                    if (Table::MemoryRecord* record = m_engine.Table().FindById(id))
+                        m_engine.RequestActive(*record, active);
+                }
+            });
+    }
+
     void Workspace::Report(const Status& status)
     {
         if (!status.Ok())
@@ -1640,7 +1752,10 @@ namespace Manifold::UI
             ImGui::PopTextWrapPos();
             ImGui::Spacing();
             bool done = false;
-            if (AccentButton(request.YesLabel.c_str(), Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+            // ∑ Enter means yes only where there is just yes and cancel: with a third answer it presses the button the keyboard is
+            //   on, and the Enter that ended an edit and raised the question must not answer it.
+            const bool enter = request.OtherLabel.empty() && ImGui::IsKeyPressed(ImGuiKey_Enter, false);
+            if (AccentButton(request.YesLabel.c_str(), Px(100.0f, 0.0f)) || enter)
             {
                 std::function<void()> yes = std::move(request.Yes);
                 done = true;
@@ -1650,6 +1765,19 @@ namespace Manifold::UI
                     yes();
             }
             ImGui::SameLine();
+            if (!done && !request.OtherLabel.empty())
+            {
+                if (Layout::Button(request.OtherLabel, { .Width = Layout::Size::Fixed(130.0f) }))
+                {
+                    std::function<void()> other = std::move(request.Other);
+                    done = true;
+                    ImGui::CloseCurrentPopup();
+                    m_confirms.erase(m_confirms.begin());
+                    if (other)
+                        other();
+                }
+                ImGui::SameLine();
+            }
             if (!done && (ImGui::Button("Cancel", Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
             {
                 ImGui::CloseCurrentPopup();

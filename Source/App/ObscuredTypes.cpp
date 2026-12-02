@@ -1,9 +1,15 @@
 #include "App/ObscuredTypes.h"
 
+#include "Core/RuntimeLog.h"
+#include "Core/Text.h"
 #include "Lua/LuaEngine.h"
 #include "Scan/Obscured.h"
+#include "Target/Process.h"
 
+#include <mutex>
 #include <random>
+#include <set>
+#include <utility>
 
 namespace Manifold
 {
@@ -40,5 +46,47 @@ namespace Manifold
                 };
             lua.RegisterCustomType(std::move(custom));
         }
+    }
+
+    std::optional<ObscuredCopy> FindObscuredCopy(const Target::Process& process, std::uint64_t address, std::size_t size)
+    {
+        if (size != 4 && size != 8)
+            return std::nullopt;
+        for (const Scan::ObscuredType& type : Scan::ObscuredTypes())
+        {
+            if (!Scan::ObscuredScalar(type) || type.Kind == Scan::ObscuredKind::Bool || Scan::ObscuredPlainSize(type) != static_cast<int>(size))
+                continue;
+            ObscuredCopy found{ &type, Scan::ObscuredLayoutOf(type.Kind, process.PointerSize()), 0, {} };
+            found.Start = address - static_cast<std::uint64_t>(found.Layout.Fake);
+            if (found.Start % size != 0)
+                continue;
+            found.Block.resize(static_cast<std::size_t>(found.Layout.Size));
+            std::uint8_t plain[16]{};
+            if (process.ReadExact(found.Start, found.Block.data(), found.Block.size()) && found.Block[static_cast<std::size_t>(found.Layout.FakeActive)] == 1 &&
+                Scan::ObscuredDecode(type, found.Layout, found.Block.data(), plain, true) == Scan::ObscuredState::Plain)
+                return found;
+        }
+        return std::nullopt;
+    }
+
+    Status WriteWithHidden(const Target::Process& process, std::uint64_t address, std::span<const std::uint8_t> bytes)
+    {
+        const std::optional<ObscuredCopy> found = FindObscuredCopy(process, address, bytes.size());
+        if (!found)
+            return Status::Fail(ErrorCode::WriteFailed, Hex(address) + " (the Anti-Cheat Toolkit value there changed or is gone)");
+        return process.Write(found->Start, Scan::ObscuredEncode(*found->Type, found->Layout, found->Block, bytes, 0));
+    }
+
+    void WarnObscuredWrite(const Target::Process& process, std::uint64_t address, std::size_t size)
+    {
+        const std::optional<ObscuredCopy> found = FindObscuredCopy(process, address, size);
+        if (!found)
+            return;
+        static std::mutex lock;
+        static std::set<std::pair<ProcessId, std::uint64_t>> warned;
+        std::lock_guard guard(lock);
+        if (warned.emplace(process.Id(), address).second)
+            LOG_WARN("Memory", "A write may change only the plain copy of an Anti-Cheat Toolkit value at " + Hex(address) + "; the game can notice. The " + found->Type->Name + " is at " +
+                                   Hex(found->Start) + ".");
     }
 }

@@ -17,6 +17,7 @@
 #include "imgui_internal.h"
 
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -898,6 +899,295 @@ namespace Manifold::Tests
             engine.NewTable();
         }
 
+        // #6: an ACTk ObscuredInt with the value 1234 and an active plain copy at + 12.
+        std::uint8_t* g_obscured = nullptr;
+
+        void ResetObscured()
+        {
+            const std::uint32_t key = 0x1A2B3C4D;
+            const std::uint32_t hidden = 1234u ^ key;
+            const std::uint32_t copy = 1234;
+            std::memset(g_obscured, 0, 64);
+            std::memcpy(g_obscured, &key, 4);
+            std::memcpy(g_obscured + 4, &hidden, 4);
+            g_obscured[8] = 1;
+            std::memcpy(g_obscured + 12, &copy, 4);
+            g_obscured[16] = 1;
+        }
+
+        std::pair<std::uint32_t, std::uint32_t> ObscuredCopyAndValue()
+        {
+            std::uint32_t key = 0;
+            std::uint32_t hidden = 0;
+            std::uint32_t copy = 0;
+            std::memcpy(&key, g_obscured, 4);
+            std::memcpy(&hidden, g_obscured + 4, 4);
+            std::memcpy(&copy, g_obscured + 12, 4);
+            return { copy, hidden ^ key };
+        }
+
+        void TypeOver(UiFrames& frames, Workspace& workspace, const char* text)
+        {
+            ImGuiIO& io = ImGui::GetIO();
+            io.AddKeyEvent(ImGuiMod_Ctrl, true);
+            io.AddKeyEvent(ImGuiKey_A, true);
+            frames.Frames(workspace, 1);
+            io.AddKeyEvent(ImGuiKey_A, false);
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            frames.Frames(workspace, 1);
+            io.AddInputCharactersUTF8(text);
+            frames.Frames(workspace, 1);
+            frames.Key(workspace, ImGuiKey_Enter);
+            frames.Frames(workspace, 2);
+        }
+
+        // #6: the plain copy edited in the scan results and in Structure Dissect moves the hidden value along.
+        void HoneypotEdits()
+        {
+            const std::filesystem::path path = TestFolder() / "honeypot.CT";
+            {
+                std::ofstream file(path, std::ios::binary | std::ios::trunc);
+                file << "<CheatTable><Structures StructVersion=\"2\"><Structure Name=\"Player\"><Elements>"
+                        "<Element Offset=\"12\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"fakeValue\" DisplayMethod=\"unsigned integer\"/>"
+                        "</Elements></Structure></Structures></CheatTable>";
+            }
+            Settings settings;
+            settings.StructureRtti = false;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.LoadTable(path, false).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            g_obscured = static_cast<std::uint8_t*>(::VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+            CHECK(g_obscured != nullptr);
+            if (!g_obscured)
+                return;
+            const std::uint64_t base = reinterpret_cast<std::uintptr_t>(g_obscured);
+
+            ResetObscured();
+            Scan::ScanOptions options;
+            options.Value = "1234";
+            options.Start = base;
+            options.Stop = base + 0x1000;
+            options.Type = Scan::ValueType::FourBytes;
+            options.Alignment = 4;
+            options.Writable = Scan::Tristate::Any;
+            CHECK(engine.Scanner().Start(engine.Process(), options, true).Ok());
+            for (int i = 0; i < 300 && !engine.Scanner().Poll(); ++i)
+                ::Sleep(5);
+            CHECK_EQ(engine.Scanner().Count(), 1ull);
+            frames.Frames(workspace, 5);
+            // ∑ the row's ID: "##row" under its number in the table "##found" of the card "##results"; the table scrolls in a child
+            //   window of its own
+            ImGuiWindow* found = nullptr;
+            ImGuiID table = 0;
+            for (ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+            {
+                if (candidate->WasActive && candidate->ParentWindow && std::string(candidate->Name).find("/##found_") != std::string::npos)
+                {
+                    found = candidate;
+                    table = ImHashStr("##found", 0, candidate->ParentWindow->ID);
+                }
+            }
+            CHECK_MSG(found != nullptr, "no results table");
+            if (!found)
+                return;
+            const int row = 0;
+            frames.Frame([&] {
+                ImGui::FocusWindow(found);
+                ImGui::ActivateItemByID(ImHashStr("##row", 0, ImHashData(&row, sizeof(row), table)));
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 2);
+            // each answer, for each place that edits: nothing is written before it
+            const auto answered = [&](const char* where, const char* answer, const std::function<void()>& edit, std::uint32_t copy, std::uint32_t value)
+                {
+                    ResetObscured();
+                    edit();
+                    frames.Frames(workspace, 2);
+                    const auto asked = ObscuredCopyAndValue();
+                    const std::string label = std::string("#6 ") + where + ", " + answer + ": ";
+                    CHECK_MSG(asked.first == 1234 && asked.second == 1234, label + "written before the answer, the copy is " + std::to_string(asked.first) + ", the value is " + std::to_string(asked.second));
+                    CHECK_MSG(frames.Activate(workspace, "Confirm##workspace", answer), label + "no question");
+                    frames.Frames(workspace, 3);
+                    const auto after = ObscuredCopyAndValue();
+                    CHECK_MSG(after.first == copy && after.second == value, label + "the copy is " + std::to_string(after.first) + ", the value is " + std::to_string(after.second));
+                };
+            const auto inResults = [&] {
+                frames.Press(workspace, found->Name, ImGuiKey_E, ImGuiMod_Ctrl);
+                frames.Frames(workspace, 3);
+                TypeOver(frames, workspace, "5000");
+            };
+            answered("scan results", "Cancel", inResults, 1234, 1234);
+            answered("scan results", "Only This Value", inResults, 5000, 1234);
+            answered("scan results", "Write Both", inResults, 5000, 5000);
+
+            // the address list: a new value, and freezing the one it has
+            engine.Scanner().Reset();
+            Table::MemoryRecord& record = engine.Table().AddValue("Gold", Hex(base + 12), Scan::ValueType::FourBytes);
+            engine.RefreshValues(true);
+            frames.Frames(workspace, 3);
+            engine.Table().Select(record.Id, false);
+            const auto inTable = [&] {
+                frames.Key(workspace, ImGuiKey_Enter, "##addresslist");
+                frames.Frames(workspace, 3);
+                TypeOver(frames, workspace, "7000");
+            };
+            answered("address list", "Cancel", inTable, 1234, 1234);
+            answered("address list", "Only This Value", inTable, 7000, 1234);
+            CHECK_EQ(record.ObscuredAt, 0ull);
+            const auto freeze = [&] {
+                frames.Key(workspace, ImGuiKey_Space, "##addresslist");
+                frames.Frames(workspace, 3);
+            };
+            answered("freezing", "Cancel", freeze, 1234, 1234);
+            CHECK(!record.Active);
+            answered("freezing", "Write Both", freeze, 1234, 1234);
+            for (int i = 0; i < 50 && !record.Active; ++i)
+            {
+                engine.Tick();
+                ::Sleep(2);
+            }
+            CHECK_MSG(record.Active && record.ObscuredAt == base + 12, "freezing after Write Both did not remember the answer");
+            engine.RequestActive(record, false);
+            // answered once for this record: the next value is written without another question
+            ResetObscured();
+            inTable();
+            const auto again = ObscuredCopyAndValue();
+            CHECK_MSG(again.first == 7000 && again.second == 7000, "#6 address list, answered before: the copy is " + std::to_string(again.first) + ", the value is " + std::to_string(again.second));
+
+            // Enter presses the button the keyboard is on
+            record.ObscuredAt = 0;
+            ResetObscured();
+            inTable();
+            frames.Frame([&] {
+                if (ImGuiWindow* window = ImGui::FindWindowByName("Confirm##workspace"))
+                {
+                    ImGui::FocusWindow(window);
+                    ImGui::SetNavID(ImHashStr("Only This Value", 0, window->ID), ImGuiNavLayer_Main, 0, ImRect());
+                }
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 2);
+            frames.Key(workspace, ImGuiKey_Enter);
+            frames.Frames(workspace, 3);
+            const auto entered = ObscuredCopyAndValue();
+            CHECK_MSG(entered.first == 7000 && entered.second == 1234, "Enter on Only This Value: the copy is " + std::to_string(entered.first) + ", the value is " + std::to_string(entered.second));
+            for (int i = 0; i < 3 && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup); ++i)
+                frames.Key(workspace, ImGuiKey_Escape);
+
+            // undoing a value change asks as well
+            const auto undo = [&] {
+                std::string list;
+                for (const ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (list.empty() && candidate->WasActive && std::string(candidate->Name).find("##addresslist") != std::string::npos)
+                        list = candidate->Name;
+                }
+                frames.Press(workspace, list, ImGuiKey_Z, ImGuiMod_Ctrl);
+                frames.Frames(workspace, 3);
+            };
+            ResetObscured();
+            engine.RefreshValues(true);
+            inTable();
+            CHECK(frames.Activate(workspace, "Confirm##workspace", "Only This Value"));
+            frames.Frames(workspace, 3);
+            answered("undo", "Cancel", undo, 1234, 1234);
+
+            // the place changes while the question is open: Write Both writes nothing rather than the copy alone
+            ResetObscured();
+            inTable();
+            g_obscured[4] ^= 1;
+            CHECK(frames.Activate(workspace, "Confirm##workspace", "Write Both"));
+            frames.Frames(workspace, 3);
+            CHECK_MSG(ObscuredCopyAndValue().first == 1234, "Write Both wrote the copy alone in the address list");
+            record.ObscuredAt = 0;
+
+            // records below the edited or switched one
+            const std::filesystem::path nested = TestFolder() / "honeypot-nested.CT";
+            {
+                std::ofstream file(nested, std::ios::binary | std::ios::trunc);
+                const std::string child = "<CheatEntries><CheatEntry><ID>2</ID><Description>\"Gold\"</Description><VariableType>4 Bytes</VariableType><Address>" + Hex(base + 12) + "</Address></CheatEntry></CheatEntries>";
+                file << "<CheatTable><CheatEntries><CheatEntry><ID>1</ID><Description>\"Parent\"</Description><Options moRecursiveSetValue=\"1\" moActivateChildrenAsWell=\"1\"/>"
+                        "<VariableType>4 Bytes</VariableType><Address>" << Hex(base + 0x100) << "</Address>" << child << "</CheatEntry></CheatEntries></CheatTable>";
+            }
+            CHECK(engine.LoadTable(nested, false).Ok());
+            engine.RefreshValues(true);
+            frames.Frames(workspace, 3);
+            engine.Table().Select(1, false);
+            answered("a value set for the records below too", "Cancel", inTable, 1234, 1234);
+            answered("a value set for the records below too", "Write Both", inTable, 7000, 7000);
+            if (Table::MemoryRecord* below = engine.Table().FindById(2))
+                below->ObscuredAt = 0;
+            answered("freezing the records below too", "Cancel", freeze, 1234, 1234);
+            CHECK(engine.LoadTable(path, false).Ok());
+            Table::MemoryRecord& again2 = engine.Table().AddValue("Gold", Hex(base + 12), Scan::ValueType::FourBytes);
+            engine.RefreshValues(true);
+            frames.Frames(workspace, 3);
+            engine.Table().Select(again2.Id, false);
+
+            // the table changes while the question is open: nothing is written
+            ResetObscured();
+            inTable();
+            const std::filesystem::path same = TestFolder() / "honeypot-same-id.CT";
+            {
+                std::ofstream file(same, std::ios::binary | std::ios::trunc);
+                file << "<CheatTable><CheatEntries><CheatEntry><ID>" << again2.Id << "</ID><Description>\"Other\"</Description><VariableType>4 Bytes</VariableType><Address>" << Hex(base + 12)
+                     << "</Address></CheatEntry></CheatEntries></CheatTable>";
+            }
+            const int id = again2.Id;
+            CHECK(engine.LoadTable(same, false).Ok());
+            CHECK(engine.Table().FindById(id) != nullptr);
+            CHECK(frames.Activate(workspace, "Confirm##workspace", "Write Both"));
+            frames.Frames(workspace, 2);
+            CHECK_MSG(ObscuredCopyAndValue().first == 1234 && ObscuredCopyAndValue().second == 1234, "the answer wrote although another table was loaded");
+            CHECK(engine.LoadTable(path, false).Ok());
+
+            workspace.OpenStructure(base, "Player");
+            frames.Frames(workspace, 5);
+            const auto inDissect = [&] {
+                frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+                frames.Frames(workspace, 2);
+                frames.Key(workspace, ImGuiKey_Enter, "Structure Dissect");
+                frames.Frames(workspace, 3);
+                TypeOver(frames, workspace, "6000");
+            };
+            answered("Structure Dissect", "Cancel", inDissect, 1234, 1234);
+            answered("Structure Dissect", "Only This Value", inDissect, 6000, 1234);
+            answered("Structure Dissect", "Write Both", inDissect, 6000, 6000);
+            ResetObscured();
+            inDissect();
+            g_obscured[4] ^= 1;
+            CHECK(frames.Activate(workspace, "Confirm##workspace", "Write Both"));
+            frames.Frames(workspace, 3);
+            CHECK_MSG(ObscuredCopyAndValue().first == 1234, "Write Both wrote the copy alone in Structure Dissect");
+
+            // the same field shown as single bits
+            Table::StructDefinition* player = engine.Structures().Find("Player");
+            CHECK(player && !player->Fields.empty());
+            if (!player || player->Fields.empty())
+                return;
+            player->Fields.front().Display = Table::FieldDisplay::Binary;
+            const auto inBits = [&] {
+                frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+                frames.Frames(workspace, 2);
+                frames.Key(workspace, ImGuiKey_Enter, "Structure Dissect");
+                frames.Frames(workspace, 3);
+                TypeOver(frames, workspace, "1011");
+            };
+            answered("bits in Structure Dissect", "Write Both", inBits, 11, 11);
+            player->Fields.front().Display = Table::FieldDisplay::Unsigned;
+
+            // a value that is no such copy is written at once
+            ResetObscured();
+            g_obscured[16] = 0;
+            inDissect();
+            CHECK_MSG(ObscuredCopyAndValue().first == 6000 && !ImGui::IsPopupOpen("Confirm##workspace", ImGuiPopupFlags_AnyPopupId), "an ordinary value was not written at once");
+            engine.NewTable();
+            ::VirtualFree(g_obscured, 0, MEM_RELEASE);
+        }
+
         int RunWorkspaceTests()
         {
             const int before = Totals().Failures;
@@ -913,6 +1203,7 @@ namespace Manifold::Tests
             DissectFollowsChildStart();
             DissectChildStartEdges();
             DissectEditsOffsetInto();
+            HoneypotEdits();
             return Totals().Failures - before;
         }
     }

@@ -296,6 +296,7 @@ namespace Manifold
                     record.ScriptMemory = {};
                 }
                 record.AddressOk = false;
+                record.ObscuredAt = 0;
                 record.ValueText = "??";
             });
         LOG_INFO("Process", "Closed " + m_target.Process()->Name());
