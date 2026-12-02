@@ -553,8 +553,15 @@ namespace Manifold::Updates
             const std::string relative = Relative(folder, step.Target);
             if (!step.Existed || !StartsWithNoCase(relative, "autorun/"))
                 continue;
-            const std::filesystem::path copy = backup / std::filesystem::path(Utf8ToWide(relative)).make_preferred();
-            std::filesystem::create_directories(copy.parent_path(), error);
+            const std::filesystem::path first = backup / std::filesystem::path(Utf8ToWide(relative)).make_preferred();
+            std::filesystem::create_directories(first.parent_path(), error);
+            // ∑ After an install that failed part way the next one gets the same backup folder, and the target may already be
+            //   stock text: another text that is kept there stays, this one goes beside it.
+            std::vector<std::uint8_t> current;
+            (void)FetchFile(WideToUtf8(step.Target.wstring()), current, kMaxDownload);
+            std::filesystem::path copy = first;
+            for (int n = 2; std::filesystem::exists(copy, error) && !SameContent(copy, current); ++n)
+                copy = WithSuffix(first, "-" + std::to_string(n));
             if (!std::filesystem::copy_file(step.Target, copy, std::filesystem::copy_options::overwrite_existing, error))
             {
                 dropStaged();

@@ -10,6 +10,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -292,6 +293,40 @@ namespace Manifold::Tests
             CHECK_MSG(ReadText(second / "autorun/modules/a.lua") == "stock 1.1.0", "the second install did not keep the text it replaced: " + ReadText(second / "autorun/modules/a.lua"));
         }
 
+        // N29: an install that fails after it replaced the edited autorun file leaves no installed version, so the next one uses
+        // the same backup folder; the edits the first one kept stay there, and so does every other text.
+        void InstallAfterFailureKeepsBackup(const std::filesystem::path& root)
+        {
+            const std::filesystem::path folder = root / "failed-program";
+            const std::filesystem::path backup = root / "failed-backups" / Updates::BackupFolderName("1.0.0", "");
+            WriteText(folder / "autorun/modules/a.lua", "mine, edited");
+            WriteText(folder / "ManifoldClr.exe", "clr 1");
+            const HANDLE held = ::CreateFileW((folder / "ManifoldClr.exe").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            CHECK(held != INVALID_HANDLE_VALUE);
+            CHECK(!Updates::Apply(folder, { { "autorun/modules/a.lua", ToBytes("stock 1.1.0") }, { "ManifoldClr.exe", ToBytes("clr 2") } }, backup).Ok());
+            ::CloseHandle(held);
+            CHECK(ReadText(backup / "autorun/modules/a.lua") == "mine, edited" && ReadText(folder / "autorun/modules/a.lua") == "stock 1.1.0");
+            const auto kept = [&]()
+                {
+                    std::vector<std::string> texts;
+                    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(backup / "autorun/modules"))
+                        texts.push_back(ReadText(entry.path()));
+                    std::sort(texts.begin(), texts.end());
+                    return Join(texts, " | ");
+                };
+            Updates::Applied applied;
+            CHECK(Updates::Apply(folder, { { "autorun/modules/a.lua", ToBytes("stock 1.1.1") }, { "ManifoldClr.exe", ToBytes("clr 3") } }, backup, &applied).Ok());
+            CHECK_MSG(kept() == "mine, edited | stock 1.1.0", "after a failed install and another one the backup holds: " + kept());
+            CHECK(applied.Kept.size() == 1 && ReadText(folder / "autorun/modules/a.lua") == "stock 1.1.1");
+            // a text that is there already is not kept twice
+            WriteText(folder / "autorun/modules/a.lua", "stock 1.1.0");
+            CHECK(Updates::Apply(folder, { { "autorun/modules/a.lua", ToBytes("stock 1.1.2") } }, backup).Ok());
+            CHECK_MSG(kept() == "mine, edited | stock 1.1.0", "a text that was kept before is there again: " + kept());
+            // a third text goes beside the two
+            CHECK(Updates::Apply(folder, { { "autorun/modules/a.lua", ToBytes("stock 1.1.3") } }, backup).Ok());
+            CHECK_MSG(kept() == "mine, edited | stock 1.1.0 | stock 1.1.2", "a third text: " + kept());
+        }
+
         // #14 (O4): quitting while the update check waits for a connect that never answers returns at once, not after WinINet's
         // 20 s timeout. 10.255.255.1 is not routed, so the connect hangs where packets are dropped and fails at once elsewhere.
         void CheckStopsAtOnce()
@@ -391,6 +426,7 @@ namespace Manifold::Tests
         Unpacking();
         Install(root);
         SecondInstallKeepsBackup(root);
+        InstallAfterFailureKeepsBackup(root);
         CheckStopsAtOnce();
         Rollback(root);
         LeftoversAfterFailure(root);

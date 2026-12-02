@@ -103,7 +103,8 @@ namespace Manifold::Updates
     // Puts the files into the folder. Every new file is written beside its
     // target first, so a full disk changes nothing; a failed swap puts the
     // old files back. Autorun files the user may have edited are copied to
-    // backup before they are replaced. Nothing else in the folder is touched.
+    // backup before they are replaced, beside another text of the same name
+    // that is there already. Nothing else in the folder is touched.
     Status Apply(const std::filesystem::path& folder, const std::vector<File>& files, const std::filesystem::path& backup, Applied* applied = nullptr);
     // Removes the <name>.update-old files the last install left (listed in
     // the folder's update-leftovers.txt, nothing else). Returns what is still locked.
