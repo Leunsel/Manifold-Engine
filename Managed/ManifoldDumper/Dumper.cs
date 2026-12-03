@@ -344,7 +344,7 @@ namespace Manifold.Managed
                 return 0x15;
             if (type.IsEnum)
                 return 0x11;
-            switch (System.Type.GetTypeCode(type))
+            switch (Codes.Of(type))
             {
             case System.TypeCode.Boolean: return 0x02;
             case System.TypeCode.Char: return 0x03;
@@ -366,7 +366,33 @@ namespace Manifold.Managed
                 return 0x19;
             if (type == typeof(object))
                 return 0x1C;
+            // A function pointer is the only type left without a base type.
+            if (type.BaseType == null && !type.IsInterface)
+                return 0x1B;
             return type.IsValueType ? 0x11u : 0x12u;
+        }
+    }
+
+    // ∑ Type.GetTypeCode ends the process on Mono (g_error) when it is asked about a function pointer, and no
+    //   catch block sees that. Comparing the types asks the runtime nothing.
+    static class Codes
+    {
+        public static TypeCode Of(Type type)
+        {
+            if (type == typeof(bool)) return TypeCode.Boolean;
+            if (type == typeof(char)) return TypeCode.Char;
+            if (type == typeof(sbyte)) return TypeCode.SByte;
+            if (type == typeof(byte)) return TypeCode.Byte;
+            if (type == typeof(short)) return TypeCode.Int16;
+            if (type == typeof(ushort)) return TypeCode.UInt16;
+            if (type == typeof(int)) return TypeCode.Int32;
+            if (type == typeof(uint)) return TypeCode.UInt32;
+            if (type == typeof(long)) return TypeCode.Int64;
+            if (type == typeof(ulong)) return TypeCode.UInt64;
+            if (type == typeof(float)) return TypeCode.Single;
+            if (type == typeof(double)) return TypeCode.Double;
+            if (type == typeof(string)) return TypeCode.String;
+            return TypeCode.Object;
         }
     }
 }

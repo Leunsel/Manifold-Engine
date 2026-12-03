@@ -803,7 +803,7 @@ namespace Manifold.Managed
 
         static int Primitive(Type type)
         {
-            switch (Type.GetTypeCode(type))
+            switch (Codes.Of(type))
             {
             case TypeCode.Boolean:
             case TypeCode.SByte:
@@ -848,7 +848,7 @@ namespace Manifold.Managed
             if (width > 0)
             {
                 byte[] raw;
-                switch (Type.GetTypeCode(type))
+                switch (Codes.Of(type))
                 {
                 case TypeCode.Boolean: raw = new byte[] { (byte)((bool)value ? 1 : 0) }; break;
                 case TypeCode.SByte: raw = new byte[] { (byte)(sbyte)value }; break;
@@ -895,7 +895,7 @@ namespace Manifold.Managed
             {
                 if (at < 0 || at + width > from.Length)
                     throw new ArgumentException("the value for " + type.Name + " is too short");
-                switch (Type.GetTypeCode(type))
+                switch (Codes.Of(type))
                 {
                 case TypeCode.Boolean: return from[at] != 0;
                 case TypeCode.SByte: return (sbyte)from[at];

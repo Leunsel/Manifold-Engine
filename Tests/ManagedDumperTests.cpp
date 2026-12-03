@@ -255,6 +255,9 @@ namespace Manifold::Tests
             CHECK(text.find(F::kNamespace) != std::string_view::npos);
             for (const char* member : { "Begin", "Release", "DumpToFile", "State", "Types", "Cancel", "Data", "Size" })
                 CHECK_MSG(text.find(member) != std::string_view::npos, member);
+            // ∑ Mono ends the process (g_error) when Type.GetTypeCode is asked about a function pointer type, and Unity
+            //   modules have fields of that type.
+            CHECK_MSG(text.find("GetTypeCode") == std::string_view::npos, "the managed assembly calls Type.GetTypeCode");
         }
 
         int RunChild(const std::wstring& arguments, DWORD waitMs)
