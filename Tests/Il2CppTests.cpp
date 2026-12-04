@@ -158,6 +158,37 @@ namespace Manifold::Tests
             return Until([&] { return !unity.State().Busy; }, milliseconds);
         }
 
+        // A script's job always ends: it runs after the jobs before it, and the
+        // explorer being off, Cancel and a slow game each give ME-4109.
+        void CheckScriptJobs(Target::UnityExplorer& unity)
+        {
+            using namespace std::chrono_literals;
+            std::atomic<bool> ran = false;
+            auto job = unity.RunForScript("A script's job", [&] { ran = true; return Status::Success(); });
+            const Status done = job->Wait(15s);
+            CHECK_MSG(done.Ok() && ran, "a script's job: " + done.Text);
+
+            unity.SetEnabled(false);
+            job = unity.RunForScript("A script's job while off", [] { return Status::Success(); });
+            CHECK(job->Finished());
+            CHECK(job->Wait(0ms).Code == ErrorCode::UnityNoFrame);
+            unity.SetEnabled(true);
+
+            std::atomic<bool> release = false;
+            auto blocker = unity.RunForScript("A slow job", [&]
+                {
+                    Until([&] { return release.load(); }, 5000);
+                    return Status::Success();
+                });
+            auto queued = unity.RunForScript("A queued job", [] { return Status::Success(); });
+            CHECK(blocker->Wait(100ms).Code == ErrorCode::UnityNoFrame);
+            unity.Cancel();
+            CHECK(queued->Finished());
+            CHECK(queued->Wait(0ms).Code == ErrorCode::UnityNoFrame);
+            release = true;
+            CHECK(blocker->Wait(15s).Ok());
+        }
+
         int NodeNamed(const Target::UnityTree& tree, const std::string& name)
         {
             for (std::size_t i = 0; i < tree.Nodes.size(); ++i)
@@ -335,6 +366,8 @@ namespace Manifold::Tests
         CHECK(ReadValue(process, hookSlot) != hookCode);
         const std::int32_t framesBefore = counter(frameCounter);
         CHECK(Until([&] { return counter(frameCounter) > framesBefore + 3; }, 3000));
+
+        CheckScriptJobs(unity);
 
         Target::UnityTree tree = unity.Tree();
         CHECK(tree.Read);

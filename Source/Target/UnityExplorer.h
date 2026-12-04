@@ -196,6 +196,24 @@ namespace Manifold::Target
         std::chrono::steady_clock::time_point HookedSince{};
     };
 
+    // A job a script waits for. It ends once it ran, or with ME-4109 when it
+    // never will: the explorer was off or shut down, the runtime went away,
+    // or Cancel dropped it from the queue.
+    class ScriptJob
+    {
+    public:
+        bool Finished() const;
+        // The job's result, or ME-4109 when it did not end in time.
+        Status Wait(std::chrono::milliseconds timeout);
+        void Finish(Status status);
+
+    private:
+        mutable std::mutex m_lock;
+        std::condition_variable m_wake;
+        bool m_done = false;
+        Status m_status;
+    };
+
     struct ExplorerExitNote
     {
         std::string Text;
@@ -244,6 +262,9 @@ namespace Manifold::Target
         UnityStatus State() const;
         std::uint64_t Generation() const { return m_generation.load(); }
         void Cancel();
+
+        // Runs a script's job on the job thread, after the jobs queued before it.
+        std::shared_ptr<ScriptJob> RunForScript(std::string task, std::function<Status()> job);
 
         void ReadScenes();
         void ExpandScene(int scene);

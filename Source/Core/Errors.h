@@ -92,6 +92,9 @@
     X(ClrNoMember, 4105) \
     X(MonoNotLoaded, 4106) \
     X(MonoWrongRuntime, 4107) \
+    X(UnityUnheld, 4108) \
+    X(UnityNoFrame, 4109) \
+    X(UnityNotAllowed, 4110) \
     X(UnrealNotResolved, 4201) \
     X(UnrealUnknownType, 4202) \
     X(UnrealNoProperty, 4203) \

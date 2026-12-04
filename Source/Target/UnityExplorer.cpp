@@ -303,6 +303,62 @@ namespace Manifold::Target
         Publish();
     }
 
+    bool ScriptJob::Finished() const
+    {
+        std::lock_guard lock(m_lock);
+        return m_done;
+    }
+
+    Status ScriptJob::Wait(std::chrono::milliseconds timeout)
+    {
+        std::unique_lock lock(m_lock);
+        if (!m_wake.wait_for(lock, timeout, [this] { return m_done; }))
+            return Status::Fail(ErrorCode::UnityNoFrame, " within " + std::to_string(timeout.count() / 1000) + " s");
+        return m_status;
+    }
+
+    void ScriptJob::Finish(Status status)
+    {
+        {
+            std::lock_guard lock(m_lock);
+            if (m_done)
+                return;
+            m_done = true;
+            m_status = std::move(status);
+        }
+        m_wake.notify_all();
+    }
+
+    std::shared_ptr<ScriptJob> UnityExplorer::RunForScript(std::string task, std::function<Status()> job)
+    {
+        // ∑ Post drops a job without a word, and Cancel and Shutdown destroy queued ones unrun; the runner's
+        //   destructor is the one place that sees all of them, so a waiting script always gets an answer.
+        struct Runner
+        {
+            std::shared_ptr<ScriptJob> Job;
+            std::function<Status()> Body;
+            ~Runner() { Job->Finish(Status::Fail(ErrorCode::UnityNoFrame, ": the request was dropped")); }
+        };
+        auto result = std::make_shared<ScriptJob>();
+        auto runner = std::make_shared<Runner>();
+        runner->Job = result;
+        runner->Body = std::move(job);
+        Post(std::move(task), [runner]
+            {
+                Status status;
+                try
+                {
+                    status = runner->Body();
+                }
+                catch (const std::exception& error)
+                {
+                    status = Status::Fail(ErrorCode::MonoCallFailed, std::string("internal error: ") + error.what());
+                }
+                runner->Job->Finish(std::move(status));
+            });
+        return result;
+    }
+
     bool UnityExplorer::Aborted() const
     {
         std::lock_guard lock(m_jobLock);
