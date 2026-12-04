@@ -262,16 +262,30 @@ namespace UnityEngine
 
 namespace UnityEngine.SceneManagement
 {
+    // Unity 6000.3 and 6000.4 wrap the number of a scene in structs; in 6000.3 the hash code is not that number.
+    public struct SceneHandle
+    {
+        internal int m_Value;
+
+        public override int GetHashCode()
+        {
+            return m_Value ^ 0x6B4E5A27;
+        }
+    }
+
+    // Scene 2 has such a handle, the others have the plain number of older versions.
     public struct Scene
     {
-        internal int m_Handle;
+        internal int m_Number;
+        internal object m_Handle;
 
         internal Scene(int handle)
         {
-            m_Handle = handle;
+            m_Number = handle;
+            m_Handle = handle == 2 ? (object)new SceneHandle { m_Value = handle } : handle;
         }
 
-        public int handle
+        public object handle
         {
             get { return m_Handle; }
         }
@@ -281,18 +295,18 @@ namespace UnityEngine.SceneManagement
             get
             {
                 string found;
-                return World.Scenes.TryGetValue(m_Handle, out found) ? found : (m_Handle == World.DontDestroyHandle ? "DontDestroyOnLoad" : "");
+                return World.Scenes.TryGetValue(m_Number, out found) ? found : (m_Number == World.DontDestroyHandle ? "DontDestroyOnLoad" : "");
             }
         }
 
         public int buildIndex
         {
-            get { return m_Handle == World.DontDestroyHandle ? -1 : m_Handle - 1; }
+            get { return m_Number == World.DontDestroyHandle ? -1 : m_Number - 1; }
         }
 
         public int rootCount
         {
-            get { return World.Roots(m_Handle).Length; }
+            get { return World.Roots(m_Number).Length; }
         }
 
         public bool isLoaded
@@ -302,12 +316,12 @@ namespace UnityEngine.SceneManagement
 
         public GameObject[] GetRootGameObjects()
         {
-            return World.Roots(m_Handle);
+            return World.Roots(m_Number);
         }
 
         public void GetRootGameObjects(List<GameObject> into)
         {
-            into.AddRange(World.Roots(m_Handle));
+            into.AddRange(World.Roots(m_Number));
         }
     }
 

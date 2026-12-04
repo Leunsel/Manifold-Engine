@@ -229,10 +229,13 @@ namespace Manifold.Managed
             if (legacy != null)
                 return legacy.Handle;
             object handle = Unity.TryGet(scene, "handle");
-            if (handle is int)
-                return (int)handle;
-            FieldInfo field = scene.GetType().GetField("m_Handle", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-            return field != null ? (int)field.GetValue(scene) : 0;
+            if (handle == null)
+            {
+                FieldInfo field = scene.GetType().GetField("m_Handle", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                handle = field != null ? field.GetValue(scene) : null;
+            }
+            // ∑ Since Unity 6000.3 the number sits in structs (SceneHandle, EntityId); in 6000.3 their hash code is not the number.
+            return handle != null ? BitConverter.ToInt32(Values.ToBytes(handle, 8), 0) : 0;
         }
 
         static void ListScenes(int group, Writer output)

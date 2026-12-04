@@ -994,6 +994,10 @@ namespace Manifold::Tests
                     CHECK_EQ(handle, 1);
                     CHECK_EQ(roots, 2);
                 }
+                else
+                {
+                    CHECK_EQ(handle, 2);
+                }
             }
             CHECK(in.Ok() && mainSlot > 0);
         }
