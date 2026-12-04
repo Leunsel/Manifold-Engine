@@ -263,7 +263,7 @@ namespace Manifold::Tests
         // manifold.unity over the explorer's job thread: what it hands out can be
         // passed back until release(); nothing else can, and nothing runs
         // without the user's consent or inside a time-limited callback.
-        void CheckUnityApi(Engine& engine, Target::UnityExplorer& unity, std::uint64_t player, std::uint64_t health)
+        void CheckUnityApi(Engine& engine, Target::UnityExplorer& unity, std::uint64_t player, std::uint64_t health, const std::function<std::int32_t(const char*)>& counter)
         {
             const std::string code = Format("local PLAYER, HEALTH = 0x%llX, 0x%llX\n", static_cast<unsigned long long>(player), static_cast<unsigned long long>(health)) + R"LUA(
                 local u = manifold.unity
@@ -310,14 +310,27 @@ namespace Manifold::Tests
                 local types = assert(u.find("System.Type")); eq(#types > 0, true, "a heap scan")
                 v, err = u.gameObject(types[1].object); refused(v, err, "ME-4108", "an object found by scanning memory")
                 v, err = u.gameObject(PLAYER + 16); refused(v, err, "ME-4108", "an address inside an object")
-                eq(u.release(), true, "release")
-                v, err = u.gameObject(PLAYER); refused(v, err, "ME-4108", "a released object")
                 local ok, problem = pcall(u.scenes, 1); eq(ok, false, "an argument too many")
                 return "ok"
             )LUA";
             std::string result;
+            const std::int32_t handlesBefore = counter("g_il2cppHandlesLive");
             Status status = engine.Lua().RunWithResult(code, "manifold.unity on IL2CPP", result);
             CHECK_MSG(status.Ok() && result == "ok", "manifold.unity on IL2CPP: " + (status.Ok() ? result : status.Text));
+
+            // release() gives the script's handles back to the game, and only those;
+            // they are freed with the next batch, here the scene list.
+            const std::int32_t handlesHeld = counter("g_il2cppHandlesLive");
+            status = engine.Lua().RunWithResult(Format("local PLAYER = 0x%llX\n", static_cast<unsigned long long>(player)) + R"LUA(
+                if manifold.unity.release() ~= true then return "release" end
+                local v, err = manifold.unity.gameObject(PLAYER)
+                if v ~= nil or err.code ~= "ME-4108" then return "a released object: " .. tostring(err and err.code) end
+                if #assert(manifold.unity.scenes()) ~= 3 then return "scenes" end
+                return "ok")LUA", "manifold.unity release", result);
+            CHECK_MSG(status.Ok() && result == "ok", status.Ok() ? result : status.Text);
+            const std::int32_t handlesAfter = counter("g_il2cppHandlesLive");
+            CHECK_MSG(handlesHeld > handlesBefore && handlesAfter == handlesBefore,
+                "GC handles before the script " + std::to_string(handlesBefore) + ", with its objects " + std::to_string(handlesHeld) + ", after release " + std::to_string(handlesAfter));
 
             {
                 Lua::LuaEngine::TimeLimit limit(engine.Lua(), 30000, "a test callback");
@@ -791,7 +804,6 @@ namespace Manifold::Tests
         found = search("System.Type", "", false);
         CHECK_MSG(found.Error.empty(), found.Error);
         CHECK(found.HeapScan && found.Total >= 2 && !found.Hits.empty());
-        CheckUnityApi(engine, unity, playerNode.Object, health);
 
         // Nothing ran off the game's main thread, every GC handle was a real
         // one, and Shutdown gives all of them back, sets runInBackground
@@ -817,6 +829,15 @@ namespace Manifold::Tests
         CHECK(Act(unity, [&] { unity.ExpandNode(camera); }));
         CHECK(unity.Tree().Nodes[static_cast<std::size_t>(camera)].ChildrenLoaded);
         CHECK(counter("g_il2cppInvokes") > invokesPaused);
+
+        // manifold.unity, after the window let go of its tree and search, so
+        // that the script holds objects of its own.
+        CHECK(Act(unity, [&] { unity.ReadScenes(); }));
+        unity.Search({ "Game.Health", "", false });
+        Until([&] { return unity.SearchResult().Done; }, 15000);
+        CheckUnityApi(engine, unity, playerNode.Object, health, counter);
+        if (const auto kept = Inspected(unity, health))
+            CHECK_MSG(!kept->Unheld && kept->Error.empty(), "the window's component after a script's release: " + kept->Error);
         CHECK_EQ(counter("g_il2cppOffThread"), 0);
         engine.Managed().Stop();
         CHECK_EQ(counter("g_il2cppHandlesLive"), 0);

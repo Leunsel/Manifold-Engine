@@ -8014,7 +8014,7 @@ end
 
 do
 )MLUA"),
-            std::string_view(R"MLUA(  local unity = area("unity", "Unity objects of a Mono or IL2CPP game, 64-bit and 32-bit: scenes, game objects, their components and transforms, the same ones Extensions > Mono / .NET Dissector's scene explorer shows. Unlike `manifold.mono` these functions run the game's own code on its main thread, through Manifold's agent (Mono) or a small stub on a per-frame Unity method (IL2CPP), so they need `manifold.mono.load()`, a game that renders frames, and the user's consent: until the user turns the scene explorer on or says yes to `requestAccess`, they return `nil` and an `ME-4110` error. An answer takes a few frames. In a thread from `createThread` a call waits without blocking the program; outside one it blocks until the game answers, at most about a minute, and in a timer, hotkey or event handler it raises `ME-7007`, as the handler's time limit cannot stop it. `ME-4109` means the game did not answer the request, `ME-4102` that a call into the game failed. Objects are addresses, so `manifold.mono.fields` and Structure Dissect read them. Only objects these functions handed out can be passed back to them (`ME-4108` otherwise, also for an address from a scan); they stay held, so the game does not free them, until `release`, until Runtime > Shut Down, or until the process closes. Scripts together hold at most 20,000 objects.")
+            std::string_view(R"MLUA(  local unity = area("unity", "Unity objects of a Mono or IL2CPP game, 64-bit and 32-bit: scenes, game objects, their components and transforms, the same ones Extensions > Mono / .NET Dissector's scene explorer shows. Unlike `manifold.mono` these functions run the game's own code on its main thread, through Manifold's agent (Mono) or a small stub on a per-frame Unity method (IL2CPP), so they need `manifold.mono.load()`, a game that renders frames, and the user's consent: until the user turns the scene explorer on or says yes to `requestAccess`, they return `nil` and an `ME-4110` error. An answer takes a few frames. In a thread from `createThread` a call waits without blocking the program; outside one it blocks until the game answers or 120 s have passed, and in a timer, hotkey or event handler it raises `ME-7007`, as the handler's time limit cannot stop it. `ME-4109` means the game did not answer the request, `ME-4102` that a call into the game failed. Objects are addresses, so `manifold.mono.fields` and Structure Dissect read them. Only objects these functions handed out can be passed back to them (`ME-4108` otherwise, also for an address from a scan); they stay held, so the game does not free them, until `release`, until Runtime > Shut Down, or until the process closes. Once scripts hold 20,000 objects, further requests are refused with `ME-4108` until `release`.")
 
   local function waiting(path)
     local problem = native.unityCanWait()
@@ -8224,9 +8224,9 @@ end)
 
 define(doc, "annotations", {
   params = { { name = "fn", type = "function" } },
-  returns = "`{ … }` like `entry`, or nil, error",
 )MLUA"),
-            std::string_view(R"MLUA(  doc = "Reads the LuaLS annotations above a function's definition without registering anything.",
+            std::string_view(R"MLUA(  returns = "`{ … }` like `entry`, or nil, error",
+  doc = "Reads the LuaLS annotations above a function's definition without registering anything.",
 }, function(fn)
   return docResult(native.docAnnotations(fn))
 end)
@@ -8447,9 +8447,9 @@ local function checkOptions(path, keys, options)
   if options.labelPosition ~= nil and options.labelPosition ~= "left" and options.labelPosition ~= "above" and options.labelPosition ~= "right" then
     misuse(('%s: options.labelPosition must be "left", "above" or "right", got %q'):format(path, options.labelPosition))
   end
-  if options.align ~= nil and not ROW_ALIGNS[options.align] then
 )MLUA"),
-            std::string_view(R"MLUA(    misuse(('%s: options.align must be one of "left", "center", "right", got %q'):format(path, options.align))
+            std::string_view(R"MLUA(  if options.align ~= nil and not ROW_ALIGNS[options.align] then
+    misuse(('%s: options.align must be one of "left", "center", "right", got %q'):format(path, options.align))
   end
   if options.columns ~= nil and keys.columns == "integer" and (options.columns < 1 or options.columns > 16) then
     misuse(("%s: options.columns must be 1 to 16, got %d"):format(path, options.columns))
