@@ -2,6 +2,7 @@
 
 #include "Core/Errors.h"
 #include "Target/ManagedRuntime.h"
+#include "Target/MonoLayout.h"
 #include "Target/RemoteCall.h"
 
 #include <atomic>
@@ -227,6 +228,38 @@ namespace Manifold::Target
         std::optional<ManagedObject> ObjectAt(std::uint64_t address);
         std::optional<int> FieldOffset(std::string_view className, std::string_view fieldName);
 
+        // Mono and IL2CPP: calls a runtime function by its mono_ name (on
+        // IL2CPP the il2cpp_ one), and a function that returns a C string.
+        std::optional<std::uint64_t> Call(const char* function, std::uint64_t a0 = 0, std::uint64_t a1 = 0, std::uint64_t a2 = 0, std::uint64_t a3 = 0);
+        std::string CallText(const char* function, std::uint64_t handle);
+        // A MonoType* / Il2CppType* as the explorer and Lua show it.
+        MonoTypeInfo TypeInfo(std::uint64_t type);
+        // The name of any class handle, also of one that was not enumerated
+        // (a generic instance, an array).
+        std::string ClassName(std::uint64_t klass);
+        // The class handle of the object whose header is exactly at an
+        // address, or 0 when no known object is there.
+        std::uint64_t ObjectClass(std::uint64_t address);
+
+        // How a layout read reaches the game: Exec runs the calls that build a
+        // class's runtime data (its vtable), Args hands out argument memory in
+        // the game. Without them the worker runs every call and the bridge
+        // lends an argument page of its own.
+        struct LayoutAccess
+        {
+            std::function<std::optional<std::uint64_t>(const char*, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t)> Exec;
+            std::function<std::uint64_t(std::size_t)> Args;
+        };
+        // One class with all its members, its parents' included: fields with
+        // their types and static storage, properties, methods with their
+        // signatures, enum values. Reads the runtime's metadata only; no
+        // managed code runs.
+        std::shared_ptr<const MonoClassLayout> ReadLayout(std::uint64_t klass, const LayoutAccess* access = nullptr);
+        // ReadLayout through the bridge's own access, kept until the classes
+        // are read again; `fresh` reads it anew (a class's static storage
+        // appears once the game has used the class).
+        std::shared_ptr<const MonoClassLayout> LayoutOf(std::uint64_t klass, bool fresh = false);
+
     private:
         friend class UnityExplorer;
         friend class AgentLink;
@@ -255,6 +288,13 @@ namespace Manifold::Target
         std::string GenericInstanceName(std::uint64_t klass, const std::string& space, const std::string& name);
         void DescribeValueType(const std::string& prefix, std::uint64_t klass, MonoField& field);
         std::optional<std::string> ResolveHead(std::uint64_t header, bool allowRuntimeFallback);
+        std::shared_ptr<Process> Proc() const;
+        std::string TypeName(std::uint64_t type);
+        std::vector<std::string> LayoutChain(std::uint64_t klass);
+        std::vector<std::uint64_t> DrainList(const char* function, std::uint64_t object);
+        void ReadMonoMembers(MonoClassLayout& layout, std::uint64_t klass, const LayoutAccess& access);
+        void ReadIl2CppMembers(MonoClassLayout& layout, std::uint64_t klass, const LayoutAccess& access);
+        bool TypeCacheCurrent();
 
         std::shared_ptr<Process> m_process;
         std::function<bool()> m_paused;
@@ -278,6 +318,18 @@ namespace Manifold::Target
         std::atomic<std::uint64_t> m_generation{ 0 };
         std::atomic<bool> m_useDumper{ true };
         std::atomic<bool> m_readByDumper{ false };
+
+        // The layout reader's caches, under m_typeLock and dropped when the
+        // classes are read again; m_layoutLock guards the bridge's own
+        // argument page. Neither is held while m_lock is.
+        std::mutex m_typeLock;
+        std::uint64_t m_typesGeneration = 0;
+        std::map<std::uint64_t, MonoTypeInfo> m_types;
+        std::map<std::uint64_t, std::string> m_typeClassNames;
+        std::map<std::uint64_t, std::shared_ptr<const MonoClassLayout>> m_layouts;
+        std::mutex m_layoutLock;
+        std::uint64_t m_layoutArgs = 0;
+        std::size_t m_layoutArgsUsed = 0;
 
         std::mutex m_unityLock;
         std::unique_ptr<UnityExplorer> m_unity;

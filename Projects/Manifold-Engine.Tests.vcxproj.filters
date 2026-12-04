@@ -483,6 +483,9 @@
     <ClCompile Include="..\Source\Target\Mono.cpp">
       <Filter>Source\Target</Filter>
     </ClCompile>
+    <ClCompile Include="..\Source\Target\MonoLayout.cpp">
+      <Filter>Source\Target</Filter>
+    </ClCompile>
     <ClCompile Include="..\Source\Target\MonoRuntime.cpp">
       <Filter>Source\Target</Filter>
     </ClCompile>

@@ -27,31 +27,14 @@ namespace Manifold::Target
         constexpr const char* kGoneText = "the object is gone (the game destroyed it, e.g. on a scene change), so nothing was called on it";
         constexpr const char* kUnheldText = "Manifold does not hold this object; open it from its parent (the scene tree, a field or a property) first";
         constexpr auto kHeartbeatEvery = std::chrono::seconds(2);
-        constexpr int kMaxMembers = 4096;
-        constexpr std::uint32_t kFieldStatic = 0x10;
-        constexpr std::uint32_t kFieldLiteral = 0x40;
-        constexpr std::uint32_t kMethodStatic = 0x10;
 
         // Set on the explorer's job thread, the only thread that may make
         // remote calls for names and layouts; drawing code only reads caches.
         thread_local bool t_jobThread = false;
 
-        int PrimitiveSize(int code, int pointer)
-        {
-            switch (code)
-            {
-            case MonoTypeCode::Boolean: case MonoTypeCode::I1: case MonoTypeCode::U1: return 1;
-            case MonoTypeCode::Char: case MonoTypeCode::I2: case MonoTypeCode::U2: return 2;
-            case MonoTypeCode::I4: case MonoTypeCode::U4: case MonoTypeCode::R4: return 4;
-            case MonoTypeCode::I8: case MonoTypeCode::U8: case MonoTypeCode::R8: return 8;
-            case MonoTypeCode::I: case MonoTypeCode::U: case MonoTypeCode::Ptr: case MonoTypeCode::FnPtr: return pointer;
-            default: return 0;
-            }
-        }
-
         bool IsPrimitive(int code)
         {
-            return PrimitiveSize(code, 8) > 0;
+            return MonoPrimitiveSize(code, 8) > 0;
         }
 
         std::uint64_t LoadPointer(const std::uint8_t* bytes, std::size_t pointer)
@@ -151,7 +134,7 @@ namespace Manifold::Target
             default:
                 break;
             }
-            const int size = PrimitiveSize(code, pointer);
+            const int size = MonoPrimitiveSize(code, pointer);
             if (!size)
                 return fail("not a simple value");
             const auto number = ParseInteger(value);
@@ -378,7 +361,6 @@ namespace Manifold::Target
             m_slotAddress.clear();
             m_addressSlot.clear();
         }
-        m_types.clear();
         m_chains.clear();
         {
             std::lock_guard state(m_stateLock);
@@ -435,18 +417,7 @@ namespace Manifold::Target
 
     std::optional<std::uint64_t> UnityExplorer::Worker(const char* function, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3)
     {
-        std::string translated;
-        if (const std::string_view name(function); name.starts_with("mono_") && Il2())
-        {
-            translated = name == "mono_class_from_mono_type" ? "il2cpp_class_from_type"
-                       : name == "mono_array_element_size" ? "il2cpp_class_array_element_size"
-                       : "il2cpp_" + std::string(name.substr(5));
-            function = translated.c_str();
-        }
-        std::lock_guard bridge(m_mono.m_lock);
-        if (!m_mono.m_present)
-            return std::nullopt;
-        return m_mono.CallFn(function, a0, a1, a2, a3);
+        return m_mono.Call(function, a0, a1, a2, a3);
     }
 
     std::optional<std::uint64_t> UnityExplorer::Exec(const char* function, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3)
@@ -565,63 +536,12 @@ namespace Manifold::Target
 
     std::string UnityExplorer::WorkerString(const char* function, std::uint64_t handle)
     {
-        const auto pointer = Worker(function, handle);
-        if (!pointer || !*pointer)
-            return {};
-        return m_mono.m_call.ReadCString(*pointer);
-    }
-
-    std::string UnityExplorer::TypeName(std::uint64_t type)
-    {
-        const auto text = Worker("mono_type_get_name", type);
-        if (!text || !*text)
-            return {};
-        std::string name = m_mono.m_call.ReadCString(*text);
-        Worker("mono_free", *text);
-        return name;
+        return m_mono.CallText(function, handle);
     }
 
     MonoTypeInfo UnityExplorer::TypeInfo(std::uint64_t type)
     {
-        if (!type)
-            return {};
-        if (const auto found = m_types.find(type); found != m_types.end())
-            return found->second;
-        const auto process = Proc();
-        const int pointer = process ? process->PointerSize() : 8;
-        MonoTypeInfo info;
-        info.Code = static_cast<int>(Worker("mono_type_get_type", type).value_or(0) & 0xFF);
-        info.ValueCode = info.Code;
-        info.Class = Worker("mono_class_from_mono_type", type).value_or(0);
-        info.Name = TypeName(type);
-        if (IsPrimitive(info.Code))
-        {
-            info.ValueType = true;
-            info.Size = PrimitiveSize(info.Code, pointer);
-        }
-        else if ((info.Code == MonoTypeCode::ValueType || info.Code == MonoTypeCode::GenericInst) && info.Class &&
-                 (Worker("mono_class_is_valuetype", info.Class).value_or(0) & 0xFF))
-        {
-            info.ValueType = true;
-            if (Worker("mono_class_is_enum", info.Class).value_or(0) & 0xFF)
-            {
-                info.Enum = true;
-                if (const auto base = Worker("mono_class_enum_basetype", info.Class); base && *base)
-                    info.ValueCode = static_cast<int>(Worker("mono_type_get_type", *base).value_or(MonoTypeCode::I4) & 0xFF);
-                else
-                    info.ValueCode = MonoTypeCode::I4;
-                info.Size = std::max(1, PrimitiveSize(info.ValueCode, pointer));
-            }
-            else
-            {
-                const std::int64_t size = static_cast<std::int32_t>(Worker("mono_class_value_size", info.Class, 0).value_or(0) & 0xFFFFFFFFu);
-                info.Size = static_cast<int>(std::clamp<std::int64_t>(size, 1, 4096));
-            }
-        }
-        else if (info.Code == MonoTypeCode::Void)
-            info.Size = 0;
-        m_types[type] = info;
-        return info;
+        return m_mono.TypeInfo(type);
     }
 
     std::string UnityExplorer::ClassName(std::uint64_t klass)
@@ -651,16 +571,7 @@ namespace Manifold::Target
                 Post("Reading a class name", [this, klass] { ClassName(klass); Publish(); });
             return {};
         }
-        std::string name;
-        if (const auto type = Worker("mono_class_get_type", klass); type && *type)
-            name = TypeName(*type);
-        if (name.empty())
-        {
-            const std::string space = WorkerString("mono_class_get_namespace", klass);
-            name = WorkerString("mono_class_get_name", klass);
-            if (!space.empty())
-                name = space + "." + name;
-        }
+        std::string name = m_mono.ClassName(klass);
         std::lock_guard state(m_stateLock);
         m_classNames[klass] = name;
         return name;
@@ -849,228 +760,13 @@ namespace Manifold::Target
             if (const auto found = m_layouts.find(klass); found != m_layouts.end())
                 return found->second;
         }
-        auto layout = std::make_shared<MonoClassLayout>();
-        const auto process = Proc();
-        if (!klass || !process)
-            return layout;
-        layout->Klass = klass;
-        layout->Name = ClassName(klass);
-        if (const auto image = Worker("mono_class_get_image", klass); image && *image)
-            layout->Image = WorkerString("mono_image_get_name", *image);
-        layout->TypeToken = static_cast<std::uint32_t>(Worker("mono_class_get_type_token", klass).value_or(0) & 0xFFFFFFFFu);
-        layout->Chain = ChainOf(klass);
-        const auto has = [&](const char* name) { return std::find(layout->Chain.begin(), layout->Chain.end(), name) != layout->Chain.end(); };
-        layout->UnityObject = has("UnityEngine.Object");
-        layout->GameObject = has("UnityEngine.GameObject");
-        layout->Component = has("UnityEngine.Component");
-        layout->Transform = has("UnityEngine.Transform");
-        layout->Behaviour = has("UnityEngine.Behaviour");
-        layout->ValueType = (Worker("mono_class_is_valuetype", klass).value_or(0) & 0xFF) != 0;
-        layout->Enum = layout->ValueType && (Worker("mono_class_is_enum", klass).value_or(0) & 0xFF) != 0;
-        layout->Rank = static_cast<int>(Worker("mono_class_get_rank", klass).value_or(0) & 0xFF);
-        if (layout->Rank > 0)
-        {
-            if (const auto element = Worker("mono_class_get_element_class", klass); element && *element)
-                if (const auto type = Worker("mono_class_get_type", *element); type && *type)
-                    layout->Element = TypeInfo(*type);
-            layout->ElementSize = static_cast<int>(Worker("mono_array_element_size", klass).value_or(static_cast<std::uint64_t>(process->PointerSize())) & 0xFFFF);
-        }
-
-        if (Il2())
-        {
-            Il2LoadMembers(*layout, klass);
-            std::lock_guard state(m_stateLock);
-            m_layouts[klass] = layout;
-            m_layoutQueued.erase(klass);
-            return layout;
-        }
-
-        std::uint64_t domain = 0;
-        {
-            std::lock_guard bridge(m_mono.m_lock);
-            domain = m_mono.m_domain;
-        }
+        if (!klass || !Proc())
+            return std::make_shared<MonoClassLayout>();
         const std::size_t mark = m_argsUsed;
-        const std::uint64_t iter = ArgSpace(8);
-        const std::uint64_t paramIter = ArgSpace(8);
-        const std::size_t pointer = static_cast<std::size_t>(process->PointerSize());
-        const std::uint64_t names = ArgSpace(8 * 64);
-        const std::uint64_t literal = ArgSpace(64);
-        const std::uint64_t zero = 0;
-        const auto reset = [&](std::uint64_t at) { process->Write(at, &zero, sizeof(zero)); };
-        std::uint64_t current = klass;
-        for (int depth = 0; current && depth < 48 && iter; ++depth, current = Worker("mono_class_get_parent", current).value_or(0))
-        {
-            const std::string declaring = ClassName(current);
-            if (declaring == "System.Object" || declaring == "System.ValueType" || declaring == "System.Enum")
-                break;
-            std::string image;
-            if (const auto owner = Worker("mono_class_get_image", current); owner && *owner)
-                image = WorkerString("mono_image_get_name", *owner);
-            const auto token = [&](const char* function, std::uint64_t handle)
-                {
-                    return handle ? static_cast<std::uint32_t>(Worker(function, handle).value_or(0) & 0xFFFFFFFFu) : 0u;
-                };
-            std::uint64_t vtable = 0;
-            std::uint64_t staticData = 0;
-            bool vtableRead = false;
-            const auto statics = [&]
-                {
-                    if (!vtableRead)
-                    {
-                        vtableRead = true;
-                        vtable = Exec("mono_class_vtable", domain, current).value_or(0);
-                        if (vtable)
-                            staticData = Exec("mono_vtable_get_static_field_data", vtable).value_or(0);
-                    }
-                };
-
-            reset(iter);
-            for (int n = 0; n < kMaxMembers; ++n)
-            {
-                const auto field = Worker("mono_class_get_fields", current, iter);
-                if (!field || !*field)
-                    break;
-                MonoMember member;
-                member.Kind = MonoMemberKind::Field;
-                member.Handle = *field;
-                member.Declaring = declaring;
-                member.Image = image;
-                member.Token = token("mono_class_get_field_token", *field);
-                member.Name = WorkerString("mono_field_get_name", *field);
-                const std::uint32_t flags = static_cast<std::uint32_t>(Worker("mono_field_get_flags", *field).value_or(0) & 0xFFFFFFFFu);
-                member.Static = (flags & kFieldStatic) != 0;
-                member.Literal = (flags & kFieldLiteral) != 0;
-                member.Offset = static_cast<int>(Worker("mono_field_get_offset", *field).value_or(0) & 0xFFFFFFFFu);
-                if (const auto type = Worker("mono_field_get_type", *field); type && *type)
-                    member.Type = TypeInfo(*type);
-                if (member.Static)
-                {
-                    statics();
-                    member.VTable = vtable;
-                    member.StaticData = staticData;
-                    if (member.Literal && vtable && literal && member.Type.Size <= 64)
-                    {
-                        std::uint8_t clear[64] = {};
-                        process->Write(literal, clear, sizeof(clear));
-                        Exec("mono_field_static_get_value", vtable, *field, literal);
-                        member.LiteralBytes.resize(member.Type.ValueType ? static_cast<std::size_t>(member.Type.Size) : pointer);
-                        process->ReadExact(literal, member.LiteralBytes.data(), member.LiteralBytes.size());
-                    }
-                }
-                if (layout->Enum && depth == 0)
-                {
-                    if (member.Literal && !member.LiteralBytes.empty())
-                    {
-                        std::int64_t value = 0;
-                        std::memcpy(&value, member.LiteralBytes.data(), std::min<std::size_t>(8, member.LiteralBytes.size()));
-                        const int size = static_cast<int>(member.LiteralBytes.size());
-                        if (size < 8 && (member.Type.ValueCode == MonoTypeCode::I1 || member.Type.ValueCode == MonoTypeCode::I2 || member.Type.ValueCode == MonoTypeCode::I4))
-                            value = (value << (64 - size * 8)) >> (64 - size * 8);
-                        layout->EnumValues.push_back({ value, member.Name });
-                    }
-                    if (!member.Static && member.Name == "value__")
-                        continue;
-                }
-                layout->Members.push_back(std::move(member));
-            }
-
-            std::vector<std::string> propertyNames;
-            reset(iter);
-            for (int n = 0; n < kMaxMembers; ++n)
-            {
-                const auto property = Worker("mono_class_get_properties", current, iter);
-                if (!property || !*property)
-                    break;
-                MonoMember member;
-                member.Kind = MonoMemberKind::Property;
-                member.Handle = *property;
-                member.Declaring = declaring;
-                member.Name = WorkerString("mono_property_get_name", *property);
-                member.Getter = Worker("mono_property_get_get_method", *property).value_or(0);
-                member.Setter = Worker("mono_property_get_set_method", *property).value_or(0);
-                member.Image = image;
-                member.GetterToken = token("mono_method_get_token", member.Getter);
-                member.SetterToken = token("mono_method_get_token", member.Setter);
-                propertyNames.push_back(member.Name);
-                const std::uint64_t accessor = member.Getter ? member.Getter : member.Setter;
-                if (!accessor)
-                    continue;
-                const auto signature = Worker("mono_method_signature", accessor);
-                if (!signature || !*signature)
-                    continue;
-                const int count = static_cast<int>(Worker("mono_signature_get_param_count", *signature).value_or(0) & 0xFFFFFFFFu);
-                if (member.Getter)
-                {
-                    if (count != 0)
-                        continue;  // an indexer
-                    if (const auto type = Worker("mono_signature_get_return_type", *signature); type && *type)
-                        member.Type = TypeInfo(*type);
-                }
-                else
-                {
-                    if (count != 1)
-                        continue;
-                    reset(paramIter);
-                    if (const auto type = Worker("mono_signature_get_params", *signature, paramIter); type && *type)
-                        member.Type = TypeInfo(*type);
-                }
-                const std::uint32_t flags = static_cast<std::uint32_t>(Worker("mono_method_get_flags", accessor, 0).value_or(0) & 0xFFFFFFFFu);
-                member.Static = (flags & kMethodStatic) != 0;
-                layout->Members.push_back(std::move(member));
-            }
-
-            reset(iter);
-            for (int n = 0; n < kMaxMembers; ++n)
-            {
-                const auto method = Worker("mono_class_get_methods", current, iter);
-                if (!method || !*method)
-                    break;
-                MonoMember member;
-                member.Kind = MonoMemberKind::Method;
-                member.Handle = *method;
-                member.Declaring = declaring;
-                member.Image = image;
-                member.Token = token("mono_method_get_token", *method);
-                member.Name = WorkerString("mono_method_get_name", *method);
-                if (member.Name == ".ctor" || member.Name == ".cctor")
-                    continue;
-                // Property accessors show as the property, not as methods.
-                if (member.Name.size() > 4 && (member.Name.rfind("get_", 0) == 0 || member.Name.rfind("set_", 0) == 0) &&
-                    std::find(propertyNames.begin(), propertyNames.end(), member.Name.substr(4)) != propertyNames.end())
-                    continue;
-                const std::uint32_t flags = static_cast<std::uint32_t>(Worker("mono_method_get_flags", *method, 0).value_or(0) & 0xFFFFFFFFu);
-                member.Static = (flags & kMethodStatic) != 0;
-                const auto signature = Worker("mono_method_signature", *method);
-                if (signature && *signature)
-                {
-                    if (const auto type = Worker("mono_signature_get_return_type", *signature); type && *type)
-                        member.Type = TypeInfo(*type);
-                    const int count = static_cast<int>(Worker("mono_signature_get_param_count", *signature).value_or(0) & 0xFFFFFFFFu);
-                    reset(paramIter);
-                    for (int p = 0; p < count && p < 64; ++p)
-                    {
-                        const auto type = Worker("mono_signature_get_params", *signature, paramIter);
-                        if (!type || !*type)
-                            break;
-                        member.Params.push_back(TypeInfo(*type));
-                    }
-                    if (names && count > 0 && count <= 64)
-                    {
-                        std::vector<std::uint8_t> raw(static_cast<std::size_t>(count) * pointer, 0);
-                        process->Write(names, raw.data(), raw.size());
-                        Worker("mono_method_get_param_names", *method, names);
-                        process->ReadExact(names, raw.data(), raw.size());
-                        for (std::size_t p = 0; p < static_cast<std::size_t>(count); ++p)
-                        {
-                            const std::uint64_t text = LoadPointer(raw.data() + p * pointer, pointer);
-                            member.ParamNames.push_back(text ? m_mono.m_call.ReadCString(text, 128) : std::string());
-                        }
-                    }
-                }
-                layout->Members.push_back(std::move(member));
-            }
-        }
+        MonoBridge::LayoutAccess access;
+        access.Exec = [this](const char* function, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3) { return Exec(function, a0, a1, a2, a3); };
+        access.Args = [this](std::size_t bytes) { return ArgSpace(bytes); };
+        std::shared_ptr<const MonoClassLayout> layout = m_mono.ReadLayout(klass, &access);
         m_argsUsed = mark;
         std::lock_guard state(m_stateLock);
         m_layouts[klass] = layout;
@@ -1147,7 +843,7 @@ namespace Manifold::Target
         const auto need = [&](std::size_t n) { return size >= n; };
         if (type.Enum)
         {
-            const int width = std::max(1, PrimitiveSize(code, static_cast<int>(objects.Pointer)));
+            const int width = std::max(1, MonoPrimitiveSize(code, static_cast<int>(objects.Pointer)));
             if (!need(static_cast<std::size_t>(width)))
                 return { "??" };
             std::int64_t value = 0;

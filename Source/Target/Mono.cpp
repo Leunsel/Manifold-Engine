@@ -282,7 +282,16 @@ namespace Manifold::Target
             if (m_unity)
                 m_unity->Shutdown();
         }
+        std::uint64_t layoutArgs = 0;
+        {
+            std::lock_guard layouts(m_layoutLock);
+            layoutArgs = m_layoutArgs;
+            m_layoutArgs = 0;
+            m_layoutArgsUsed = 0;
+        }
         std::lock_guard lock(m_lock);
+        if (layoutArgs && m_process && m_process->Alive())
+            m_process->Free(layoutArgs);
         if (m_backend)
             m_backend->Detach();
         m_call.Stop();

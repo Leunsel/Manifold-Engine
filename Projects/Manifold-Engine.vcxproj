@@ -259,6 +259,7 @@ python "$(ProjectDir)..\Tools\check_ui_raw.py"</Command>
     <ClCompile Include="..\Source\Target\ManagedAgent.cpp" />
     <ClCompile Include="..\Source\Target\ManagedDumper.cpp" />
     <ClCompile Include="..\Source\Target\Mono.cpp" />
+    <ClCompile Include="..\Source\Target\MonoLayout.cpp" />
     <ClCompile Include="..\Source\Target\MonoRuntime.cpp" />
     <ClCompile Include="..\Source\Target\PatchScan.cpp" />
     <ClCompile Include="..\Source\Target\PdbSymbols.cpp" />
@@ -491,6 +492,7 @@ python "$(ProjectDir)..\Tools\check_ui_raw.py"</Command>
     <ClInclude Include="..\Source\Target\ManagedDumper.h" />
     <ClInclude Include="..\Source\Target\ManagedRuntime.h" />
     <ClInclude Include="..\Source\Target\Mono.h" />
+    <ClInclude Include="..\Source\Target\MonoLayout.h" />
     <ClInclude Include="..\Source\Target\MonoRuntime.h" />
     <ClInclude Include="..\Source\Target\PatchScan.h" />
     <ClInclude Include="..\Source\Target\PdbSymbols.h" />
