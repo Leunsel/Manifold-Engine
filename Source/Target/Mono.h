@@ -295,6 +295,7 @@ namespace Manifold::Target
         void ReadMonoMembers(MonoClassLayout& layout, std::uint64_t klass, const LayoutAccess& access);
         void ReadIl2CppMembers(MonoClassLayout& layout, std::uint64_t klass, const LayoutAccess& access);
         bool TypeCacheCurrent();
+        std::uint64_t FailedCalls();
 
         std::shared_ptr<Process> m_process;
         std::function<bool()> m_paused;

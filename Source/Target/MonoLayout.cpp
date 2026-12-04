@@ -87,6 +87,12 @@ namespace Manifold::Target
         return false;
     }
 
+    std::uint64_t MonoBridge::FailedCalls()
+    {
+        std::lock_guard lock(m_lock);
+        return m_failedCalls;
+    }
+
     MonoTypeInfo MonoBridge::TypeInfo(std::uint64_t type)
     {
         if (!type)
@@ -153,6 +159,7 @@ namespace Manifold::Target
             if (const auto found = m_typeClassNames.find(klass); found != m_typeClassNames.end())
                 return found->second;
         }
+        const std::uint64_t failures = FailedCalls();
         std::string name;
         if (const auto type = Call("mono_class_get_type", klass); type && *type)
             name = TypeName(*type);
@@ -163,8 +170,9 @@ namespace Manifold::Target
             if (!space.empty())
                 name = space + "." + name;
         }
+        const bool complete = FailedCalls() == failures;
         std::lock_guard lock(m_typeLock);
-        if (TypeCacheCurrent() && m_generation.load() == generation)
+        if (complete && TypeCacheCurrent() && m_generation.load() == generation)
             m_typeClassNames[klass] = name;
         return name;
     }
@@ -217,9 +225,11 @@ namespace Manifold::Target
             if (const auto found = m_layouts.find(klass); found != m_layouts.end())
                 return found->second;
         }
+        const std::uint64_t failures = FailedCalls();
         std::shared_ptr<const MonoClassLayout> layout = ReadLayout(klass);
+        const bool complete = FailedCalls() == failures;
         std::lock_guard lock(m_typeLock);
-        if (layout->Klass && TypeCacheCurrent() && m_generation.load() == generation)
+        if (layout->Klass && complete && TypeCacheCurrent() && m_generation.load() == generation)
             m_layouts[klass] = layout;
         return layout;
     }

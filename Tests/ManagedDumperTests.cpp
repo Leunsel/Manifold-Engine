@@ -736,6 +736,35 @@ namespace Manifold::Tests
             DWORD exit = 0;
             ::GetExitCodeProcess(target.Info.hProcess, &exit);
             CHECK_MSG(exit == STILL_ACTIVE, "the --mono-api target ended with " + Hex(exit, 8));
+
+            // A class read while the helper in the game is frozen is read again once it runs.
+            const Status loaded = engine.Lua().RunWithResult("return tostring(manifold.mono.load())", "manifold.mono.load", result);
+            CHECK_MSG(loaded.Ok() && result == "true", "manifold.mono.load: " + (loaded.Ok() ? result : loaded.Text));
+            CHECK(engine.Mono().ClassDetails("Game.Hero").has_value());
+            const Target::Process& process = *engine.Process();
+            CHECK(process.Suspend());
+            engine.Lua().RunWithResult("manifold.mono.class('Game.Hero') return 'ok'", "manifold.mono frozen", result);
+            CHECK(process.Resume());
+            ::Sleep(300);
+            const Status again = engine.Lua().RunWithResult(R"LUA(
+                local c = manifold.mono.class("Game.Hero")
+                local health
+                for _, f in ipairs(c and c.fields or {}) do if f.name == "health" then health = f.type end end
+                return tostring(c and c.parent) .. " " .. tostring(health)
+            )LUA", "manifold.mono after the helper ran again", result);
+            CHECK_MSG(again.Ok() && result == "Game.Unit System.Int32",
+                "manifold.mono after the helper ran again, " + targetPath.filename().string() + ": " + (again.Ok() ? result : again.Text));
+
+            // A class name whose call timed out is asked for again, not kept.
+            engine.Lua().RunWithResult("manifold.mono.unload() return tostring(manifold.mono.load())", "manifold.mono.load", result);
+            const std::uint64_t slow = engine.Evaluate(std::filesystem::path(process.Name()).stem().string() + ".g_apiSlowName").value_or(0);
+            const std::int32_t on = 1;
+            CHECK(slow && process.Write(slow, &on, sizeof(on)));
+            engine.Lua().RunWithResult("manifold.mono.class('Game.Hero') return 'ok'", "manifold.mono slow name", result);
+            ::Sleep(1500);
+            const Status named = engine.Lua().RunWithResult("return tostring(manifold.mono.class('Game.Hero').parent)", "manifold.mono after a slow name", result);
+            CHECK_MSG(named.Ok() && result == "Game.Unit",
+                "manifold.mono after a class name timed out, " + targetPath.filename().string() + ": " + (named.Ok() ? result : named.Text));
             engine.CloseProcess();
         }
 

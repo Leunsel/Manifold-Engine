@@ -115,6 +115,10 @@ extern "C" __declspec(allocate(".mfgap$b")) volatile unsigned char ExportGapHigh
 #pragma comment(linker, "/EXPORT:mfGapHigh=ExportGapHigh,DATA")
 #endif
 
+// Set by a test: the next mono_class_get_name of Game.Unit (--mono-api) takes
+// longer than the bridge waits for a call.
+extern "C" __declspec(dllexport) volatile long g_apiSlowName = 0;
+
 // A tiny stand-in for the Mono runtime: enough exported mono_* functions, with
 // the same shapes the real ones have, to exercise the remote-call worker and
 // the enumeration path headlessly. Not a real Mono ABI, just the accessors the
@@ -133,7 +137,7 @@ namespace
     // the explorer learns both offsets from mono_class_get_image/_get_name.
     struct FakeClass { const char* Namespace; const char* Name; const FakeMethod* Methods; int MethodCount; const FakeField* Fields; int FieldCount; const FakeImage* Image = nullptr;
         bool ValueType = false; int ValueSize = 0; int EnumBase = 0; int Rank = 0; const FakeClass* Element = nullptr; void* Statics = nullptr;
-        const FakeField* Self = nullptr; FakeVTable* VTable = nullptr; };
+        const FakeField* Self = nullptr; FakeVTable* VTable = nullptr; const FakeClass* Parent = nullptr; };
     struct FakeImage { const char* Name; const FakeClass* Classes; int ClassCount; };
     extern const FakeImage kImage;
 
@@ -239,8 +243,10 @@ namespace
         { "System", "String", nullptr, 0, nullptr, 0, &kApiImage, false, 0, 0, 0, nullptr, nullptr, nullptr, &g_apiStringVT },
         { "Game", "Stats", nullptr, 0, kApiStatsFields, 2, &kApiImage, true, 8, 0 },
         { "Game", "Side", nullptr, 0, kApiSideFields, 3, &kApiImage, true, 4, 0x08, 0, nullptr, nullptr, nullptr, &g_apiSideVT },
-        { "Game", "Hero", kApiHeroMethods, 3, kApiHeroFields, 10, &kApiImage, false, 0, 0, 0, nullptr, &g_apiHeroStatics, &kApiHeroType, &g_apiHeroVT },
+        { "Game", "Hero", kApiHeroMethods, 3, kApiHeroFields, 10, &kApiImage, false, 0, 0, 0, nullptr, &g_apiHeroStatics, &kApiHeroType, &g_apiHeroVT, &kApiClasses[5] },
         { "Game", "Hero[]", nullptr, 0, nullptr, 0, &kApiImage, false, 0, 0, 1, &kApiClasses[3], nullptr, nullptr, &g_apiHeroArrayVT },
+        // Hero's parent, reached only through mono_class_get_parent, like a class of an assembly that was not enumerated.
+        { "Game", "Unit", nullptr, 0, nullptr, 0, &kApiImage },
     };
     const FakeImage kApiImage = { "Assembly-Api", kApiClasses, 5 };
     bool g_monoApi = false;
@@ -618,8 +624,14 @@ extern "C"
         const unsigned int index = (token & 0x00FFFFFFu) - 1u;
         return index < static_cast<unsigned int>(img->ClassCount) ? const_cast<FakeClass*>(&img->Classes[index]) : nullptr;
     }
-    __declspec(dllexport) const char* mono_class_get_name(void* klass) { return static_cast<FakeClass*>(klass)->Name; }
+    __declspec(dllexport) const char* mono_class_get_name(void* klass)
+    {
+        if (klass == &kApiClasses[5] && ::InterlockedExchange(&g_apiSlowName, 0))
+            ::Sleep(5600);
+        return static_cast<FakeClass*>(klass)->Name;
+    }
     __declspec(dllexport) const char* mono_class_get_namespace(void* klass) { return static_cast<FakeClass*>(klass)->Namespace; }
+    __declspec(dllexport) void* mono_class_get_parent(void* klass) { return const_cast<FakeClass*>(static_cast<FakeClass*>(klass)->Parent); }
     __declspec(dllexport) void* mono_class_get_image(void* klass) { return const_cast<FakeImage*>(static_cast<FakeClass*>(klass)->Image); }
     __declspec(dllexport) void* mono_class_get_methods(void* klass, void** iter)
     {
