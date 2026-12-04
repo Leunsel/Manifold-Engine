@@ -121,14 +121,19 @@ extern "C" __declspec(allocate(".mfgap$b")) volatile unsigned char ExportGapHigh
 // bridge calls. MONO_TABLE_TYPEDEF = 2, MONO_TOKEN_TYPE_DEF = 0x02000000.
 namespace
 {
-    struct FakeMethod { const char* Name; void* Address; };
     struct FakeClass;
-    struct FakeField { const char* Name; int Offset; int TypeCode; int Flags; const FakeClass* TypeClass = nullptr; };
+    // A field doubles as a MonoType: mono_field_get_type hands out &TypeCode.
+    struct FakeField { const char* Name; int Offset; int TypeCode; int Flags; const FakeClass* TypeClass = nullptr; long long Literal = 0; };
+    // mono_method_signature hands out the method itself.
+    struct FakeMethod { const char* Name; void* Address; int Flags = 0; const FakeField* Return = nullptr; const FakeField* const* Params = nullptr; int ParamCount = 0;
+        const char* const* ParamNames = nullptr; };
     struct FakeImage;
+    struct FakeVTable;
     // Image comes after the name, like MonoClass::image in the real runtime;
     // the explorer learns both offsets from mono_class_get_image/_get_name.
     struct FakeClass { const char* Namespace; const char* Name; const FakeMethod* Methods; int MethodCount; const FakeField* Fields; int FieldCount; const FakeImage* Image = nullptr;
-        bool ValueType = false; int ValueSize = 0; int EnumBase = 0; };
+        bool ValueType = false; int ValueSize = 0; int EnumBase = 0; int Rank = 0; const FakeClass* Element = nullptr; void* Statics = nullptr;
+        const FakeField* Self = nullptr; FakeVTable* VTable = nullptr; };
     struct FakeImage { const char* Name; const FakeClass* Classes; int ClassCount; };
     extern const FakeImage kImage;
 
@@ -176,6 +181,69 @@ namespace
     FakeVTable g_wildVT = { reinterpret_cast<const FakeClass*>(0x01000001A9DE141Dull) };
     FakeVTable g_notClassVT = { reinterpret_cast<const FakeClass*>(kNotAClass) };
     struct FakeObject { FakeVTable* VTable; int Health; int Ammo; };
+
+    // --mono-api: a small game for manifold.mono, its objects laid out the
+    // way Mono lays them out in either bitness (vtable and monitor, then the
+    // fields; a string's length and characters; an array's bounds, length and
+    // elements), with static storage, a constant, an enum and signatures.
+    struct ApiString { FakeVTable* VTable; void* Monitor; std::int32_t Length; wchar_t Chars[8]; };
+    struct ApiStats { float Speed; std::int32_t Armor; };
+    struct ApiHeroArray;
+    struct ApiHero { FakeVTable* VTable; void* Monitor; std::int32_t Health; ApiString* Name; ApiStats Stats; ApiHeroArray* Weapons; std::int32_t Side; ApiHero* Friend;
+        std::intptr_t Native; };
+    struct ApiHeroArray { FakeVTable* VTable; void* Monitor; void* Bounds; std::uintptr_t Length; ApiHero* Items[2]; };
+    struct ApiHeroStatics { ApiHero* Main; std::int32_t Count; };
+    constexpr int kApiPointer = static_cast<int>(sizeof(void*));
+
+    extern const FakeImage kApiImage;
+    extern const FakeClass kApiClasses[];
+    extern const FakeField kApiHeroType;
+    FakeVTable g_apiStringVT = { &kApiClasses[0] };
+    FakeVTable g_apiSideVT = { &kApiClasses[2] };
+    FakeVTable g_apiHeroVT = { &kApiClasses[3] };
+    FakeVTable g_apiHeroArrayVT = { &kApiClasses[4] };
+    const FakeField kApiInt = { "", 0, 0x08, 0 };
+    const FakeField kApiVoid = { "", 0, 0x01, 0 };
+    const FakeField kApiStringType = { "", 0, 0x0E, 0, &kApiClasses[0] };
+    const FakeField kApiHeroType = { "", 0, 0x12, 0, &kApiClasses[3] };
+    const FakeField kApiStatsFields[] = { { "speed", 2 * kApiPointer, 0x0C, 0 }, { "armor", 2 * kApiPointer + 4, 0x08, 0 } };
+    const FakeField kApiSideFields[] = { { "value__", 2 * kApiPointer, 0x08, 0 }, { "Red", 0, 0x11, 0x50, &kApiClasses[2], 0 }, { "Blue", 0, 0x11, 0x50, &kApiClasses[2], 1 } };
+    const FakeField kApiHeroFields[] = {
+        { "health", offsetof(ApiHero, Health), 0x08, 0 },
+        { "name", offsetof(ApiHero, Name), 0x0E, 0, &kApiClasses[0] },
+        { "stats", offsetof(ApiHero, Stats), 0x11, 0, &kApiClasses[1] },
+        { "weapons", offsetof(ApiHero, Weapons), 0x1D, 0, &kApiClasses[4] },
+        { "side", offsetof(ApiHero, Side), 0x11, 0, &kApiClasses[2] },
+        { "friend", offsetof(ApiHero, Friend), 0x12, 0, &kApiClasses[3] },
+        { "native", offsetof(ApiHero, Native), 0x18, 0 },
+        { "s_main", offsetof(ApiHeroStatics, Main), 0x12, 0x10, &kApiClasses[3] },
+        { "s_count", offsetof(ApiHeroStatics, Count), 0x08, 0x10 },
+        { "MaxLevel", 0, 0x08, 0x50, nullptr, 99 },
+    };
+    const FakeField* const kApiDamageParams[] = { &kApiInt };
+    const char* const kApiDamageNames[] = { "amount" };
+    const FakeField* const kApiSpawnParams[] = { &kApiStringType };
+    const char* const kApiSpawnNames[] = { "name" };
+    const FakeMethod kApiHeroMethods[] = {
+        { "TakeDamage", reinterpret_cast<void*>(&FakeAdd), 0, &kApiVoid, kApiDamageParams, 1, kApiDamageNames },
+        { "Spawn", reinterpret_cast<void*>(&FakeSub), 0x10, &kApiHeroType, kApiSpawnParams, 1, kApiSpawnNames },
+        { ".ctor", reinterpret_cast<void*>(&FakeAdd), 0, &kApiVoid },
+    };
+    ApiString g_apiAyla = { &g_apiStringVT, nullptr, 4, L"Ayla" };
+    ApiString g_apiBo = { &g_apiStringVT, nullptr, 2, L"Bo" };
+    ApiHero g_apiHeroB = { &g_apiHeroVT, nullptr, 80, &g_apiBo, { 2.0f, 3 }, nullptr, 0, nullptr, 0 };
+    ApiHeroArray g_apiWeapons = { &g_apiHeroArrayVT, nullptr, nullptr, 2, { &g_apiHeroB, nullptr } };
+    ApiHero g_apiHeroA = { &g_apiHeroVT, nullptr, 250, &g_apiAyla, { 1.5f, 7 }, &g_apiWeapons, 1, &g_apiHeroB, -1 };
+    ApiHeroStatics g_apiHeroStatics = { &g_apiHeroA, 2 };
+    const FakeClass kApiClasses[] = {
+        { "System", "String", nullptr, 0, nullptr, 0, &kApiImage, false, 0, 0, 0, nullptr, nullptr, nullptr, &g_apiStringVT },
+        { "Game", "Stats", nullptr, 0, kApiStatsFields, 2, &kApiImage, true, 8, 0 },
+        { "Game", "Side", nullptr, 0, kApiSideFields, 3, &kApiImage, true, 4, 0x08, 0, nullptr, nullptr, nullptr, &g_apiSideVT },
+        { "Game", "Hero", kApiHeroMethods, 3, kApiHeroFields, 10, &kApiImage, false, 0, 0, 0, nullptr, &g_apiHeroStatics, &kApiHeroType, &g_apiHeroVT },
+        { "Game", "Hero[]", nullptr, 0, nullptr, 0, &kApiImage, false, 0, 0, 1, &kApiClasses[3], nullptr, nullptr, &g_apiHeroArrayVT },
+    };
+    const FakeImage kApiImage = { "Assembly-Api", kApiClasses, 5 };
+    bool g_monoApi = false;
 
     // A tiny JIT-info table so MethodNameAt (reverse resolution) has something to
     // find: the code of FakeAdd (= Game.Player:TakeDamage's compiled address)
@@ -470,7 +538,7 @@ extern "C"
         }
         return nullptr;
     }
-    __declspec(dllexport) void* mono_class_vtable(void*, void* klass) { return klass == &kAgentClass ? &g_agentVT : nullptr; }
+    __declspec(dllexport) void* mono_class_vtable(void*, void* klass) { return klass == &kAgentClass ? &g_agentVT : static_cast<FakeClass*>(klass)->VTable; }
     __declspec(dllexport) void* mono_runtime_invoke(void* method, void*, void**, void** exception)
     {
         if (exception)
@@ -486,6 +554,8 @@ extern "C"
     }
     __declspec(dllexport) void mono_field_static_get_value(void* vtable, void* field, void* value)
     {
+        if (vtable && vtable != &g_agentVT && value && (static_cast<FakeField*>(field)->Flags & 0x40))
+            std::memcpy(value, &static_cast<FakeField*>(field)->Literal, sizeof(long long));
         if (vtable != &g_agentVT || !value)
             return;
         if (field == &kAgentFields[0])
@@ -531,6 +601,8 @@ extern "C"
         fn(const_cast<FakeImage*>(&kImage), user);
         if (g_monoValues)
             fn(const_cast<FakeImage*>(&kValuesImage), user);
+        if (g_monoApi)
+            fn(const_cast<FakeImage*>(&kApiImage), user);
         if (Synthetic().Image.ClassCount > 0)
             fn(const_cast<FakeImage*>(&Synthetic().Image), user);
         if (g_agentLoaded)
@@ -612,6 +684,59 @@ extern "C"
     __declspec(dllexport) void* mono_jit_info_get_method(void* ji) { return const_cast<FakeMethod*>(static_cast<FakeJitInfo*>(ji)->Method); }
     __declspec(dllexport) void* mono_jit_info_get_code_start(void* ji) { return static_cast<FakeJitInfo*>(ji)->CodeStart; }
     __declspec(dllexport) int mono_jit_info_get_code_size(void* ji) { return static_cast<FakeJitInfo*>(ji)->CodeSize; }
+    __declspec(dllexport) void* mono_class_get_type(void* klass)
+    {
+        const FakeField* self = static_cast<FakeClass*>(klass)->Self;
+        return self ? const_cast<int*>(&self->TypeCode) : nullptr;
+    }
+    __declspec(dllexport) char* mono_type_get_name(void* type)
+    {
+        const FakeField* field = reinterpret_cast<const FakeField*>(static_cast<const char*>(type) - offsetof(FakeField, TypeCode));
+        if (field->TypeClass)
+            return _strdup((std::string(field->TypeClass->Namespace) + "." + field->TypeClass->Name).c_str());
+        switch (field->TypeCode)
+        {
+        case 0x01: return _strdup("System.Void");
+        case 0x08: return _strdup("System.Int32");
+        case 0x0C: return _strdup("System.Single");
+        case 0x0E: return _strdup("System.String");
+        case 0x18: return _strdup("System.IntPtr");
+        default: return _strdup("System.Object");
+        }
+    }
+    __declspec(dllexport) void mono_free(void* memory) { std::free(memory); }
+    __declspec(dllexport) int mono_class_get_rank(void* klass) { return static_cast<FakeClass*>(klass)->Rank; }
+    __declspec(dllexport) void* mono_class_get_element_class(void* klass) { return const_cast<FakeClass*>(static_cast<FakeClass*>(klass)->Element); }
+    __declspec(dllexport) int mono_array_element_size(void*) { return static_cast<int>(sizeof(void*)); }
+    __declspec(dllexport) void* mono_vtable_get_static_field_data(void* vtable) { return static_cast<FakeVTable*>(vtable)->Klass->Statics; }
+    __declspec(dllexport) void* mono_method_signature(void* method) { return method; }
+    __declspec(dllexport) unsigned mono_method_get_flags(void* method, unsigned* implementation)
+    {
+        if (implementation)
+            *implementation = 0;
+        return static_cast<unsigned>(static_cast<FakeMethod*>(method)->Flags);
+    }
+    __declspec(dllexport) void* mono_signature_get_return_type(void* signature)
+    {
+        const FakeField* type = static_cast<FakeMethod*>(signature)->Return;
+        return type ? const_cast<int*>(&type->TypeCode) : nullptr;
+    }
+    __declspec(dllexport) unsigned mono_signature_get_param_count(void* signature) { return static_cast<unsigned>(static_cast<FakeMethod*>(signature)->ParamCount); }
+    __declspec(dllexport) void* mono_signature_get_params(void* signature, void** iter)
+    {
+        const FakeMethod* method = static_cast<FakeMethod*>(signature);
+        const std::size_t i = reinterpret_cast<std::size_t>(*iter);
+        if (i >= static_cast<std::size_t>(method->ParamCount))
+            return nullptr;
+        *iter = reinterpret_cast<void*>(i + 1);
+        return const_cast<int*>(&method->Params[i]->TypeCode);
+    }
+    __declspec(dllexport) void mono_method_get_param_names(void* method, const char** names)
+    {
+        const FakeMethod* m = static_cast<FakeMethod*>(method);
+        for (int i = 0; i < m->ParamCount && m->ParamNames; ++i)
+            names[i] = m->ParamNames[i];
+    }
     __declspec(dllexport) void* mono_method_get_class(void* method)
     {
         for (const FakeClass& c : kClasses)
@@ -1489,6 +1614,8 @@ int main(int argc, char** argv)
         }
         else if (std::strcmp(argv[i], "--mono-values") == 0)
             g_monoValues = true;
+        else if (std::strcmp(argv[i], "--mono-api") == 0)
+            g_monoApi = true;
         else if (std::strcmp(argv[i], "--mono-child-domain") == 0)
             g_monoChild = true;
         else if (std::strcmp(argv[i], "--speed") == 0)

@@ -17,10 +17,10 @@ Status: approved by the maintainer on 2026-12-04 as recommended, see "Decisions"
 
 | Area | Reaches | What runs in the game |
 | --- | --- | --- |
-| `manifold.mono` | the runtime: classes, fields, statics, methods, values by path, strings, arrays | runtime calls only (class and field lookups, compiling a method). Exception: on Mono, reading a static field of a class that is not yet initialised runs its static constructor (`mono_class_vtable`, UnityExplorer.cpp:2077-2081) |
+| `manifold.mono` | the runtime: classes, fields, statics, methods, values by path, strings, arrays | runtime calls only (class and field lookups, compiling a method). Reading a static field runs no static constructor (see stage 1) |
 | `manifold.unity` | Unity objects: scenes, game objects, components, transforms, finding objects, later calls | the game's own code, on its main thread, through the explorer's agent |
 
-The split follows the risk. `manifold.mono` works while the game is paused or minimised and cannot run arbitrary game code (the static constructor aside, which is opt-in, see stage 1). `manifold.unity` needs a rendering game, runs the game's own code, and can end the game when that code fails (see N52).
+The split follows the risk. `manifold.mono` works while the game is paused or minimised and cannot run arbitrary game code. `manifold.unity` needs a rendering game, runs the game's own code, and can end the game when that code fails (see N52).
 
 `manifold.mono` uses the names of `manifold.dotnet` where the meaning is the same, so a script for a .NET game and one for a Unity game read alike. It does not reuse `LuaDotNet.cpp`'s code for strings, boxed statics and arrays: those assume the .NET object header of one pointer, while Mono and IL2CPP objects start with two (LuaDotNet.cpp:493, 556; ManagedRuntime.h:44).
 
@@ -34,7 +34,7 @@ The split follows the risk. `manifold.mono` works while the game is paused or mi
 | Function | Returns | Backing |
 | --- | --- | --- |
 | `load()`, `unload()`, `isLoaded()` | as `manifold.dotnet` | exists |
-| `status()` | `{ loaded, detected, runtime, module, classes, pointerSize, dumper, generation }` | exists; `runtime` is `"mono"` or `"il2cpp"` |
+| `status()` | `{ loaded, detected, runtime, module, classes, pointerSize, dumper, processId, generation }` | exists; `runtime` is `"mono"` or `"il2cpp"` |
 | `classes(filter?)` | list of `{ name, namespace, image, handle, generic }` | exists |
 | `classAt(address)` | `{ class, address, offset }` or nil | exists |
 | `fields(address)`, `fieldOffset(class, field)` | as `manifold.dotnet` | exists; field types beyond value types are new |
@@ -42,14 +42,16 @@ The split follows the risk. `manifold.mono` works while the game is paused or mi
 | `methodAddress(class, method)` | address or nil | exists; on Mono it compiles the method, as today |
 | `array(address)` | `{ length, elementClass, elementSize, data, rank }` or nil | `ArrayAt` |
 | `text(address)` | string or nil | new: the two-pointer header |
-| `class(name)` | `{ name, namespace, image, parent, handle, fields, methods }` | exists without statics and signatures |
+| `class(name)` | `{ name, namespace, image, parent, handle, generic, valueType, enum, fields, statics, properties, methods }`, the members the class declares; constructors left out | exists without statics and signatures |
 | `class(name).methods[i]` | `{ name, address, parameters, returnType, static }` | **new native work**: parameters, return type and `static` for Mono and IL2CPP |
-| `statics(class, options?)` | list of `{ name, type, address }` | **new native work** in the bridge. On Mono a class not yet initialised gives nil unless `options.initialize` is true, because that runs its static constructor |
-| `staticAddress(class, field, options?)` | address or nil | **new**, same rule |
+| `statics(class)` | list of `{ name, type, typeCode, valueSize, typeHandle, address, literal }` | **new native work** in the bridge |
+| `staticAddress(class, field)` | address or nil | **new** |
 | `value(base, path?)`, `address(base, path?)` | as `manifold.dotnet` | **new** walker for Mono and IL2CPP objects, statics and arrays |
 | `enum(class)` | list of `{ name, value }` | **new native work** (today only in the explorer's layouts) |
 
-Errors: `ME-4101` no runtime, `ME-4102` a call failed, `ME-4105` no such field or element (shared), new `ME-4106` "`manifold.mono` needs Mono or IL2CPP; this game runs .NET (use manifold.dotnet)".
+Errors: `ME-4101` no runtime, `ME-4102` a call failed, `ME-4105` no such field or element (shared), new `ME-4106` "The Mono or IL2CPP runtime is not loaded" and `ME-4107` "`manifold.mono` needs Mono or IL2CPP" (a .NET game, which `manifold.dotnet` reads).
+
+**Static constructors.** The first draft had an `options.initialize` for statics, on the reading that `mono_class_vtable` runs a class's static constructor. A probe showed otherwise: on Unity 6000.4's MonoBleedingEdge and on an old Unity `mono.dll` (64-bit, a .NET 2.0 assembly), neither `mono_class_vtable` nor `mono_field_static_get_value` ran it; the values the constructor sets appeared only after `mono_runtime_class_init`. `mono_class_try_get_vtable` is not exported. So the option is dropped: reading never runs the constructor, and a static field reads zero until the game first uses its class (on IL2CPP the class has no static storage until then, and `address` is missing).
 
 Cost: not small. The binding of what exists is small (first seven rows). Statics, signatures, enum values and the path walker are native work in `MonoBridge` for both runtimes, best done by moving the explorer's layout code into the bridge so the explorer and Lua share one source, instead of a second copy. That move is a design change and needs the maintainer's word on its own.
 
@@ -70,7 +72,7 @@ Cost: not small. The binding of what exists is small (first seven rows). Statics
 
 **Consent.** `manifold.unity` follows the explorer's gate: until the user has allowed Unity calls for the session, it returns `ME-4111` "Unity calls are not allowed yet", and a script cannot allow them itself. A script can ask with `manifold.unity.requestAccess()`, which shows the same question as the window.
 
-**Which objects may be passed back.** Only objects that `manifold.unity` handed out. An address from a scan or a pointer can be read with `manifold.mono`, but `manifold.unity` refuses it (`ME-4107`). The explorer does the same (UnityExplorer.cpp:2182, 2289; `kUnheldText`): objects are named only by the agent's slots, so no raw pointer reaches the runtime, and a call on stale memory cannot end the game.
+**Which objects may be passed back.** Only objects that `manifold.unity` handed out. An address from a scan or a pointer can be read with `manifold.mono`, but `manifold.unity` refuses it (`ME-4108`). The explorer does the same (UnityExplorer.cpp:2182, 2289; `kUnheldText`): objects are named only by the agent's slots, so no raw pointer reaches the runtime, and a call on stale memory cannot end the game.
 
 **How they are held.** On Mono as strong references in the agent's managed table of 65,536 slots with generation-tagged ids (Agent.cs:41, 381-475); on IL2CPP as GC handles with a slot table in Manifold (UnityExplorerIl2Cpp.cpp:282, 760). A script's objects stay held until `manifold.unity.release(objects?)`, the process closes, `mono_shutdown`, or the agent drops all after 30 s without Manifold's heartbeat (Agent.cs:221-230). The slots are shared with the explorer window, so scripts get their own groups and a share, not a fixed 50,000; when it is used up, `ME-4108`. On IL2CPP, handles of a game whose frame callback no longer runs are only forgotten, not freed (UnityExplorerIl2Cpp.cpp:840).
 

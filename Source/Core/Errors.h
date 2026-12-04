@@ -90,6 +90,8 @@
     X(ClrHelperFailed, 4103) \
     X(ClrNotLoaded, 4104) \
     X(ClrNoMember, 4105) \
+    X(MonoNotLoaded, 4106) \
+    X(MonoWrongRuntime, 4107) \
     X(UnrealNotResolved, 4201) \
     X(UnrealUnknownType, 4202) \
     X(UnrealNoProperty, 4203) \

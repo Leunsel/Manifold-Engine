@@ -2,7 +2,7 @@ local native = ...
 
 local SOURCE = debug.getinfo(1, "S").source
 -- ∑ Restarted at 1 for the first release (it had counted to 33 during development).
-local API_VERSION = 2
+local API_VERSION = 3
 local EMPTY = setmetatable({}, { __newindex = function() error("read-only", 2) end })
 local RUNTIME_CODE = "ME-7002"
 
@@ -2488,6 +2488,165 @@ define(dotnet, "instances", {
 }, function(class, limit)
   return result(native.dotnetInstances(class, limit))
 end)
+
+do
+  local mono = area("mono", "The Mono or IL2CPP runtime of a Unity game, 64-bit and 32-bit, the same runtime Extensions > Mono / .NET Dissector reads. Manifold reads it through a small helper thread in the game that calls the runtime's own functions; these functions read the runtime's metadata and the game's memory and run none of the game's code. On Mono the one exception is `methodAddress`, which compiles a method that has not run yet. `load` reads the classes; the other functions need that and return `nil` and an `ME-4106` error before it, and `ME-4107` in a .NET game, which `manifold.dotnet` reads. A class is named `\"Namespace.Class\"`, a nested one as `classes` lists it, `\"Class\"` alone works when it is unique, and `\"Image:Namespace.Class\"` picks the assembly. A field or method is written `\"Class:Name\"`. Objects move when the garbage collector runs, so an object address is good for the moment; a path from a static field (`value`, `address`) finds the object again each time.")
+
+  define(mono, "load", {
+    returns = "true, or nil, error",
+    doc = "Reads the classes of the opened process's Mono or IL2CPP runtime, unless that is done already, as Extensions > Mono / .NET Dissector does. Takes a moment for a large game. `ME-4101` when the process has no runtime, `ME-4107` when it runs .NET, `ME-4102` when a call into the game fails.",
+  }, function()
+    return result(native.monoLoad())
+  end)
+
+  define(mono, "unload", {
+    returns = "true",
+    doc = "Ends the helper in the game and forgets the classes, as `mono_shutdown` does. Nothing happens when no Mono or IL2CPP runtime is loaded.",
+  }, function()
+    return native.monoUnload()
+  end)
+
+  define(mono, "isLoaded", {
+    returns = "boolean",
+    doc = "Whether a Mono or IL2CPP runtime is loaded for the opened process.",
+  }, function()
+    return native.monoIsLoaded() == true
+  end)
+
+  define(mono, "status", {
+    returns = "`{ loaded, detected, runtime, module, classes, pointerSize, dumper, processId, generation }`",
+    doc = "Where the reader stands: `detected` says the opened process has a Mono or IL2CPP runtime (by its module name, or because it is loaded; a renamed runtime is found only by `load`), `loaded` that its classes are read. Once loaded: `runtime` is `\"mono\"` or `\"il2cpp\"`, `module` the runtime's module, `classes` how many there are, `pointerSize` 4 or 8, `dumper` whether Manifold's managed reader listed the classes (Mono) rather than the runtime's C functions, `processId` the game's process id, and `generation` grows each time the classes are read again or forgotten. A cache of class handles keyed on `processId` and `generation` is never used for the wrong game.",
+  }, function()
+    return native.monoStatus()
+  end)
+
+  define(mono, "classes", {
+    params = { { name = "filter", type = "string", optional = true } },
+    returns = "list of `{ name, namespace, image, handle, generic }`, or nil, error",
+    doc = "The classes, or those whose full name contains `filter` (ignoring case). `handle` is the runtime's class pointer, `image` the assembly, `generic` marks an open generic definition (IL2CPP), which has no field offsets.",
+  }, function(filter)
+    return result(native.monoClasses(filter))
+  end)
+
+  define(mono, "class", {
+    params = { { name = "name", type = "string" } },
+    returns = "`{ name, namespace, image, parent, handle, generic, valueType, enum, fields, statics, properties, methods }` or nil, or nil, error",
+    doc = "A class with the members it declares (not its parents'). `fields` lists the instance fields as `{ name, type, typeCode, offset, valueSize, typeHandle }`, the offset counted from the object's start (Mono and IL2CPP objects start with two pointers); `valueSize` and `typeHandle` are there for a value type. `statics` lists the static fields as in `statics`. `properties` lists `{ name, type, typeCode, static, getter, setter }`, `getter` and `setter` being method handles. `methods` lists `{ name, handle, token, address, returnType, static, parameters }` with `parameters` as `{ name, type }`; a property's accessors are under `properties` and constructors are left out, but `methodAddress` finds them all. `address` is there for a method that has code: on IL2CPP every method with a body, on Mono one that `methodAddress` or the game compiled before. `typeCode` is the type's MONO_TYPE code, for an enum its underlying type's. nil when no class has the name.",
+  }, function(name)
+    return many(native.monoClass(name))
+  end)
+
+  define(mono, "classAt", {
+    params = { { name = "address", type = "address" } },
+    returns = "`{ class, address, offset }` or nil, or nil, error",
+    doc = "The object an address is in: its class, where it starts and the address's offset in it. An address within a few KB after an object's start finds it, the way Structure Dissect does. nil when no object is there.",
+  }, function(address)
+    return many(native.monoClassAt(address))
+  end)
+
+  define(mono, "fields", {
+    params = { { name = "address", type = "address" } },
+    returns = "list of `{ name, type, typeCode, offset, valueSize, typeHandle, declaring }`, or nil, error",
+    doc = "The instance fields of the object at the address, its parents' included, sorted by offset; `declaring` is the class that declares the field. `ME-4105` when no Mono or IL2CPP object starts there.",
+  }, function(address)
+    return result(native.monoFields(address))
+  end)
+
+  define(mono, "fieldOffset", {
+    params = {
+      { name = "class", type = "string" },
+      { name = "field", type = "string" },
+    },
+    returns = "integer or nil, or nil, error",
+    doc = "The offset of an instance field from the start of an object of the class, inherited fields included. An auto-property's backing field is also found by the property's name. nil when there is no such field.",
+  }, function(class, field)
+    return many(native.monoFieldOffset(class, field))
+  end)
+
+  define(mono, "statics", {
+    params = { { name = "class", type = "string" } },
+    returns = "list of `{ name, type, typeCode, valueSize, typeHandle, address, literal }`, or nil, error",
+    doc = "The static fields the class declares. `address` is where the value is stored: a reference for a reference type, the value itself for a number or a struct. A field has no `address` while its class has no static storage yet, which on IL2CPP is the case until the game first uses the class; on Mono such storage reads zero until then. Reading does not run the class's static constructor. A constant has `literal = true` and no storage. `ME-4105` when there is no such class.",
+  }, function(class)
+    return result(native.monoStatics(class))
+  end)
+
+  define(mono, "staticAddress", {
+    params = {
+      { name = "class", type = "string" },
+      { name = "field", type = "string" },
+    },
+    returns = "address or nil, or nil, error",
+    doc = "Where a static field's value is stored, as in `statics`. nil when the class has no such field, the field is a constant, or the class has no static storage yet.",
+  }, function(class, field)
+    return many(native.monoStaticAddress(class, field))
+  end)
+
+  define(mono, "methodAt", {
+    params = { { name = "address", type = "address" } },
+    returns = "`{ name, start, size }` or nil, or nil, error",
+    doc = "The managed method whose code holds the address, as `\"Namespace.Class:Method\"`, with its code's start and size. nil for an address in no managed code.",
+  }, function(address)
+    return many(native.monoMethodAt(address))
+  end)
+
+  define(mono, "methodAddress", {
+    params = {
+      { name = "class", type = "string" },
+      { name = "method", type = "string" },
+    },
+    returns = "address or nil, or nil, error",
+    doc = "The code of a method, the same address `\"Class:Method\"` resolves to; with overloads, the first one. On Mono this compiles the method when it has not run yet, as `mono_getAddress` does; on IL2CPP the code is there from the start. nil when there is no such method or it has no code (an abstract method).",
+  }, function(class, method)
+    return many(native.monoMethodAddress(class, method))
+  end)
+
+  define(mono, "array", {
+    params = { { name = "address", type = "address" } },
+    returns = "`{ length, elementClass, elementType, elementSize, data, rank }` or nil, or nil, error",
+    doc = "The array object that starts at the address: its element count, the elements' class and type code, the size of one element, `data` (the first element) and `rank`. nil when no array starts there.",
+  }, function(address)
+    return many(native.monoArray(address))
+  end)
+
+  define(mono, "text", {
+    params = { { name = "address", type = "address" } },
+    returns = "string or nil, or nil, error",
+    doc = "The text of the `System.String` object at the address, at most a million characters; nil when no string is there.",
+  }, function(address)
+    return many(native.monoText(address))
+  end)
+
+  define(mono, "value", {
+    params = {
+      { name = "base", type = "any" },
+      { name = "path", type = "string", optional = true },
+    },
+    returns = "number, boolean, string, address or nil, or nil, error",
+    doc = "Reads a value by following a path. `base` is an object address or a static field as `\"Class:Field\"`; `path` names fields by name and array elements by index, as in `\"players[0].health\"` or `\".inventory.items[2].name\"`. A number, a bool, a char's code and a string's text come back as Lua values, another object as its address, null as nil, a struct as the address of its storage. A step that does not exist, or a null on the way, gives `ME-4105`. The path is followed again on every call, so it keeps working while the garbage collector moves objects.",
+  }, function(base, path)
+    return many(native.monoValue(base, path))
+  end)
+
+  define(mono, "address", {
+    params = {
+      { name = "base", type = "any" },
+      { name = "path", type = "string", optional = true },
+    },
+    returns = "address, or nil, error",
+    doc = "Where the value a path reaches is stored, for `manifold.memory.read` and `write` or the address list; the path works as for `value`. Without a path it is the base itself (the object, or the static field's storage). Good until the garbage collector moves the object; follow the path again for the next use.",
+  }, function(base, path)
+    return result(native.monoAddress(base, path))
+  end)
+
+  define(mono, "enum", {
+    params = { { name = "class", type = "string" } },
+    returns = "list of `{ name, value }`, or nil, error",
+    doc = "The named values of an enum class, in declaration order. `ME-4105` when there is no such class or it is no enum.",
+  }, function(class)
+    return result(native.monoEnum(class))
+  end)
+end
 
 local doc = area("doc", "The documentation behind completion, signature help, hover tooltips and the docs panel. Manifold, Cheat Engine and Lua functions are documented already. A module documents its own functions with `register`, or writes LuaLS annotations (`---@param name type`) above them and calls `registerModule`. A script never replaces Manifold's own documentation.")
 

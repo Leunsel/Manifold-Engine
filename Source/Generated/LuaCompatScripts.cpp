@@ -5351,12 +5351,12 @@ end
 setmetatable(_G, globalMeta)
 )MLUA"),
         };
-        constexpr std::array<std::string_view, 20> kManifold0 = {
+        constexpr std::array<std::string_view, 21> kManifold0 = {
             std::string_view(R"MLUA(local native = ...
 
 local SOURCE = debug.getinfo(1, "S").source
 -- ∑ Restarted at 1 for the first release (it had counted to 33 during development).
-local API_VERSION = 2
+local API_VERSION = 3
 local EMPTY = setmetatable({}, { __newindex = function() error("read-only", 2) end })
 local RUNTIME_CODE = "ME-7002"
 
@@ -7852,6 +7852,166 @@ define(dotnet, "instances", {
   return result(native.dotnetInstances(class, limit))
 end)
 
+do
+)MLUA"),
+            std::string_view(R"MLUA(  local mono = area("mono", "The Mono or IL2CPP runtime of a Unity game, 64-bit and 32-bit, the same runtime Extensions > Mono / .NET Dissector reads. Manifold reads it through a small helper thread in the game that calls the runtime's own functions; these functions read the runtime's metadata and the game's memory and run none of the game's code. On Mono the one exception is `methodAddress`, which compiles a method that has not run yet. `load` reads the classes; the other functions need that and return `nil` and an `ME-4106` error before it, and `ME-4107` in a .NET game, which `manifold.dotnet` reads. A class is named `\"Namespace.Class\"`, a nested one as `classes` lists it, `\"Class\"` alone works when it is unique, and `\"Image:Namespace.Class\"` picks the assembly. A field or method is written `\"Class:Name\"`. Objects move when the garbage collector runs, so an object address is good for the moment; a path from a static field (`value`, `address`) finds the object again each time.")
+
+  define(mono, "load", {
+    returns = "true, or nil, error",
+    doc = "Reads the classes of the opened process's Mono or IL2CPP runtime, unless that is done already, as Extensions > Mono / .NET Dissector does. Takes a moment for a large game. `ME-4101` when the process has no runtime, `ME-4107` when it runs .NET, `ME-4102` when a call into the game fails.",
+  }, function()
+    return result(native.monoLoad())
+  end)
+
+  define(mono, "unload", {
+    returns = "true",
+    doc = "Ends the helper in the game and forgets the classes, as `mono_shutdown` does. Nothing happens when no Mono or IL2CPP runtime is loaded.",
+  }, function()
+    return native.monoUnload()
+  end)
+
+  define(mono, "isLoaded", {
+    returns = "boolean",
+    doc = "Whether a Mono or IL2CPP runtime is loaded for the opened process.",
+  }, function()
+    return native.monoIsLoaded() == true
+  end)
+
+  define(mono, "status", {
+    returns = "`{ loaded, detected, runtime, module, classes, pointerSize, dumper, processId, generation }`",
+    doc = "Where the reader stands: `detected` says the opened process has a Mono or IL2CPP runtime (by its module name, or because it is loaded; a renamed runtime is found only by `load`), `loaded` that its classes are read. Once loaded: `runtime` is `\"mono\"` or `\"il2cpp\"`, `module` the runtime's module, `classes` how many there are, `pointerSize` 4 or 8, `dumper` whether Manifold's managed reader listed the classes (Mono) rather than the runtime's C functions, `processId` the game's process id, and `generation` grows each time the classes are read again or forgotten. A cache of class handles keyed on `processId` and `generation` is never used for the wrong game.",
+  }, function()
+    return native.monoStatus()
+  end)
+
+  define(mono, "classes", {
+    params = { { name = "filter", type = "string", optional = true } },
+    returns = "list of `{ name, namespace, image, handle, generic }`, or nil, error",
+    doc = "The classes, or those whose full name contains `filter` (ignoring case). `handle` is the runtime's class pointer, `image` the assembly, `generic` marks an open generic definition (IL2CPP), which has no field offsets.",
+  }, function(filter)
+    return result(native.monoClasses(filter))
+  end)
+
+  define(mono, "class", {
+    params = { { name = "name", type = "string" } },
+    returns = "`{ name, namespace, image, parent, handle, generic, valueType, enum, fields, statics, properties, methods }` or nil, or nil, error",
+    doc = "A class with the members it declares (not its parents'). `fields` lists the instance fields as `{ name, type, typeCode, offset, valueSize, typeHandle }`, the offset counted from the object's start (Mono and IL2CPP objects start with two pointers); `valueSize` and `typeHandle` are there for a value type. `statics` lists the static fields as in `statics`. `properties` lists `{ name, type, typeCode, static, getter, setter }`, `getter` and `setter` being method handles. `methods` lists `{ name, handle, token, address, returnType, static, parameters }` with `parameters` as `{ name, type }`; a property's accessors are under `properties` and constructors are left out, but `methodAddress` finds them all. `address` is there for a method that has code: on IL2CPP every method with a body, on Mono one that `methodAddress` or the game compiled before. `typeCode` is the type's MONO_TYPE code, for an enum its underlying type's. nil when no class has the name.",
+  }, function(name)
+    return many(native.monoClass(name))
+  end)
+
+  define(mono, "classAt", {
+    params = { { name = "address", type = "address" } },
+    returns = "`{ class, address, offset }` or nil, or nil, error",
+    doc = "The object an address is in: its class, where it starts and the address's offset in it. An address within a few KB after an object's start finds it, the way Structure Dissect does. nil when no object is there.",
+  }, function(address)
+    return many(native.monoClassAt(address))
+  end)
+
+  define(mono, "fields", {
+    params = { { name = "address", type = "address" } },
+    returns = "list of `{ name, type, typeCode, offset, valueSize, typeHandle, declaring }`, or nil, error",
+    doc = "The instance fields of the object at the address, its parents' included, sorted by offset; `declaring` is the class that declares the field. `ME-4105` when no Mono or IL2CPP object starts there.",
+  }, function(address)
+    return result(native.monoFields(address))
+  end)
+
+  define(mono, "fieldOffset", {
+    params = {
+      { name = "class", type = "string" },
+      { name = "field", type = "string" },
+    },
+    returns = "integer or nil, or nil, error",
+    doc = "The offset of an instance field from the start of an object of the class, inherited fields included. An auto-property's backing field is also found by the property's name. nil when there is no such field.",
+  }, function(class, field)
+    return many(native.monoFieldOffset(class, field))
+  end)
+
+  define(mono, "statics", {
+    params = { { name = "class", type = "string" } },
+    returns = "list of `{ name, type, typeCode, valueSize, typeHandle, address, literal }`, or nil, error",
+    doc = "The static fields the class declares. `address` is where the value is stored: a reference for a reference type, the value itself for a number or a struct. A field has no `address` while its class has no static storage yet, which on IL2CPP is the case until the game first uses the class; on Mono such storage reads zero until then. Reading does not run the class's static constructor. A constant has `literal = true` and no storage. `ME-4105` when there is no such class.",
+  }, function(class)
+    return result(native.monoStatics(class))
+  end)
+
+  define(mono, "staticAddress", {
+    params = {
+      { name = "class", type = "string" },
+      { name = "field", type = "string" },
+    },
+    returns = "address or nil, or nil, error",
+    doc = "Where a static field's value is stored, as in `statics`. nil when the class has no such field, the field is a constant, or the class has no static storage yet.",
+  }, function(class, field)
+    return many(native.monoStaticAddress(class, field))
+  end)
+
+  define(mono, "methodAt", {
+    params = { { name = "address", type = "address" } },
+    returns = "`{ name, start, size }` or nil, or nil, error",
+    doc = "The managed method whose code holds the address, as `\"Namespace.Class:Method\"`, with its code's start and size. nil for an address in no managed code.",
+  }, function(address)
+    return many(native.monoMethodAt(address))
+  end)
+
+  define(mono, "methodAddress", {
+    params = {
+      { name = "class", type = "string" },
+      { name = "method", type = "string" },
+    },
+    returns = "address or nil, or nil, error",
+    doc = "The code of a method, the same address `\"Class:Method\"` resolves to; with overloads, the first one. On Mono this compiles the method when it has not run yet, as `mono_getAddress` does; on IL2CPP the code is there from the start. nil when there is no such method or it has no code (an abstract method).",
+  }, function(class, method)
+    return many(native.monoMethodAddress(class, method))
+  end)
+
+  define(mono, "array", {
+    params = { { name = "address", type = "address" } },
+    returns = "`{ length, elementClass, elementType, elementSize, data, rank }` or nil, or nil, error",
+    doc = "The array object that starts at the address: its element count, the elements' class and type code, the size of one element, `data` (the first element) and `rank`. nil when no array starts there.",
+  }, function(address)
+    return many(native.monoArray(address))
+  end)
+
+  define(mono, "text", {
+    params = { { name = "address", type = "address" } },
+    returns = "string or nil, or nil, error",
+    doc = "The text of the `System.String` object at the address, at most a million characters; nil when no string is there.",
+  }, function(address)
+    return many(native.monoText(address))
+  end)
+
+  define(mono, "value", {
+    params = {
+      { name = "base", type = "any" },
+      { name = "path", type = "string", optional = true },
+    },
+    returns = "number, boolean, string, address or nil, or nil, error",
+    doc = "Reads a value by following a path. `base` is an object address or a static field as `\"Class:Field\"`; `path` names fields by name and array elements by index, as in `\"players[0].health\"` or `\".inventory.items[2].name\"`. A number, a bool, a char's code and a string's text come back as Lua values, another object as its address, null as nil, a struct as the address of its storage. A step that does not exist, or a null on the way, gives `ME-4105`. The path is followed again on every call, so it keeps working while the garbage collector moves objects.",
+  }, function(base, path)
+    return many(native.monoValue(base, path))
+  end)
+
+  define(mono, "address", {
+    params = {
+      { name = "base", type = "any" },
+      { name = "path", type = "string", optional = true },
+    },
+    returns = "address, or nil, error",
+    doc = "Where the value a path reaches is stored, for `manifold.memory.read` and `write` or the address list; the path works as for `value`. Without a path it is the base itself (the object, or the static field's storage). Good until the garbage collector moves the object; follow the path again for the next use.",
+  }, function(base, path)
+    return result(native.monoAddress(base, path))
+  end)
+
+  define(mono, "enum", {
+    params = { { name = "class", type = "string" } },
+    returns = "list of `{ name, value }`, or nil, error",
+    doc = "The named values of an enum class, in declaration order. `ME-4105` when there is no such class or it is no enum.",
+  }, function(class)
+    return result(native.monoEnum(class))
+  end)
+end
+
 local doc = area("doc", "The documentation behind completion, signature help, hover tooltips and the docs panel. Manifold, Cheat Engine and Lua functions are documented already. A module documents its own functions with `register`, or writes LuaLS annotations (`---@param name type`) above them and calls `registerModule`. A script never replaces Manifold's own documentation.")
 
 define(doc, "register", {
@@ -7865,15 +8025,15 @@ define(doc, "register", {
   return docResult(native.docRegister(target, spec))
 end)
 
-)MLUA"),
-            std::string_view(R"MLUA(define(doc, "registerModule", {
+define(doc, "registerModule", {
   params = {
     { name = "path", type = "string" },
     { name = "module", type = "table" },
     { name = "options", type = "table", optional = true, keys = { doc = "string" } },
   },
   returns = "number of registered functions, or nil, error",
-  doc = "Documents every function of a module table under `path` (such as `\"ManifoldGodot\"`), from the LuaLS annotations above each function, or its parameter names when it has none. `options.doc` describes the module. Call it again after adding functions.",
+)MLUA"),
+            std::string_view(R"MLUA(  doc = "Documents every function of a module table under `path` (such as `\"ManifoldGodot\"`), from the LuaLS annotations above each function, or its parameter names when it has none. `options.doc` describes the module. Call it again after adding functions.",
 }, function(path, module, options)
   return docResult(native.docRegisterModule(path, module, options))
 end)
@@ -8092,14 +8252,14 @@ local function checkColor(path, name, value)
     return
   end
   if not UI_COLOR_SET[value:lower()] and not value:match("^#%x%x%x%x%x%x$") and not value:match("^#%x%x%x%x%x%x%x%x$") then
-)MLUA"),
-            std::string_view(R"MLUA(    misuse(("%s: %s %q is no theme colour (%s) and no #RRGGBB or #RRGGBBAA"):format(path, name, value, table.concat(UI_COLORS, ", ")))
+    misuse(("%s: %s %q is no theme colour (%s) and no #RRGGBB or #RRGGBBAA"):format(path, name, value, table.concat(UI_COLORS, ", ")))
   end
 end
 
 local function checkIcon(path, value)
   if value ~= nil and value ~= "" and not native.uiIsIcon(value) then
-    local near = native.uiIcons(value:sub(1, math.min(#value, 4)))
+)MLUA"),
+            std::string_view(R"MLUA(    local near = native.uiIcons(value:sub(1, math.min(#value, 4)))
     local hint = #near > 0 and (" (similar: " .. table.concat(near, ", ", 1, math.min(#near, 6)) .. ")") or ""
     misuse(("%s: icon %q is no Font Awesome icon%s; manifold.ui.theme.icons lists them"):format(path, value, hint))
   end
@@ -8415,14 +8575,14 @@ widgetObject = function(entry)
     return updateEntry(prefix .. ".setRow", entry, WIDGET_KEYS.table, { rows = rows })
   end)
   method("removeRow", { params = { { name = "row", type = "integer" } } }, function(row)
-)MLUA"),
-            std::string_view(R"MLUA(    local rows = rowsOf("removeRow")
+    local rows = rowsOf("removeRow")
     if not rows then
       return gone("table")
     end
     rowIndex("removeRow", rows, row)
     table.remove(rows, row)
-    -- the selection stays on its row: one above it moves it up, and removing the selected row clears it
+)MLUA"),
+            std::string_view(R"MLUA(    -- the selection stays on its row: one above it moves it up, and removing the selected row clears it
     local selected = native.uiGet(entry.id)
     local update = { rows = rows }
     if selected ~= nil and row == selected then
@@ -8632,9 +8792,9 @@ native.docDefine(nil, "manifold.ui.window.Widget", {
   kind = "class",
   title = "Widget objects",
   doc = table.concat({
+    "`add` returns a widget object, with the same rules as a window object. Every widget takes `visible`, `enabled`, `tooltip`, `width` and `height` (points; 0 or missing means automatic; a negative `width` fills the rest of the line); `minWidth` and `maxWidth` keep fields, buttons and lists within that range, and a text wraps at `maxWidth`. Nothing is drawn outside its place: a text, heading or button wider than its place ends in `...` and shows all of it as a tooltip; a text or heading with `overflow = \"wrap\"` breaks into lines instead (text only), `\"clip\"` is cut at the edge, `\"visible\"` keeps its own width. A window cannot be made narrower than its widgets need (their smallest sizes: a field 80 points, a button its padding and a few characters). Handlers get the widget as their last argument.",
 )MLUA"),
-            std::string_view(R"MLUA(    "`add` returns a widget object, with the same rules as a window object. Every widget takes `visible`, `enabled`, `tooltip`, `width` and `height` (points; 0 or missing means automatic; a negative `width` fills the rest of the line); `minWidth` and `maxWidth` keep fields, buttons and lists within that range, and a text wraps at `maxWidth`. Nothing is drawn outside its place: a text, heading or button wider than its place ends in `...` and shows all of it as a tooltip; a text or heading with `overflow = \"wrap\"` breaks into lines instead (text only), `\"clip\"` is cut at the edge, `\"visible\"` keeps its own width. A window cannot be made narrower than its widgets need (their smallest sizes: a field 80 points, a button its padding and a few characters). Handlers get the widget as their last argument.",
-    "- Labels of fields (`input`, `number`, `slider`, `combo`, `radio`, `color`): `labelPosition` is `left` (the default: the labels of one column, section or window share a column and the fields line up after it, and a checkbox among them lines up with the fields), `above` or `right` (after the field). Set on a window, column, section, tab or split it is the default for the fields inside. When none is set and a column is too narrow for the labels beside the fields, the labels go above them instead. A field fills the rest of its line unless it has a `width`, so no label is cut off; a negative `height` makes a table, tree, canvas, scrolling column or tab, multi-line input or section fill the height that is left.",
+            std::string_view(R"MLUA(    "- Labels of fields (`input`, `number`, `slider`, `combo`, `radio`, `color`): `labelPosition` is `left` (the default: the labels of one column, section or window share a column and the fields line up after it, and a checkbox among them lines up with the fields), `above` or `right` (after the field). Set on a window, column, section, tab or split it is the default for the fields inside. When none is set and a column is too narrow for the labels beside the fields, the labels go above them instead. A field fills the rest of its line unless it has a `width`, so no label is cut off; a negative `height` makes a table, tree, canvas, scrolling column or tab, multi-line input or section fill the height that is left.",
     "- `row`, `column`: lay out their widgets side by side or one below the other; a row's `align` (`left`, `center`, `right`) moves its widgets to that side of the line. In a row, fields, bars, cards, lists and columns without a `width` share the free width equally (a negative `width` asks for a share too), the others get what their content needs, every widget stays inside its share, a `spacer` without a width takes a share too (so what follows it goes to the right), and `wrap = true` moves a widget that does not fit to the next line instead of narrowing the widgets. `gap` (points) sets the space between the widgets of a row, column, section or tab; a column or tab with `scroll = true` scrolls inside its `height` (200).",
     "- `grid`: places its widgets in `columns` (2) cells per row, row by row. The first column fits its content and the others share the rest, so `text` then a field per row lines labels up; a field without a `label` fills its cell.",
     "- `section`: a card with `title`, `icon`, `badge`; `collapsible` lets the user fold it, `open = false` starts it folded.",
@@ -8683,8 +8843,7 @@ local FORM_SKIP = {
   modal = { name = true, title = true, children = true },
   node = { kind = true, name = true, children = true, opens = true, closes = true, enabledWhen = true, record = true },
   -- the kinds a memory record can be bound to (record = "description" or id)
-)MLUA"),
-            std::string_view(R"MLUA(  bindable = { checkbox = true, button = true, number = true, slider = true, input = true, text = true, combo = true, radio = true },
+  bindable = { checkbox = true, button = true, number = true, slider = true, input = true, text = true, combo = true, radio = true },
 }
 
 -- ∑ enabledWhen: a widget of a form is enabled while another one says so,
@@ -8702,7 +8861,8 @@ local function formWhen(text)
   if not source then
     return nil, 'must name a widget, like "god", "not god" or "mode = Multiplier"'
   end
-  local rule = { source = source, negate = negate ~= nil }
+)MLUA"),
+            std::string_view(R"MLUA(  local rule = { source = source, negate = negate ~= nil }
   if rest ~= "" then
     local list = rest:match("^=%s*(.+)$")
     if not list or negate then
@@ -8974,8 +9134,7 @@ local function fillForm(path, made, members, children, resolve, folder, links)
     -- ∑ record = "God Mode": the widget shows the memory record and changes
     -- it, without code. A checkbox follows whether the record is on, a
     -- button switches it, the other kinds show and write its value. The
-)MLUA"),
-            std::string_view(R"MLUA(    -- window refreshes them ten times a second while it is open; a widget
+    -- window refreshes them ten times a second while it is open; a widget
     -- whose record is not in the table is disabled until it is.
     wiring.binds = wiring.binds or {}
     wiring.missing = wiring.missing or {}
@@ -8987,7 +9146,8 @@ local function fillForm(path, made, members, children, resolve, folder, links)
       if bind.kind == "number" or bind.kind == "slider" then
         local number = type(value) == "number" and value or tonumber(text)
         -- an integer widget shows 1.5 as 2: compared unrounded, it never matched and was set again and again
-        if bind.integer and math.type(number) == "float" and number == number and number > -2 ^ 63 and number < 2 ^ 63 then
+)MLUA"),
+            std::string_view(R"MLUA(        if bind.integer and math.type(number) == "float" and number == number and number > -2 ^ 63 and number < 2 ^ 63 then
           number = math.floor(number + 0.5)
         end
         return number
@@ -9276,8 +9436,7 @@ local function reloadForm(watch, start)
   local function windowUpdate(title, options)
     -- ∑ an option the file no longer sets goes back to its default: only
     -- sending the keys that are there kept the old value until the next run
-)MLUA"),
-            std::string_view(R"MLUA(    local update = { title = title, icon = "", interval = 0, minWidth = 0, minHeight = 0, maxWidth = 0, maxHeight = 0,
+    local update = { title = title, icon = "", interval = 0, minWidth = 0, minHeight = 0, maxWidth = 0, maxHeight = 0,
       resizable = true, autoSize = false, scrollbar = true, topmost = false }
     for key in pairs(WINDOW_UPDATE_KEYS) do
       if key ~= "title" and options[key] ~= nil then
@@ -9293,7 +9452,8 @@ local function reloadForm(watch, start)
     if entry then
       entry.onUpdate = options.onUpdate
       entry.onClose = options.onClose
-      native.uiUpdate(handle.id, { updates = options.onUpdate ~= nil, handlers = options.onClose and UI_HANDLER_BITS.onClose or 0 })
+)MLUA"),
+            std::string_view(R"MLUA(      native.uiUpdate(handle.id, { updates = options.onUpdate ~= nil, handlers = options.onClose and UI_HANDLER_BITS.onClose or 0 })
     end
   end
 
@@ -9495,8 +9655,7 @@ local function dialogObject(entry)
   })
 end
 
-)MLUA"),
-            std::string_view(R"MLUA(native.docDefine(nil, "manifold.ui.dialog.Dialog", {
+native.docDefine(nil, "manifold.ui.dialog.Dialog", {
   kind = "class",
   title = "Dialog objects",
   doc = "The dialog functions return at once; the dialog shows on top of the program and calls `onClose` with the answer when the user is done.",
@@ -9506,7 +9665,8 @@ native.docDefine(nil, "manifold.ui.dialog.Dialog.id", { kind = "field", type = "
 
 local dialog = subarea(ui, "dialog", "Dialogs on top of the program. They do not block the script: each takes `onClose`, which gets the answer, or nil when the user cancelled.")
 
-local function openDialog(kind, props, onClose)
+)MLUA"),
+            std::string_view(R"MLUA(local function openDialog(kind, props, onClose)
   local owner = ownerSource()
   local id = native.uiDialog(kind, owner, props)
   local entry = { id = id, kind = "dialog", owner = owner, children = {}, onDialog = onClose }
@@ -9766,8 +9926,7 @@ define(toolbar, "add", {
 end)
 
 local STATUS_KEYS = { icon = "string", tooltip = "string", color = "string", onClick = "function", text = "string" }
-)MLUA"),
-            std::string_view(R"MLUA(local status = subarea(ui, "status", "Entries in the main window's status bar, after the administrator note.")
+local status = subarea(ui, "status", "Entries in the main window's status bar, after the administrator note.")
 
 define(status, "add", {
   params = {
@@ -9785,7 +9944,8 @@ local image = subarea(ui, "image", "Pictures for `image` widgets and canvas draw
 define(image, "load", {
   params = { { name = "path", type = "string" } },
   returns = "image",
-  doc = "Loads a PNG, JPEG, BMP, TGA or GIF file (a relative path starts at the program folder) and returns an image object with `width`, `height` and `remove()`, or nil and an `ME-7009` error.",
+)MLUA"),
+            std::string_view(R"MLUA(  doc = "Loads a PNG, JPEG, BMP, TGA or GIF file (a relative path starts at the program folder) and returns an image object with `width`, `height` and `remove()`, or nil and an `ME-7009` error.",
 }, function(path)
   local owner = ownerSource()
   local id, width, height = native.uiImageLoad(path, owner)
@@ -10069,8 +10229,7 @@ local function moduleRequire(name, ...)
   if package.loaded[name] == nil then
     local other, loaded, declared, state = native.moduleLookup(name, key)
     if other then
-)MLUA"),
-            std::string_view(R"MLUA(      if not loaded then
+      if not loaded then
         error("module '" .. name .. "' is an autorun module that is not loaded (" .. state .. ")", 2)
       end
       if key and not declared and not moduleWarned[key .. "\0" .. other] then
@@ -10086,7 +10245,8 @@ end
 rawset(_G, "require", moduleRequire)
 pcall(native.docBind, moduleRequire, "require")
 
-local moduleArea = area("module", "The autorun modules: the scripts in the `autorun` folder and the modules in `autorun\\modules`. A module is named by the `NAME` line of its header, or by its file or folder name. Extensions > Modules shows the same list. [AUTORUN.md](AUTORUN.md) describes the folder layout, the header and what `require` finds.")
+)MLUA"),
+            std::string_view(R"MLUA(local moduleArea = area("module", "The autorun modules: the scripts in the `autorun` folder and the modules in `autorun\\modules`. A module is named by the `NAME` line of its header, or by its file or folder name. Extensions > Modules shows the same list. [AUTORUN.md](AUTORUN.md) describes the folder layout, the header and what `require` finds.")
 
 local MODULE_INFO = "a table with `name`, `version`, `author`, `description`, `category`, `kind` (`loose`, `file` or `folder`), `origin` (`shipped` or `user`), `state` (`loaded`, `disabled`, `failed`, `blocked`, `held`, `superseded`, `builtIn` or `pending`), `reason`, `enabled`, `changed`, `path` (the module's folder), `entry` (its entry file), `dataPath` (its folder under `autorun\\data`), `loadTime` in milliseconds and `requires` (a list of `{ name, version }`)"
 

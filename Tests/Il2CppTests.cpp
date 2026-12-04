@@ -168,6 +168,66 @@ namespace Manifold::Tests
             return -1;
         }
 
+        // manifold.mono over the same runtime: the class layout the explorer
+        // shows, read for a script without the explorer, its consent or its
+        // frame calls.
+        void CheckMonoApi(Engine& engine, std::uint64_t health)
+        {
+            const std::string code = Format("local H, P = 0x%llX, %d\n", static_cast<unsigned long long>(health), engine.Process()->PointerSize()) + R"LUA(
+                local m = manifold.mono
+                local function eq(got, want, what) if got ~= want then error(what .. ": " .. tostring(got), 0) end end
+                local s = m.status()
+                eq(s.loaded, true, "loaded"); eq(s.detected, true, "detected"); eq(s.runtime, "il2cpp", "runtime"); eq(s.pointerSize, P, "pointer size")
+                eq(m.isLoaded(), true, "isLoaded")
+                local c = assert(m.class("Game.Health"))
+                eq(c.name, "Game.Health", "name"); eq(c.parent, "UnityEngine.MonoBehaviour", "parent"); eq(c.enum, false, "enum")
+                local fields = {}
+                for _, f in ipairs(c.fields) do fields[f.name] = f end
+                eq(fields.hp.type, "System.Int32", "hp type"); eq(fields.hp.typeCode, 8, "hp code")
+                eq(fields.label.type, "System.String", "label type"); eq(fields.label.valueSize, nil, "a reference has no value size")
+                eq(fields.spawn.type, "UnityEngine.Vector3", "spawn type"); eq(fields.spawn.valueSize, 12, "spawn size")
+                eq(fields.mode.typeCode, 8, "an enum's underlying code")
+                eq(fields.s_count, nil, "a static among the instance fields")
+                local statics = {}
+                for _, f in ipairs(c.statics) do statics[f.name] = f end
+                eq(statics.MaxHp.literal, true, "constant"); eq(statics.MaxHp.address, nil, "a constant's address")
+                eq(type(statics.s_count.address), "number", "static address")
+                local heal
+                for _, f in ipairs(c.methods) do if f.name == "Heal" then heal = f end end
+                eq(heal.returnType, "System.Int32", "return type"); eq(heal.static, false, "static")
+                eq(#heal.parameters, 1, "parameter count"); eq(heal.parameters[1].name, "amount", "parameter name"); eq(heal.parameters[1].type, "System.Int32", "parameter type")
+                eq(type(heal.address), "number", "code address")
+                for _, f in ipairs(c.methods) do eq(f.name == "get_Hp", false, "an accessor among the methods") end
+                local properties = {}
+                for _, p in ipairs(c.properties) do properties[p.name] = p end
+                eq(properties.Hp.type, "System.Int32", "property type"); eq(type(properties.Hp.setter), "number", "setter")
+                eq(properties.Broken.setter, nil, "a getter-only property's setter")
+                eq(m.value(H, "hp"), 100, "hp"); eq(m.value(H, "regen"), 1.5, "regen"); eq(m.value(H, "label"), "hero", "label")
+                eq(m.value(H, "spawn.y"), 5.0, "a struct's field"); eq(m.value(H, "mode"), 1, "enum value")
+                eq(m.value("Game.Health:s_count"), 7, "static value")
+                eq(m.value("Game.Health:s_count"), readInteger(m.staticAddress("Game.Health", "s_count")), "static address")
+                eq(m.address(H, "hp"), H + m.fieldOffset("Game.Health", "hp"), "address")
+                eq(m.address(H), H, "address of a base")
+                eq(m.text(readPointer(m.address(H, "label"))), "hero", "text")
+                eq(m.text(H), nil, "text of no string")
+                local at = m.classAt(H + 8); eq(at.class, "Game.Health", "classAt"); eq(at.offset, 8, "classAt offset")
+                local e = m.enum("Game.Mode")
+                eq(#e, 3, "enum count"); eq(e[2].name, "Fight", "enum name"); eq(e[2].value, 1, "enum value")
+                local declared
+                for _, f in ipairs(m.fields(H)) do if f.name == "hp" then declared = f.declaring end end
+                eq(declared, "Game.Health", "fields of an object")
+                local v, err = m.value(H, "nope"); eq(err and err.code, "ME-4105", "a missing field")
+                v, err = m.value("Game.Health:MaxHp"); eq(err and err.code, "ME-4105", "a constant has no storage")
+                v, err = m.enum("Game.Health"); eq(err and err.code, "ME-4105", "no enum")
+                eq(m.class("Game.Nope"), nil, "a missing class")
+                v, err = manifold.dotnet.classes(); eq(err and err.code, "ME-4104", "manifold.dotnet still refuses IL2CPP")
+                return "ok"
+            )LUA";
+            std::string result;
+            const Status status = engine.Lua().RunWithResult(code, "manifold.mono on IL2CPP", result);
+            CHECK_MSG(status.Ok() && result == "ok", "manifold.mono on IL2CPP: " + (status.Ok() ? result : status.Text));
+        }
+
         int MemberNamed(const Target::MonoClassLayout& layout, Target::MonoMemberKind kind, const std::string& name)
         {
             for (std::size_t i = 0; i < layout.Members.size(); ++i)
@@ -446,6 +506,7 @@ namespace Manifold::Tests
         CHECK(health != 0);
         if (!health)
             return;
+        CheckMonoApi(engine, health);
 
         // A component: fields from memory, properties and methods through the
         // frame stub, reference values held so they can be opened.

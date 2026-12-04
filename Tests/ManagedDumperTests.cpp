@@ -3,6 +3,7 @@
 #include "App/Engine.h"
 #include "App/Settings.h"
 #include "Core/Text.h"
+#include "Lua/LuaEngine.h"
 #include "Table/ManagedStructures.h"
 #include "Target/ManagedAgent.h"
 #include "Target/ManagedDumper.h"
@@ -655,8 +656,92 @@ namespace Manifold::Tests
             engine.CloseProcess();
         }
 
+        // manifold.mono against the fake Mono's --mono-api game: the layout
+        // reader's types, statics, signatures and enum values, and paths over
+        // objects, structs, arrays and strings in Mono's object layout.
+        void CheckMonoApi(const std::filesystem::path& targetPath)
+        {
+            AgentTarget target;
+            const bool started = target.Start(targetPath, L"--mono-api");
+            CHECK_MSG(started, "could not start the test target with --mono-api");
+            if (!started)
+                return;
+            Settings settings;
+            Engine engine(settings);
+            const Status opened = engine.OpenProcess(MakeProcessId(target.Info.dwProcessId));
+            CHECK_MSG(opened.Ok(), opened.Text);
+            if (!opened)
+                return;
+            const std::string code = Format("local P = %d\n", engine.Process()->PointerSize()) + R"LUA(
+                local m = manifold.mono
+                local function eq(got, want, what) if got ~= want then error(what .. ": " .. tostring(got), 0) end end
+                local _, err = m.classes(); eq(err and err.code, "ME-4106", "before load")
+                eq(m.isLoaded(), false, "isLoaded before load")
+                eq(m.load(), true, "load")
+                local s = m.status()
+                eq(s.loaded, true, "loaded"); eq(s.runtime, "mono", "runtime"); eq(s.pointerSize, P, "pointer size"); eq(s.classes >= 5, true, "classes")
+                eq(#m.classes("Game.Hero"), 2, "filtered classes")
+                local H = m.value("Game.Hero:s_main")
+                eq(type(H), "number", "a static reference")
+                eq(m.value("Game.Hero:s_count"), 2, "a static number")
+                eq(m.value(H, "health"), 250, "health"); eq(m.value(H, "name"), "Ayla", "a string")
+                eq(m.value(H, "stats.armor"), 7, "a struct's field"); eq(m.value(H, "stats.speed"), 1.5, "a struct's float")
+                eq(m.value(H, "side"), 1, "an enum"); eq(m.value(H, "native"), -1, "a native int")
+                eq(m.value(H, "friend.name"), "Bo", "a reference's field")
+                eq(m.value("Game.Hero:s_main", "weapons[0].health"), 80, "an array element's field")
+                eq(m.value(H, "weapons[1]"), nil, "a null element")
+                eq(m.value(H, "friend.weapons"), nil, "a null reference")
+                local _, e = m.value(H, "friend.weapons[0]"); eq(e and e.code, "ME-4105", "a step over null")
+                _, e = m.value(H, "weapons[2]"); eq(e and e.code, "ME-4105", "past the end")
+                _, e = m.value("Game.Hero:MaxLevel"); eq(e and e.code, "ME-4105", "a constant has no storage")
+                local a = m.array(m.value(H, "weapons"))
+                eq(a.length, 2, "array length"); eq(a.rank, 1, "rank"); eq(a.elementSize, P, "element size"); eq(a.elementClass, "Game.Hero", "element class")
+                eq(a.data, m.value(H, "weapons") + 4 * P, "array data")
+                eq(m.text(readPointer(m.address(H, "name"))), "Ayla", "text")
+                eq(m.address(H, "health"), H + m.fieldOffset("Game.Hero", "health"), "address")
+                eq(m.address(H, "stats.armor"), H + m.fieldOffset("Game.Hero", "stats") + 4, "address in a struct")
+                eq(readInteger(m.staticAddress("Game.Hero", "s_count")), 2, "static address")
+                eq(m.staticAddress("Game.Hero", "MaxLevel"), nil, "a constant's address")
+                local c = assert(m.class("Game.Hero"))
+                local fields, statics, methods = {}, {}, {}
+                for _, f in ipairs(c.fields) do fields[f.name] = f end
+                for _, f in ipairs(c.statics) do statics[f.name] = f end
+                for _, f in ipairs(c.methods) do methods[f.name] = f end
+                eq(fields.name.type, "System.String", "string type"); eq(fields.stats.type, "Game.Stats", "struct type"); eq(fields.stats.valueSize, 8, "struct size")
+                eq(fields.side.typeCode, 8, "an enum's underlying code"); eq(fields.friend.type, "Game.Hero", "class type")
+                eq(fields.s_count, nil, "a static among the instance fields")
+                eq(statics.MaxLevel.literal, true, "constant"); eq(type(statics.s_main.address), "number", "static address in class")
+                eq(methods[".ctor"], nil, "a constructor among the methods")
+                eq(methods.TakeDamage.returnType, "System.Void", "return type"); eq(methods.TakeDamage.static, false, "instance method")
+                eq(methods.TakeDamage.parameters[1].name, "amount", "parameter name"); eq(methods.TakeDamage.parameters[1].type, "System.Int32", "parameter type")
+                eq(methods.Spawn.static, true, "static method"); eq(methods.Spawn.returnType, "Game.Hero", "class return type")
+                eq(methods.TakeDamage.address, nil, "an address before compiling")
+                local code = m.methodAddress("Game.Hero", "TakeDamage")
+                eq(type(code), "number", "methodAddress")
+                for _, f in ipairs(m.class("Game.Hero").methods) do if f.name == "TakeDamage" then eq(f.address, code, "an address once compiled") end end
+                local e2 = m.enum("Game.Side")
+                eq(#e2, 2, "enum count"); eq(e2[1].name, "Red", "enum name"); eq(e2[2].value, 1, "enum value")
+                local declared = {}
+                for _, f in ipairs(m.fields(H)) do declared[#declared + 1] = f.name end
+                eq(table.concat(declared, ","), "health,name,stats,weapons,side,friend,native", "fields of an object by offset")
+                eq(m.classAt(H + 4).class, "Game.Hero", "classAt")
+                _, e = m.fields(H + 1); eq(e and e.code, "ME-4105", "fields of no object")
+                _, e = manifold.dotnet.classes(); eq(e and e.code, "ME-4104", "manifold.dotnet still refuses Mono")
+                eq(m.unload(), true, "unload"); eq(m.isLoaded(), false, "isLoaded after unload")
+                return "ok"
+            )LUA";
+            std::string result;
+            const Status status = engine.Lua().RunWithResult(code, "manifold.mono on Mono", result);
+            CHECK_MSG(status.Ok() && result == "ok", "manifold.mono on Mono, " + targetPath.filename().string() + ": " + (status.Ok() ? result : status.Text));
+            DWORD exit = 0;
+            ::GetExitCodeProcess(target.Info.hProcess, &exit);
+            CHECK_MSG(exit == STILL_ACTIVE, "the --mono-api target ended with " + Hex(exit, 8));
+            engine.CloseProcess();
+        }
+
         void CheckAgentTarget(const std::filesystem::path& targetPath)
         {
+            CheckMonoApi(targetPath);
             CheckChildDomain(targetPath);
             CheckValueTypes(targetPath, L"--mono-values");
             CheckFrozenValueTypes(targetPath, false);
