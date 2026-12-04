@@ -1122,7 +1122,10 @@ namespace Manifold::UI
         }
         // ∑ never wider than its place; the labels give way instead (below)
         if (Layout::Bounded())
+        {
+            Layout::Report(width, frame * static_cast<float>(options.size()));
             width = std::max(std::min(width, Layout::Avail()), frame * static_cast<float>(options.size()));
+        }
         const float cell = std::floor(width / static_cast<float>(options.size()));
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         const ImVec2 end(pos.x + cell * static_cast<float>(options.size()), pos.y + frame);

@@ -1,6 +1,7 @@
 #include "TestKit.h"
 
 #include "Layout/Layout.h"
+#include "UI/Widgets.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -423,6 +424,32 @@ namespace Manifold::Tests
             CHECK(minimums[0] > 0.0f && minimums[0] < 320.0f);
         }
 
+        void SegmentedFitsItsLabels()
+        {
+            Headless ui;
+            const std::vector<const char*> names = { "Text", "Hex", "Details" };
+            ImVec2 drawn;
+            for (int frame = 0; frame < 4; ++frame)
+            {
+                ui.Frame([&] {
+                    ui.Window("segmented", 700.0f, [&] {
+                        int chosen = 0;
+                        Layout::Row row("##row", { Size::Fill(), Size::Fit() });
+                        row.Cell([] { Layout::Text("A file name"); });
+                        row.Cell([&] {
+                            UI::Segmented("##view", &chosen, names, 0.0f);
+                            drawn = ImGui::GetItemRectSize();
+                        });
+                        row.End();
+                    });
+                });
+            }
+            float labels = 0.0f;
+            for (const char* name : names)
+                labels += ImGui::CalcTextSize(name).x;
+            CHECK_MSG(drawn.x >= labels, "the switch is " + std::to_string(drawn.x) + " px wide, its labels need " + std::to_string(labels) + " px");
+        }
+
         void RegionsRestoreTheWindow()
         {
             Headless ui;
@@ -717,6 +744,7 @@ namespace Manifold::Tests
             ButtonsKeepTheirMinimum();
             FieldsPlaceTheirLabels();
             MinimumDoesNotFollowWidth();
+            SegmentedFitsItsLabels();
             RegionsRestoreTheWindow();
             CardsClipTheirContent();
             AuditFindsRawOverflow();
