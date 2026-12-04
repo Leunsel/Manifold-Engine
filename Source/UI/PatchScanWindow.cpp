@@ -81,16 +81,30 @@ namespace Manifold::UI
             return text;
         }
 
-        std::string ListingText(const std::vector<Disasm::Instruction>& listing)
+        // ∑ AsmInstruction takes the whole cell, but the "+n" count has to follow the text.
+        void ListingLine(const Disasm::Instruction* line)
         {
-            std::string text;
+            ImFont* font = ImGui::GetFont();
+            const float size = ImGui::GetFontSize();
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const std::string mnemonic = line && line->Valid ? line->Mnemonic : std::string("??");
+            const bool operands = line && line->Valid && !line->Operands.empty();
+            const float width = font->CalcTextSizeA(size, FLT_MAX, 0.0f, operands ? line->Text().c_str() : mnemonic.c_str()).x;
+            const float height = ImGui::GetTextLineHeight();
+            const ImVec4 clip(pos.x, pos.y, pos.x + width + 1.0f, pos.y + height);
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->AddText(font, size, pos, line ? AsmMnemonicColor(*line) : ImGui::GetColorU32(ManifoldTheme::Muted), mnemonic.c_str(), nullptr, 0.0f, &clip);
+            if (operands)
+                AsmOperands(draw, font, size, ImVec2(pos.x + font->CalcTextSizeA(size, FLT_MAX, 0.0f, (mnemonic + " ").c_str()).x, pos.y), clip, line->Operands);
+            ImGui::Dummy(ImVec2(std::max(1.0f, width), height));
+        }
+
+        void ListingLines(const std::vector<Disasm::Instruction>& listing)
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0.0f));
             for (const Disasm::Instruction& instruction : listing)
-            {
-                if (!text.empty())
-                    text += "\n";
-                text += instruction.Length ? instruction.Text() : "??";
-            }
-            return text;
+                ListingLine(&instruction);
+            ImGui::PopStyleVar();
         }
     }
 
@@ -338,10 +352,10 @@ namespace Manifold::UI
         {
             PushMono();
             ImGui::TextColored(ManifoldTheme::Label, "Now");
-            ImGui::TextUnformatted(ListingText(nowListing).c_str());
+            ListingLines(nowListing);
             ImGui::Spacing();
             ImGui::TextColored(ManifoldTheme::Label, "Was");
-            ImGui::TextUnformatted(ListingText(wasListing).c_str());
+            ListingLines(wasListing);
             PopMono();
             ImGui::EndTooltip();
         }
@@ -365,14 +379,14 @@ namespace Manifold::UI
         PushMono();
         ImGui::TextUnformatted(std::to_string(patch.Size).c_str());
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(nowListing.empty() ? "??" : nowListing.front().Text().c_str());
+        ListingLine(nowListing.empty() ? nullptr : &nowListing.front());
         if (nowListing.size() > 1)
         {
             ImGui::SameLine(0.0f, Px(6.0f));
             ImGui::TextColored(ManifoldTheme::Muted, "+%d", static_cast<int>(nowListing.size() - 1));
         }
         ImGui::TableNextColumn();
-        ImGui::TextColored(ManifoldTheme::Muted, "%s", wasListing.empty() ? "??" : wasListing.front().Text().c_str());
+        ListingLine(wasListing.empty() ? nullptr : &wasListing.front());
         if (wasListing.size() > 1)
         {
             ImGui::SameLine(0.0f, Px(6.0f));

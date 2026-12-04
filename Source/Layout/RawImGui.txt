@@ -48,7 +48,7 @@ Source/UI/MonoInspector.cpp 43
 Source/UI/MonoWindow.cpp 40
 Source/UI/NopSled.cpp 14
 Source/UI/OpcodeWindow.cpp 8
-Source/UI/PatchScanWindow.cpp 24
+Source/UI/PatchScanWindow.cpp 20
 Source/UI/PointerScanWindow.cpp 28
 Source/UI/ProfilerWindow.cpp 54
 Source/UI/RecordDebugWindow.cpp 77
