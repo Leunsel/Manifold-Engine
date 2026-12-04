@@ -12,6 +12,7 @@
 #include "Lua/LuaUi.h"
 #include "Lua/LuaDotNet.h"
 #include "Lua/LuaMonoArea.h"
+#include "Lua/LuaUnityArea.h"
 #include "Lua/LuaRecords.h"
 #include "Lua/LuaRtti.h"
 #include "Lua/LuaRebase.h"
@@ -863,6 +864,7 @@ namespace Manifold::Lua
             RegisterCrashNatives(state, -1);
             RegisterDotNetNatives(state, -1);
             RegisterMonoAreaNatives(state, -1);
+            RegisterUnityAreaNatives(state, -1);
             RegisterModuleNatives(state, -1);
             RegisterRecordNatives(state, -1);
             if (lua_pcall(state, 1, 1, 0) != LUA_OK)

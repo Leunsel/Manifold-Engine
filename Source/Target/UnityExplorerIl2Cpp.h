@@ -17,6 +17,9 @@ namespace Manifold::Target
         constexpr int kScratchGroup = 3;
         constexpr int kPermanentGroup = 4;
         constexpr int kStoppedGroup = 5;
+        constexpr int kScriptGroup = 6;          // what manifold.unity handed out, until its release()
+        constexpr int kScriptScratchGroup = 7;   // scenes a script's request looks up on the way
+        constexpr std::size_t kMaxScriptObjects = 20000;
         constexpr std::size_t kMaxShownElements = 256;
         constexpr std::size_t kMaxNodes = 200000;
         constexpr std::size_t kMaxChildren = 20000;

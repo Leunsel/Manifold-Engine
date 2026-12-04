@@ -5351,12 +5351,12 @@ end
 setmetatable(_G, globalMeta)
 )MLUA"),
         };
-        constexpr std::array<std::string_view, 21> kManifold0 = {
+        constexpr std::array<std::string_view, 22> kManifold0 = {
             std::string_view(R"MLUA(local native = ...
 
 local SOURCE = debug.getinfo(1, "S").source
 -- ∑ Restarted at 1 for the first release (it had counted to 33 during development).
-local API_VERSION = 3
+local API_VERSION = 4
 local EMPTY = setmetatable({}, { __newindex = function() error("read-only", 2) end })
 local RUNTIME_CODE = "ME-7002"
 
@@ -8012,6 +8012,149 @@ do
   end)
 end
 
+do
+)MLUA"),
+            std::string_view(R"MLUA(  local unity = area("unity", "Unity objects of a Mono or IL2CPP game, 64-bit and 32-bit: scenes, game objects, their components and transforms, the same ones Extensions > Mono / .NET Dissector's scene explorer shows. Unlike `manifold.mono` these functions run the game's own code on its main thread, through Manifold's agent (Mono) or a small stub on a per-frame Unity method (IL2CPP), so they need `manifold.mono.load()`, a game that renders frames, and the user's consent: until the user turns the scene explorer on or says yes to `requestAccess`, they return `nil` and an `ME-4110` error. An answer takes a few frames. In a thread from `createThread` a call waits without blocking the program; outside one it blocks until the game answers, at most about a minute, and in a timer, hotkey or event handler it raises `ME-7007`, as the handler's time limit cannot stop it. `ME-4109` means the game did not answer the request, `ME-4102` that a call into the game failed. Objects are addresses, so `manifold.mono.fields` and Structure Dissect read them. Only objects these functions handed out can be passed back to them (`ME-4108` otherwise, also for an address from a scan); they stay held, so the game does not free them, until `release`, until Runtime > Shut Down, or until the process closes. Scripts together hold at most 20,000 objects.")
+
+  local function waiting(path)
+    local problem = native.unityCanWait()
+    if problem then
+      misuse(path .. ": " .. problem)
+    end
+  end
+
+  define(unity, "requestAccess", {
+    returns = "true, or nil, error",
+    doc = "Asks the user whether Manifold may call into the game, as the scene explorer's switch does, unless that is allowed already. `ME-4110` when the user says no.",
+  }, function()
+    waiting("manifold.unity.requestAccess")
+    return result(native.unityRequestAccess())
+  end)
+
+  define(unity, "isReady", {
+    returns = "boolean",
+    doc = "Whether the game answers: puts the agent or stub in place when it is not yet, and waits for the game's frame callback to run. When it is `false`, the other functions return the reason.",
+  }, function()
+    waiting("manifold.unity.isReady")
+    return native.unityReady() == true
+  end)
+
+  define(unity, "version", {
+    returns = "string or nil, or nil, error",
+    doc = "The game's Unity version, `Application.unityVersion`. nil when the game's build leaves it out.",
+  }, function()
+    waiting("manifold.unity.version")
+    return many(native.unityVersion())
+  end)
+
+  define(unity, "scenes", {
+    returns = "list of `{ handle, name, buildIndex, rootCount, loaded, active, dontDestroy }`, or nil, error",
+    doc = "The loaded scenes, and last the DontDestroyOnLoad scene (`dontDestroy = true`), which holds the objects that live across scene loads. `rootCount` is missing while it is not known; `roots` gives it.",
+  }, function()
+    waiting("manifold.unity.scenes")
+    return result(native.unityScenes())
+  end)
+
+  define(unity, "roots", {
+    params = { { name = "scene", type = "integer|table" } },
+    returns = "list of `{ object, transform, name, active, childCount }`, or nil, error",
+    doc = "The top-level game objects of a scene, given by its handle or as an entry of `scenes` (the DontDestroyOnLoad scene only that way). `object` is the GameObject, `transform` its Transform, `active` whether it is active in the hierarchy. At most 20,000 of them.",
+  }, function(scene)
+    waiting("manifold.unity.roots")
+    if type(scene) == "table" then
+      if scene.dontDestroy then
+        return result(native.unityRoots(0, true))
+      end
+      if not isInteger(scene.handle) then
+        misuse("manifold.unity.roots: scene.handle must be an integer, got " .. kindOf(scene.handle))
+      end
+      return result(native.unityRoots(math.tointeger(scene.handle), false))
+    end
+    return result(native.unityRoots(math.tointeger(scene), false))
+  end)
+
+  define(unity, "children", {
+    params = { { name = "object", type = "integer" } },
+    returns = "list of `{ object, transform, name, active, childCount }`, or nil, error",
+    doc = "The child game objects of a GameObject or a Transform, as `roots` lists them.",
+  }, function(object)
+    waiting("manifold.unity.children")
+    return result(native.unityChildren(math.tointeger(object)))
+  end)
+
+  define(unity, "find", {
+    params = {
+      { name = "class", type = "string" },
+      { name = "options", type = "table", optional = true, keys = { name = "string", hidden = "boolean", limit = "integer" } },
+    },
+    returns = "list of `{ object, name, class }`, or nil, error",
+    doc = "The objects of a class, as the scene explorer's Objects tab finds them: Unity classes (`\"UnityEngine.Camera\"`, a game's `MonoBehaviour`) through `FindObjectsOfType`, other classes by scanning the game's memory for them. `options.name` keeps the objects whose name contains it (ignoring case), `options.hidden` also finds inactive objects and assets, and `options.limit` (1000 by default, at most 5000) caps the list. Objects found by scanning memory are not held, so the other functions here refuse them; `manifold.mono` reads them.",
+  }, function(class, options)
+    waiting("manifold.unity.find")
+    options = options or {}
+    local limit = options.limit and math.tointeger(options.limit) or 1000
+    if limit < 1 or limit > 5000 then
+      misuse("manifold.unity.find: options.limit must be between 1 and 5000, got " .. tostring(limit))
+    end
+    return result(native.unityFind(class, options.name, options.hidden == true, limit))
+  end)
+
+  define(unity, "gameObject", {
+    params = { { name = "object", type = "integer" } },
+    returns = "`{ object, name, active, activeSelf, layer, tag, scene, parent, childCount, transform, children, components }`, or nil, error",
+    doc = "A GameObject, or the GameObject of a component (a Transform or a script). `active` is whether it is active in the hierarchy, `activeSelf` its own switch, `parent` the parent GameObject (missing at the top). `transform` is `{ object, position, localPosition, rotation, scale }` with vectors as `{ x, y, z }`: `position` in the world, the rest local, `rotation` as Euler angles in degrees. `children` lists `{ object, name }` (the first 500), `components` lists `{ object, class, enabled }`, `enabled` only for a component that can be switched off.",
+  }, function(object)
+    waiting("manifold.unity.gameObject")
+    return result(native.unityGameObject(math.tointeger(object)))
+  end)
+
+  define(unity, "transform", {
+    params = { { name = "object", type = "integer" } },
+    returns = "`{ object, position, localPosition, rotation, scale, parent, childCount }`, or nil, error",
+    doc = "The Transform of a GameObject or a component, as in `gameObject`, with the parent GameObject and the child count.",
+  }, function(object)
+    waiting("manifold.unity.transform")
+    local info, code, message = native.unityGameObject(math.tointeger(object))
+    if info == nil then
+      return result(nil, code, message)
+    end
+    local transform = info.transform
+    transform.parent = info.parent
+    transform.childCount = info.childCount
+    return transform
+  end)
+
+  define(unity, "component", {
+    params = {
+      { name = "object", type = "integer" },
+      { name = "class", type = "string" },
+    },
+    returns = "object or nil, or nil, error",
+    doc = "The first component of a GameObject (or of a component's GameObject) whose class is `class`, given with or without its namespace. Only the exact class matches, not a class it derives from. nil when there is none.",
+  }, function(object, class)
+    waiting("manifold.unity.component")
+    local info, code, message = native.unityGameObject(math.tointeger(object))
+    if info == nil then
+      return result(nil, code, message)
+    end
+    for _, component in ipairs(info.components) do
+      local name = component.class
+      if name == class or name:match("([^%.]+)$") == class then
+        return component.object
+      end
+    end
+    return nil
+  end)
+
+  define(unity, "release", {
+    returns = "true, or nil, error",
+    doc = "Lets go of every object these functions handed out, so the game may free them again; afterwards they cannot be passed back. The scene explorer's own objects stay.",
+  }, function()
+    waiting("manifold.unity.release")
+    return result(native.unityRelease())
+  end)
+end
+
 local doc = area("doc", "The documentation behind completion, signature help, hover tooltips and the docs panel. Manifold, Cheat Engine and Lua functions are documented already. A module documents its own functions with `register`, or writes LuaLS annotations (`---@param name type`) above them and calls `registerModule`. A script never replaces Manifold's own documentation.")
 
 define(doc, "register", {
@@ -8032,8 +8175,7 @@ define(doc, "registerModule", {
     { name = "options", type = "table", optional = true, keys = { doc = "string" } },
   },
   returns = "number of registered functions, or nil, error",
-)MLUA"),
-            std::string_view(R"MLUA(  doc = "Documents every function of a module table under `path` (such as `\"ManifoldGodot\"`), from the LuaLS annotations above each function, or its parameter names when it has none. `options.doc` describes the module. Call it again after adding functions.",
+  doc = "Documents every function of a module table under `path` (such as `\"ManifoldGodot\"`), from the LuaLS annotations above each function, or its parameter names when it has none. `options.doc` describes the module. Call it again after adding functions.",
 }, function(path, module, options)
   return docResult(native.docRegisterModule(path, module, options))
 end)
@@ -8083,7 +8225,8 @@ end)
 define(doc, "annotations", {
   params = { { name = "fn", type = "function" } },
   returns = "`{ … }` like `entry`, or nil, error",
-  doc = "Reads the LuaLS annotations above a function's definition without registering anything.",
+)MLUA"),
+            std::string_view(R"MLUA(  doc = "Reads the LuaLS annotations above a function's definition without registering anything.",
 }, function(fn)
   return docResult(native.docAnnotations(fn))
 end)
@@ -8258,8 +8401,7 @@ end
 
 local function checkIcon(path, value)
   if value ~= nil and value ~= "" and not native.uiIsIcon(value) then
-)MLUA"),
-            std::string_view(R"MLUA(    local near = native.uiIcons(value:sub(1, math.min(#value, 4)))
+    local near = native.uiIcons(value:sub(1, math.min(#value, 4)))
     local hint = #near > 0 and (" (similar: " .. table.concat(near, ", ", 1, math.min(#near, 6)) .. ")") or ""
     misuse(("%s: icon %q is no Font Awesome icon%s; manifold.ui.theme.icons lists them"):format(path, value, hint))
   end
@@ -8306,7 +8448,8 @@ local function checkOptions(path, keys, options)
     misuse(('%s: options.labelPosition must be "left", "above" or "right", got %q'):format(path, options.labelPosition))
   end
   if options.align ~= nil and not ROW_ALIGNS[options.align] then
-    misuse(('%s: options.align must be one of "left", "center", "right", got %q'):format(path, options.align))
+)MLUA"),
+            std::string_view(R"MLUA(    misuse(('%s: options.align must be one of "left", "center", "right", got %q'):format(path, options.align))
   end
   if options.columns ~= nil and keys.columns == "integer" and (options.columns < 1 or options.columns > 16) then
     misuse(("%s: options.columns must be 1 to 16, got %d"):format(path, options.columns))
@@ -8581,8 +8724,7 @@ widgetObject = function(entry)
     end
     rowIndex("removeRow", rows, row)
     table.remove(rows, row)
-)MLUA"),
-            std::string_view(R"MLUA(    -- the selection stays on its row: one above it moves it up, and removing the selected row clears it
+    -- the selection stays on its row: one above it moves it up, and removing the selected row clears it
     local selected = native.uiGet(entry.id)
     local update = { rows = rows }
     if selected ~= nil and row == selected then
@@ -8630,7 +8772,8 @@ local WINDOW_KEYS = { icon = "string", width = "number", height = "number", open
 local WINDOW_UPDATE_KEYS = { title = "string", icon = "string", interval = "number", opacity = "number", inactiveOpacity = "number", labelPosition = "string",
   minWidth = "number", minHeight = "number", maxWidth = "number", maxHeight = "number", resizable = "boolean", autoSize = "boolean", scrollbar = "boolean", topmost = "boolean", modal = "boolean",
   onClose = "function", onUpdate = "function" }
-local WINDOW_FLAG_KEYS = { "minWidth", "minHeight", "maxWidth", "maxHeight", "resizable", "autoSize", "scrollbar", "topmost", "modal" }
+)MLUA"),
+            std::string_view(R"MLUA(local WINDOW_FLAG_KEYS = { "minWidth", "minHeight", "maxWidth", "maxHeight", "resizable", "autoSize", "scrollbar", "topmost", "modal" }
 local WINDOW_POSITIONS = { center = true, mouse = true }
 local WINDOW_DOC = "manifold.ui.window.Window."
 local windowKeys = {}
@@ -8793,14 +8936,14 @@ native.docDefine(nil, "manifold.ui.window.Widget", {
   title = "Widget objects",
   doc = table.concat({
     "`add` returns a widget object, with the same rules as a window object. Every widget takes `visible`, `enabled`, `tooltip`, `width` and `height` (points; 0 or missing means automatic; a negative `width` fills the rest of the line); `minWidth` and `maxWidth` keep fields, buttons and lists within that range, and a text wraps at `maxWidth`. Nothing is drawn outside its place: a text, heading or button wider than its place ends in `...` and shows all of it as a tooltip; a text or heading with `overflow = \"wrap\"` breaks into lines instead (text only), `\"clip\"` is cut at the edge, `\"visible\"` keeps its own width. A window cannot be made narrower than its widgets need (their smallest sizes: a field 80 points, a button its padding and a few characters). Handlers get the widget as their last argument.",
-)MLUA"),
-            std::string_view(R"MLUA(    "- Labels of fields (`input`, `number`, `slider`, `combo`, `radio`, `color`): `labelPosition` is `left` (the default: the labels of one column, section or window share a column and the fields line up after it, and a checkbox among them lines up with the fields), `above` or `right` (after the field). Set on a window, column, section, tab or split it is the default for the fields inside. When none is set and a column is too narrow for the labels beside the fields, the labels go above them instead. A field fills the rest of its line unless it has a `width`, so no label is cut off; a negative `height` makes a table, tree, canvas, scrolling column or tab, multi-line input or section fill the height that is left.",
+    "- Labels of fields (`input`, `number`, `slider`, `combo`, `radio`, `color`): `labelPosition` is `left` (the default: the labels of one column, section or window share a column and the fields line up after it, and a checkbox among them lines up with the fields), `above` or `right` (after the field). Set on a window, column, section, tab or split it is the default for the fields inside. When none is set and a column is too narrow for the labels beside the fields, the labels go above them instead. A field fills the rest of its line unless it has a `width`, so no label is cut off; a negative `height` makes a table, tree, canvas, scrolling column or tab, multi-line input or section fill the height that is left.",
     "- `row`, `column`: lay out their widgets side by side or one below the other; a row's `align` (`left`, `center`, `right`) moves its widgets to that side of the line. In a row, fields, bars, cards, lists and columns without a `width` share the free width equally (a negative `width` asks for a share too), the others get what their content needs, every widget stays inside its share, a `spacer` without a width takes a share too (so what follows it goes to the right), and `wrap = true` moves a widget that does not fit to the next line instead of narrowing the widgets. `gap` (points) sets the space between the widgets of a row, column, section or tab; a column or tab with `scroll = true` scrolls inside its `height` (200).",
     "- `grid`: places its widgets in `columns` (2) cells per row, row by row. The first column fits its content and the others share the rest, so `text` then a field per row lines labels up; a field without a `label` fills its cell.",
     "- `section`: a card with `title`, `icon`, `badge`; `collapsible` lets the user fold it, `open = false` starts it folded.",
     "- `tabs` holds `tab` widgets (`title`, `icon`); `split` shows its first two widgets side by side (`vertical` stacks them) at `ratio` (0.5).",
     "- `text` (`text`, `color`, `wrap`, `mono`, `bold`, `size` in points, `align` = `left`, `center` or `right` for text that does not wrap), `heading` (`text`, `icon`, `color`, `size`, `align`), `separator` (`text` puts a caption into the line), `spacer`.",
-    "- `button`: `text`, `icon` (an icon without text makes an icon button), `style` (`default`, `accent`, `danger`), `onClick(widget)`; `shortcut` (like `Ctrl+S` or `F5`) clicks it while its window has the focus, `confirm` asks that text before the click goes through; `hotkey` (like `F5` or `Ctrl+F2`) clicks it from anywhere, also while the game has the focus, as long as its window is open (not a button with `confirm`).",
+)MLUA"),
+            std::string_view(R"MLUA(    "- `button`: `text`, `icon` (an icon without text makes an icon button), `style` (`default`, `accent`, `danger`), `onClick(widget)`; `shortcut` (like `Ctrl+S` or `F5`) clicks it while its window has the focus, `confirm` asks that text before the click goes through; `hotkey` (like `F5` or `Ctrl+F2`) clicks it from anywhere, also while the game has the focus, as long as its window is open (not a button with `confirm`).",
     "- `checkbox` (`label`, boolean `value`; `style = \"switch\"` draws it as a switch; `hotkey` like `F1` or `Ctrl+F2` switches it from anywhere, also while the game has the focus, as long as its window is open and the box is enabled, and shows the key beside it), `input` (`label`, string `value`, `hint`, `multiline`, `password`, `readOnly`, `maxLength` in characters, `onSubmit(text, widget)` on Enter; `focus = true` puts the cursor there when the window opens, also on a `number`), `number` (`label`, `value`, `min`, `max`, `step`, `integer`, `hex`, `format` like `%.2f`; a typed value is reported when Enter is pressed or the field is left, a click on its +/- buttons at once), `slider` (`label`, `value`, `min`, `max`, `step`, `integer`, `format`; the value stays within `min` and `max`, also when typed with Ctrl+click; a `number` or `slider` takes `hotkeyIncrease` and `hotkeyDecrease`, keys that move it by `hotkeyStep` (else its `step`, else 1) from anywhere while its window is open, within `min` and `max`), `combo` (`label`, `items`, `hint` shown while nothing is chosen, `value` = the chosen item's number; with `multi = true` several items can be ticked and `value` is a list of their numbers, like `{ 1, 3 }`), `radio` (the same as `combo`, drawn as one button per item; `horizontal` puts them in one line; a `combo` or `radio` takes `hotkeyNext` and `hotkeyPrevious`, keys that choose the next or previous item, round the end), `color` (`label`, `value` = `#RRGGBB`, `alpha` for `#RRGGBBAA` with an alpha channel): all call `onChange(value, widget)`.",
     "- `table`: `columns` (titles, or `{ title, width, align }`), `rows` (lists of cells), `value` = the selected row's number, `onSelect(row, widget)`, `onActivate(row, widget)` on a double click, and `menu` (a list of entries; `-` is a separator) with `onMenu(choice, text, row, widget)`.",
     "- `tree`: `items` (`{ text, icon, id, open, children }`, or plain strings), `value` = the selected item's `id`, `onSelect(id, widget)`, `onActivate(id, widget)`, `menu` with `onMenu(choice, text, id, widget)`.",
@@ -8861,8 +9004,7 @@ local function formWhen(text)
   if not source then
     return nil, 'must name a widget, like "god", "not god" or "mode = Multiplier"'
   end
-)MLUA"),
-            std::string_view(R"MLUA(  local rule = { source = source, negate = negate ~= nil }
+  local rule = { source = source, negate = negate ~= nil }
   if rest ~= "" then
     local list = rest:match("^=%s*(.+)$")
     if not list or negate then
@@ -8924,7 +9066,8 @@ local function formHeader(path, spec, handlers)
     misuse(("%s: the form is from a newer Manifold (form = %d)"):format(path, spec.form))
   end
   if type(spec.title) ~= "string" then
-    misuse(("%s: form.title must be a string, got %s"):format(path, kindOf(spec.title)))
+)MLUA"),
+            std::string_view(R"MLUA(    misuse(("%s: form.title must be a string, got %s"):format(path, kindOf(spec.title)))
   end
   local resolve = formResolver(path, handlers)
   return formWindowOptions(path, spec, "form", resolve, FORM_SKIP.file), resolve
@@ -9146,8 +9289,7 @@ local function fillForm(path, made, members, children, resolve, folder, links)
       if bind.kind == "number" or bind.kind == "slider" then
         local number = type(value) == "number" and value or tonumber(text)
         -- an integer widget shows 1.5 as 2: compared unrounded, it never matched and was set again and again
-)MLUA"),
-            std::string_view(R"MLUA(        if bind.integer and math.type(number) == "float" and number == number and number > -2 ^ 63 and number < 2 ^ 63 then
+        if bind.integer and math.type(number) == "float" and number == number and number > -2 ^ 63 and number < 2 ^ 63 then
           number = math.floor(number + 0.5)
         end
         return number
@@ -9200,7 +9342,8 @@ local function fillForm(path, made, members, children, resolve, folder, links)
               local active = record.isActive()
               if active ~= nil and active ~= bind.last then
                 bind.last = active
-                pcall(bind.handle.set, active)
+)MLUA"),
+            std::string_view(R"MLUA(                pcall(bind.handle.set, active)
                 followRules(bind)
               end
             end
@@ -9452,8 +9595,7 @@ local function reloadForm(watch, start)
     if entry then
       entry.onUpdate = options.onUpdate
       entry.onClose = options.onClose
-)MLUA"),
-            std::string_view(R"MLUA(      native.uiUpdate(handle.id, { updates = options.onUpdate ~= nil, handlers = options.onClose and UI_HANDLER_BITS.onClose or 0 })
+      native.uiUpdate(handle.id, { updates = options.onUpdate ~= nil, handlers = options.onClose and UI_HANDLER_BITS.onClose or 0 })
     end
   end
 
@@ -9522,7 +9664,8 @@ local function reloadForm(watch, start)
         handle.update(update)
         windowHandlers(handle, modal.options)
       else
-        handle = rawget(window.members, "create")(modal.spec.title, modal.options)
+)MLUA"),
+            std::string_view(R"MLUA(        handle = rawget(window.members, "create")(modal.spec.title, modal.options)
         rawset(watch.modals, modal.name, handle)
       end
     end
@@ -9665,8 +9808,7 @@ native.docDefine(nil, "manifold.ui.dialog.Dialog.id", { kind = "field", type = "
 
 local dialog = subarea(ui, "dialog", "Dialogs on top of the program. They do not block the script: each takes `onClose`, which gets the answer, or nil when the user cancelled.")
 
-)MLUA"),
-            std::string_view(R"MLUA(local function openDialog(kind, props, onClose)
+local function openDialog(kind, props, onClose)
   local owner = ownerSource()
   local id = native.uiDialog(kind, owner, props)
   local entry = { id = id, kind = "dialog", owner = owner, children = {}, onDialog = onClose }
@@ -9724,7 +9866,8 @@ local FILE_TEXT = " `filters` is a list of `{ \"Lua scripts\", \"*.lua\" }` pair
 
 local function flatFilters(path, filters)
   if filters == nil then
-    return nil
+)MLUA"),
+            std::string_view(R"MLUA(    return nil
   end
   local flat = {}
   for index, pair in ipairs(filters) do
@@ -9944,8 +10087,7 @@ local image = subarea(ui, "image", "Pictures for `image` widgets and canvas draw
 define(image, "load", {
   params = { { name = "path", type = "string" } },
   returns = "image",
-)MLUA"),
-            std::string_view(R"MLUA(  doc = "Loads a PNG, JPEG, BMP, TGA or GIF file (a relative path starts at the program folder) and returns an image object with `width`, `height` and `remove()`, or nil and an `ME-7009` error.",
+  doc = "Loads a PNG, JPEG, BMP, TGA or GIF file (a relative path starts at the program folder) and returns an image object with `width`, `height` and `remove()`, or nil and an `ME-7009` error.",
 }, function(path)
   local owner = ownerSource()
   local id, width, height = native.uiImageLoad(path, owner)
@@ -9991,7 +10133,8 @@ define(ui, "setMode", {
   native.setUiMode(mode.release, mode.compact)
 end)
 
-local theme = subarea(ui, "theme", "The theme: the names `manifold.ui` takes for colours and icons, the look shown now, and custom themes. The presets are Standard, Red, Green and Blue; a custom theme is an .ini file in the themes folder that builds on one of them. `apply`, `override` and `restore` change the look for this session only, and it comes back when the script runs again or stops; `save` writes a theme file.")
+)MLUA"),
+            std::string_view(R"MLUA(local theme = subarea(ui, "theme", "The theme: the names `manifold.ui` takes for colours and icons, the look shown now, and custom themes. The presets are Standard, Red, Green and Blue; a custom theme is an .ini file in the themes folder that builds on one of them. `apply`, `override` and `restore` change the look for this session only, and it comes back when the script runs again or stops; `save` writes a theme file.")
 
 define(theme, "colors", {
   returns = "table",
@@ -10245,8 +10388,7 @@ end
 rawset(_G, "require", moduleRequire)
 pcall(native.docBind, moduleRequire, "require")
 
-)MLUA"),
-            std::string_view(R"MLUA(local moduleArea = area("module", "The autorun modules: the scripts in the `autorun` folder and the modules in `autorun\\modules`. A module is named by the `NAME` line of its header, or by its file or folder name. Extensions > Modules shows the same list. [AUTORUN.md](AUTORUN.md) describes the folder layout, the header and what `require` finds.")
+local moduleArea = area("module", "The autorun modules: the scripts in the `autorun` folder and the modules in `autorun\\modules`. A module is named by the `NAME` line of its header, or by its file or folder name. Extensions > Modules shows the same list. [AUTORUN.md](AUTORUN.md) describes the folder layout, the header and what `require` finds.")
 
 local MODULE_INFO = "a table with `name`, `version`, `author`, `description`, `category`, `kind` (`loose`, `file` or `folder`), `origin` (`shipped` or `user`), `state` (`loaded`, `disabled`, `failed`, `blocked`, `held`, `superseded`, `builtIn` or `pending`), `reason`, `enabled`, `changed`, `path` (the module's folder), `entry` (its entry file), `dataPath` (its folder under `autorun\\data`), `loadTime` in milliseconds and `requires` (a list of `{ name, version }`)"
 
@@ -10288,7 +10430,8 @@ define(moduleArea, "info", {
 end)
 
 define(moduleArea, "reload", {
-  params = { { name = "name", type = "string" } },
+)MLUA"),
+            std::string_view(R"MLUA(  params = { { name = "name", type = "string" } },
   returns = "true, or nil, error",
   doc = "Unloads a module and runs it again from disk, and after it the loaded modules that require it. The error is the reason the module did not load: `ME-7003` with the script error, `ME-7012` when it is blocked or disabled, `ME-7013` when it is held.",
 }, function(name)

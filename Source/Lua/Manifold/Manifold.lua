@@ -2,7 +2,7 @@ local native = ...
 
 local SOURCE = debug.getinfo(1, "S").source
 -- ∑ Restarted at 1 for the first release (it had counted to 33 during development).
-local API_VERSION = 3
+local API_VERSION = 4
 local EMPTY = setmetatable({}, { __newindex = function() error("read-only", 2) end })
 local RUNTIME_CODE = "ME-7002"
 
@@ -2645,6 +2645,148 @@ do
     doc = "The named values of an enum class, in declaration order. `ME-4105` when there is no such class or it is no enum.",
   }, function(class)
     return result(native.monoEnum(class))
+  end)
+end
+
+do
+  local unity = area("unity", "Unity objects of a Mono or IL2CPP game, 64-bit and 32-bit: scenes, game objects, their components and transforms, the same ones Extensions > Mono / .NET Dissector's scene explorer shows. Unlike `manifold.mono` these functions run the game's own code on its main thread, through Manifold's agent (Mono) or a small stub on a per-frame Unity method (IL2CPP), so they need `manifold.mono.load()`, a game that renders frames, and the user's consent: until the user turns the scene explorer on or says yes to `requestAccess`, they return `nil` and an `ME-4110` error. An answer takes a few frames. In a thread from `createThread` a call waits without blocking the program; outside one it blocks until the game answers, at most about a minute, and in a timer, hotkey or event handler it raises `ME-7007`, as the handler's time limit cannot stop it. `ME-4109` means the game did not answer the request, `ME-4102` that a call into the game failed. Objects are addresses, so `manifold.mono.fields` and Structure Dissect read them. Only objects these functions handed out can be passed back to them (`ME-4108` otherwise, also for an address from a scan); they stay held, so the game does not free them, until `release`, until Runtime > Shut Down, or until the process closes. Scripts together hold at most 20,000 objects.")
+
+  local function waiting(path)
+    local problem = native.unityCanWait()
+    if problem then
+      misuse(path .. ": " .. problem)
+    end
+  end
+
+  define(unity, "requestAccess", {
+    returns = "true, or nil, error",
+    doc = "Asks the user whether Manifold may call into the game, as the scene explorer's switch does, unless that is allowed already. `ME-4110` when the user says no.",
+  }, function()
+    waiting("manifold.unity.requestAccess")
+    return result(native.unityRequestAccess())
+  end)
+
+  define(unity, "isReady", {
+    returns = "boolean",
+    doc = "Whether the game answers: puts the agent or stub in place when it is not yet, and waits for the game's frame callback to run. When it is `false`, the other functions return the reason.",
+  }, function()
+    waiting("manifold.unity.isReady")
+    return native.unityReady() == true
+  end)
+
+  define(unity, "version", {
+    returns = "string or nil, or nil, error",
+    doc = "The game's Unity version, `Application.unityVersion`. nil when the game's build leaves it out.",
+  }, function()
+    waiting("manifold.unity.version")
+    return many(native.unityVersion())
+  end)
+
+  define(unity, "scenes", {
+    returns = "list of `{ handle, name, buildIndex, rootCount, loaded, active, dontDestroy }`, or nil, error",
+    doc = "The loaded scenes, and last the DontDestroyOnLoad scene (`dontDestroy = true`), which holds the objects that live across scene loads. `rootCount` is missing while it is not known; `roots` gives it.",
+  }, function()
+    waiting("manifold.unity.scenes")
+    return result(native.unityScenes())
+  end)
+
+  define(unity, "roots", {
+    params = { { name = "scene", type = "integer|table" } },
+    returns = "list of `{ object, transform, name, active, childCount }`, or nil, error",
+    doc = "The top-level game objects of a scene, given by its handle or as an entry of `scenes` (the DontDestroyOnLoad scene only that way). `object` is the GameObject, `transform` its Transform, `active` whether it is active in the hierarchy. At most 20,000 of them.",
+  }, function(scene)
+    waiting("manifold.unity.roots")
+    if type(scene) == "table" then
+      if scene.dontDestroy then
+        return result(native.unityRoots(0, true))
+      end
+      if not isInteger(scene.handle) then
+        misuse("manifold.unity.roots: scene.handle must be an integer, got " .. kindOf(scene.handle))
+      end
+      return result(native.unityRoots(math.tointeger(scene.handle), false))
+    end
+    return result(native.unityRoots(math.tointeger(scene), false))
+  end)
+
+  define(unity, "children", {
+    params = { { name = "object", type = "integer" } },
+    returns = "list of `{ object, transform, name, active, childCount }`, or nil, error",
+    doc = "The child game objects of a GameObject or a Transform, as `roots` lists them.",
+  }, function(object)
+    waiting("manifold.unity.children")
+    return result(native.unityChildren(math.tointeger(object)))
+  end)
+
+  define(unity, "find", {
+    params = {
+      { name = "class", type = "string" },
+      { name = "options", type = "table", optional = true, keys = { name = "string", hidden = "boolean", limit = "integer" } },
+    },
+    returns = "list of `{ object, name, class }`, or nil, error",
+    doc = "The objects of a class, as the scene explorer's Objects tab finds them: Unity classes (`\"UnityEngine.Camera\"`, a game's `MonoBehaviour`) through `FindObjectsOfType`, other classes by scanning the game's memory for them. `options.name` keeps the objects whose name contains it (ignoring case), `options.hidden` also finds inactive objects and assets, and `options.limit` (1000 by default, at most 5000) caps the list. Objects found by scanning memory are not held, so the other functions here refuse them; `manifold.mono` reads them.",
+  }, function(class, options)
+    waiting("manifold.unity.find")
+    options = options or {}
+    local limit = options.limit and math.tointeger(options.limit) or 1000
+    if limit < 1 or limit > 5000 then
+      misuse("manifold.unity.find: options.limit must be between 1 and 5000, got " .. tostring(limit))
+    end
+    return result(native.unityFind(class, options.name, options.hidden == true, limit))
+  end)
+
+  define(unity, "gameObject", {
+    params = { { name = "object", type = "integer" } },
+    returns = "`{ object, name, active, activeSelf, layer, tag, scene, parent, childCount, transform, children, components }`, or nil, error",
+    doc = "A GameObject, or the GameObject of a component (a Transform or a script). `active` is whether it is active in the hierarchy, `activeSelf` its own switch, `parent` the parent GameObject (missing at the top). `transform` is `{ object, position, localPosition, rotation, scale }` with vectors as `{ x, y, z }`: `position` in the world, the rest local, `rotation` as Euler angles in degrees. `children` lists `{ object, name }` (the first 500), `components` lists `{ object, class, enabled }`, `enabled` only for a component that can be switched off.",
+  }, function(object)
+    waiting("manifold.unity.gameObject")
+    return result(native.unityGameObject(math.tointeger(object)))
+  end)
+
+  define(unity, "transform", {
+    params = { { name = "object", type = "integer" } },
+    returns = "`{ object, position, localPosition, rotation, scale, parent, childCount }`, or nil, error",
+    doc = "The Transform of a GameObject or a component, as in `gameObject`, with the parent GameObject and the child count.",
+  }, function(object)
+    waiting("manifold.unity.transform")
+    local info, code, message = native.unityGameObject(math.tointeger(object))
+    if info == nil then
+      return result(nil, code, message)
+    end
+    local transform = info.transform
+    transform.parent = info.parent
+    transform.childCount = info.childCount
+    return transform
+  end)
+
+  define(unity, "component", {
+    params = {
+      { name = "object", type = "integer" },
+      { name = "class", type = "string" },
+    },
+    returns = "object or nil, or nil, error",
+    doc = "The first component of a GameObject (or of a component's GameObject) whose class is `class`, given with or without its namespace. Only the exact class matches, not a class it derives from. nil when there is none.",
+  }, function(object, class)
+    waiting("manifold.unity.component")
+    local info, code, message = native.unityGameObject(math.tointeger(object))
+    if info == nil then
+      return result(nil, code, message)
+    end
+    for _, component in ipairs(info.components) do
+      local name = component.class
+      if name == class or name:match("([^%.]+)$") == class then
+        return component.object
+      end
+    end
+    return nil
+  end)
+
+  define(unity, "release", {
+    returns = "true, or nil, error",
+    doc = "Lets go of every object these functions handed out, so the game may free them again; afterwards they cannot be passed back. The scene explorer's own objects stay.",
+  }, function()
+    waiting("manifold.unity.release")
+    return result(native.unityRelease())
   end)
 end
 

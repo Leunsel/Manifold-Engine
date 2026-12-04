@@ -3,6 +3,7 @@
 #include "App/Engine.h"
 #include "App/Settings.h"
 #include "Core/Text.h"
+#include "Lua/InputBox.h"
 #include "Lua/LuaEngine.h"
 #include "Table/ManagedStructures.h"
 #include "Target/FrameCalls.h"
@@ -257,6 +258,113 @@ namespace Manifold::Tests
             std::string result;
             const Status status = engine.Lua().RunWithResult(code, "manifold.mono on IL2CPP", result);
             CHECK_MSG(status.Ok() && result == "ok", "manifold.mono on IL2CPP: " + (status.Ok() ? result : status.Text));
+        }
+
+        // manifold.unity over the explorer's job thread: what it hands out can be
+        // passed back until release(); nothing else can, and nothing runs
+        // without the user's consent or inside a time-limited callback.
+        void CheckUnityApi(Engine& engine, Target::UnityExplorer& unity, std::uint64_t player, std::uint64_t health)
+        {
+            const std::string code = Format("local PLAYER, HEALTH = 0x%llX, 0x%llX\n", static_cast<unsigned long long>(player), static_cast<unsigned long long>(health)) + R"LUA(
+                local u = manifold.unity
+                local function eq(got, want, what) if got ~= want then error(what .. ": " .. tostring(got), 0) end end
+                local function refused(got, err, code, what) eq(got, nil, what); eq(err and err.code, code, what) end
+                local v, err = u.gameObject(PLAYER)
+                refused(v, err, "ME-4108", "an object the explorer window holds but no script got")
+                eq(u.isReady(), true, "ready")
+                eq(u.version(), "2021.3.99f1", "version")
+                local scenes = assert(u.scenes())
+                eq(#scenes, 3, "scene count")
+                eq(scenes[1].name, "Main", "scene name"); eq(scenes[1].handle, 0x10, "handle"); eq(scenes[1].buildIndex, 0, "build index")
+                eq(scenes[1].rootCount, 3, "root count"); eq(scenes[1].active, true, "active"); eq(scenes[2].active, false, "inactive")
+                eq(scenes[3].dontDestroy, true, "DontDestroyOnLoad last")
+                local roots = assert(u.roots(scenes[1]))
+                eq(#roots, 3, "roots")
+                local player
+                local names = {}
+                for _, r in ipairs(roots) do names[#names + 1] = tostring(r.name); if r.object == PLAYER then player = r end end
+                if not player then error("the window's player is not among the roots: " .. table.concat(names, ", "), 0) end
+                eq(player.name, "Hero", "the name the window gave it"); eq(player.childCount, 2, "child count"); eq(player.active, true, "active")
+                eq(#assert(u.roots(0x10)), 3, "roots by handle")
+                v, err = u.roots(0x77); refused(v, err, "ME-4102", "a scene that is not loaded")
+                local services = assert(u.roots(scenes[3])); eq(services[1].name, "Services", "DontDestroyOnLoad roots")
+                local kids = assert(u.children(player.object)); eq(#kids, 2, "children"); eq(kids[1].name, "Weapon", "child name")
+                eq(#assert(u.children(player.transform)), 2, "children of a transform")
+                local go = assert(u.gameObject(player.object))
+                eq(go.name, "Hero", "name"); eq(go.tag, "Player", "tag"); eq(go.layer, 3, "layer"); eq(go.scene, "Main", "scene")
+                eq(go.active, true, "active"); eq(go.activeSelf, true, "active self"); eq(go.parent, nil, "a root's parent"); eq(go.childCount, 2, "child count")
+                eq(go.transform.object, player.transform, "transform"); eq(go.transform.position.y, 8.0, "the position the window set"); eq(go.transform.localPosition.z, 9.0, "local position"); eq(go.transform.scale.x, 1.0, "scale")
+                eq(#go.children, 2, "children"); eq(go.children[2].name, "Camera", "child")
+                eq(#go.components, 2, "components"); eq(go.components[2].class, "Game.Health", "component class"); eq(go.components[2].enabled, false, "switched off by the window")
+                eq(go.components[1].enabled, nil, "a Transform cannot be switched off")
+                eq(u.component(player.object, "Health"), HEALTH, "component by short name")
+                eq(u.component(player.object, "Game.Health"), HEALTH, "component by full name")
+                eq(u.component(player.object, "UnityEngine.Camera"), nil, "no such component")
+                eq(assert(u.gameObject(HEALTH)).object, PLAYER, "a component's GameObject")
+                local weapon = assert(u.transform(kids[1].object))
+                eq(weapon.position.x, 7.5, "world position"); eq(weapon.localPosition.x, 0.5, "local position"); eq(weapon.parent, PLAYER, "parent"); eq(weapon.childCount, 1, "child count")
+                eq(#assert(u.find("UnityEngine.Transform", { limit = 10 })), 10, "limit")
+                local enemies = assert(u.find("UnityEngine.Transform", { name = "enemy", hidden = true })); eq(#enemies, 2, "name filter")
+                eq(assert(u.gameObject(enemies[1].object)).name:lower():find("enemy") ~= nil, true, "a found object can be passed back")
+                local found = assert(u.find("Game.Health")); eq(#found, 1, "a game class"); eq(found[1].object, HEALTH, "the component")
+                local types = assert(u.find("System.Type")); eq(#types > 0, true, "a heap scan")
+                v, err = u.gameObject(types[1].object); refused(v, err, "ME-4108", "an object found by scanning memory")
+                v, err = u.gameObject(PLAYER + 16); refused(v, err, "ME-4108", "an address inside an object")
+                eq(u.release(), true, "release")
+                v, err = u.gameObject(PLAYER); refused(v, err, "ME-4108", "a released object")
+                local ok, problem = pcall(u.scenes, 1); eq(ok, false, "an argument too many")
+                return "ok"
+            )LUA";
+            std::string result;
+            Status status = engine.Lua().RunWithResult(code, "manifold.unity on IL2CPP", result);
+            CHECK_MSG(status.Ok() && result == "ok", "manifold.unity on IL2CPP: " + (status.Ok() ? result : status.Text));
+
+            {
+                Lua::LuaEngine::TimeLimit limit(engine.Lua(), 30000, "a test callback");
+                status = engine.Lua().RunWithResult("manifold.unity.scenes() return 'ran'", "manifold.unity in a callback", result);
+                CHECK_MSG(!status.Ok() && status.Text.find("ME-7007") != std::string::npos, status.Ok() ? result : status.Text);
+            }
+
+            // A cooperative script yields while the game answers.
+            engine.SetAsync(true);
+            bool finished = false;
+            int ticks = 0;
+            const int task = engine.Lua().StartTask("local s = assert(manifold.unity.scenes()) manifold.unity.release() return tostring(#s)", "manifold.unity in a task",
+                [&](const Status& done, const std::string& value)
+                {
+                    status = done;
+                    result = value;
+                    finished = true;
+                });
+            CHECK(task > 0);
+            const double started = engine.Now();
+            while (!finished && engine.Now() - started < 30.0)
+            {
+                engine.Tick();
+                ++ticks;
+            }
+            engine.SetAsync(false);
+            CHECK_MSG(finished && status.Ok() && result == "3", status.Text + " " + result);
+            CHECK_MSG(ticks >= 2, "the task ended in " + std::to_string(ticks) + " tick(s), so it did not yield");
+
+            // Consent: refused while the explorer is off, given by the user only.
+            unity.SetEnabled(false);
+            int asked = 0;
+            int answer = Lua::ResultNo;
+            Lua::SetDialogProvider({ [] { return true; }, {}, [&](const std::string&, const std::string&, Lua::MessageKind, const std::vector<int>&) { ++asked; return answer; }, {} });
+            status = engine.Lua().RunWithResult(R"LUA(
+                local v, err = manifold.unity.scenes()
+                if v ~= nil or err.code ~= "ME-4110" then return "scenes: " .. tostring(err and err.code) end
+                v, err = manifold.unity.requestAccess()
+                if v ~= nil or err.code ~= "ME-4110" then return "refused: " .. tostring(err and err.code) end
+                return "ok")LUA", "manifold.unity consent", result);
+            CHECK_MSG(status.Ok() && result == "ok", status.Ok() ? result : status.Text);
+            CHECK(!unity.Enabled() && asked == 1);
+            answer = Lua::ResultYes;
+            status = engine.Lua().RunWithResult("return tostring(manifold.unity.requestAccess()) .. tostring(manifold.unity.requestAccess())", "manifold.unity consent", result);
+            CHECK_MSG(status.Ok() && result == "truetrue", status.Ok() ? result : status.Text);
+            CHECK(unity.Enabled() && asked == 2);
+            Lua::ClearDialogProvider();
         }
 
         int MemberNamed(const Target::MonoClassLayout& layout, Target::MonoMemberKind kind, const std::string& name)
@@ -683,6 +791,7 @@ namespace Manifold::Tests
         found = search("System.Type", "", false);
         CHECK_MSG(found.Error.empty(), found.Error);
         CHECK(found.HeapScan && found.Total >= 2 && !found.Hits.empty());
+        CheckUnityApi(engine, unity, playerNode.Object, health);
 
         // Nothing ran off the game's main thread, every GC handle was a real
         // one, and Shutdown gives all of them back, sets runInBackground

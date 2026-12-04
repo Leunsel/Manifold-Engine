@@ -359,6 +359,163 @@ namespace Manifold::Target
         return result;
     }
 
+    bool UnityExplorer::ScriptHolds(std::uint64_t object) const
+    {
+        std::lock_guard state(m_stateLock);
+        return object && m_scriptHeld.count(object) && m_addressSlot.count(object);
+    }
+
+    namespace
+    {
+        // The explorer reports in text; a text that came from a Status still ends in its code.
+        Status ScriptFailure(const std::string& text)
+        {
+            if (text.empty())
+                return Status::Success();
+            if (const ErrorInfo* known = ErrorOf(text))
+                return { known->Code, text };
+            return Status::Fail(ErrorCode::MonoCallFailed, text);
+        }
+
+        Status NotHandedOut()
+        {
+            return Status::Fail(ErrorCode::UnityUnheld, ": manifold.unity did not hand it out, or it was released since");
+        }
+
+        // Held objects only: a heap scan's hits are not held and cannot be passed back.
+        void HandOut(std::unordered_set<std::uint64_t>& held, const std::map<std::uint64_t, int>& slots, std::initializer_list<std::uint64_t> objects)
+        {
+            for (const std::uint64_t object : objects)
+            {
+                if (object && slots.count(object))
+                    held.insert(object);
+            }
+        }
+    }
+
+    Status UnityExplorer::ScriptRoom(std::size_t& room) const
+    {
+        std::lock_guard state(m_stateLock);
+        if (m_scriptHeld.size() >= kMaxScriptObjects)
+            return Status::Fail(ErrorCode::UnityUnheld, ": scripts hold " + std::to_string(m_scriptHeld.size()) + " objects, the most there is room for; manifold.unity.release() lets them go");
+        room = kMaxScriptObjects - m_scriptHeld.size();
+        return Status::Success();
+    }
+
+    Status UnityExplorer::ScriptReady()
+    {
+        return Il2() ? Il2EnsureHook() : EnsureAgent();
+    }
+
+    Status UnityExplorer::ScriptScenes(std::vector<UnityScene>& scenes)
+    {
+        ReleaseGroup(kScriptScratchGroup);
+        return ScriptFailure(AskScenes(kScriptScratchGroup, scenes));
+    }
+
+    Status UnityExplorer::ScriptRoots(int handle, bool dontDestroy, std::vector<UnityNode>& nodes)
+    {
+        std::size_t room = 0;
+        if (Status full = ScriptRoom(room); !full)
+            return full;
+        std::vector<UnityScene> scenes;
+        if (Status listed = ScriptScenes(scenes); !listed)
+            return listed;
+        std::vector<int> sceneSlots;
+        UnityScene* scene = nullptr;
+        for (UnityScene& one : scenes)
+        {
+            if (!one.DontDestroy && one.Slot)
+                sceneSlots.push_back(one.Slot);
+            if (dontDestroy ? one.DontDestroy : !one.DontDestroy && one.Handle == handle)
+                scene = &one;
+        }
+        if (!scene)
+            return Status::Fail(ErrorCode::MonoCallFailed, "no loaded scene has the handle " + std::to_string(handle));
+        const std::string error = AskRoots(kScriptGroup, *scene, sceneSlots, nodes);
+        ReleaseGroup(kScriptScratchGroup);
+        std::lock_guard state(m_stateLock);
+        for (const UnityNode& node : nodes)
+            HandOut(m_scriptHeld, m_addressSlot, { node.Object, node.Transform });
+        return ScriptFailure(error);
+    }
+
+    Status UnityExplorer::ScriptChildren(std::uint64_t object, std::vector<UnityNode>& nodes)
+    {
+        if (!ScriptHolds(object))
+            return NotHandedOut();
+        std::size_t room = 0;
+        if (Status full = ScriptRoom(room); !full)
+            return full;
+        std::uint64_t transform = object;
+        const auto layout = LoadLayout(ClassOf(object));
+        if (layout && layout->GameObject)
+        {
+            UnityGameObject info;
+            if (const std::string error = AskGameObject(kScriptGroup, object, info); !error.empty())
+                return ScriptFailure(error);
+            transform = info.Transform.Object;
+            std::lock_guard state(m_stateLock);
+            HandOut(m_scriptHeld, m_addressSlot, { transform });
+        }
+        else if (!layout || !layout->Transform)
+            return Status::Fail(ErrorCode::MonoCallFailed, "the object is neither a GameObject nor a Transform");
+        const std::string error = AskChildren(kScriptGroup, transform, nodes);
+        std::lock_guard state(m_stateLock);
+        for (const UnityNode& node : nodes)
+            HandOut(m_scriptHeld, m_addressSlot, { node.Object, node.Transform });
+        return ScriptFailure(error);
+    }
+
+    Status UnityExplorer::ScriptFind(const UnitySearch& request, std::size_t limit, UnitySearchResult& result)
+    {
+        std::size_t room = 0;
+        if (Status full = ScriptRoom(room); !full)
+            return full;
+        result.Request = request;
+        SearchInto(kScriptGroup, false, std::min(limit, room), request, result);
+        std::lock_guard state(m_stateLock);
+        for (const UnityHit& hit : result.Hits)
+            HandOut(m_scriptHeld, m_addressSlot, { hit.Object });
+        return ScriptFailure(result.Error);
+    }
+
+    Status UnityExplorer::ScriptGameObject(std::uint64_t object, UnityGameObject& out)
+    {
+        if (!ScriptHolds(object))
+            return NotHandedOut();
+        std::size_t room = 0;
+        if (Status full = ScriptRoom(room); !full)
+            return full;
+        const auto layout = LoadLayout(ClassOf(object));
+        if (!layout || !layout->UnityObject)
+            return Status::Fail(ErrorCode::MonoCallFailed, "the object is not a Unity object");
+        std::uint64_t gameObject = object;
+        if (!layout->GameObject)
+        {
+            if (const std::string error = AskOwner(kScriptGroup, object, gameObject); !error.empty())
+                return ScriptFailure(error);
+            if (!gameObject)
+                return Status::Fail(ErrorCode::MonoCallFailed, "the object has no GameObject");
+        }
+        const std::string error = AskGameObject(kScriptGroup, gameObject, out);
+        std::lock_guard state(m_stateLock);
+        HandOut(m_scriptHeld, m_addressSlot, { out.Object, out.Transform.Object, out.Parent });
+        for (const UnityHit& child : out.Children)
+            HandOut(m_scriptHeld, m_addressSlot, { child.Object });
+        for (const UnityComponent& component : out.Components)
+            HandOut(m_scriptHeld, m_addressSlot, { component.Object });
+        return ScriptFailure(error);
+    }
+
+    void UnityExplorer::ScriptRelease()
+    {
+        ReleaseGroup(kScriptGroup);
+        ReleaseGroup(kScriptScratchGroup);
+        std::lock_guard state(m_stateLock);
+        m_scriptHeld.clear();
+    }
+
     bool UnityExplorer::Aborted() const
     {
         std::lock_guard lock(m_jobLock);
@@ -416,6 +573,7 @@ namespace Manifold::Target
             m_validClasses.clear();
             m_slotAddress.clear();
             m_addressSlot.clear();
+            m_scriptHeld.clear();
         }
         m_chains.clear();
         {
@@ -1345,6 +1503,7 @@ namespace Manifold::Target
         std::lock_guard state(m_stateLock);
         m_slotAddress.clear();
         m_addressSlot.clear();
+        m_scriptHeld.clear();
     }
 
     std::pair<std::string, std::uint32_t> UnityExplorer::ClassToken(std::uint64_t klass)

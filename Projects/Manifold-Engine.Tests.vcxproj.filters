@@ -366,6 +366,9 @@
     <ClCompile Include="..\Source\Lua\LuaUi.cpp">
       <Filter>Source\Lua</Filter>
     </ClCompile>
+    <ClCompile Include="..\Source\Lua\LuaUnityArea.cpp">
+      <Filter>Source\Lua</Filter>
+    </ClCompile>
     <ClCompile Include="..\Source\Lua\LuaUnreal.cpp">
       <Filter>Source\Lua</Filter>
     </ClCompile>

@@ -266,6 +266,17 @@ namespace Manifold::Target
         // Runs a script's job on the job thread, after the jobs queued before it.
         std::shared_ptr<ScriptJob> RunForScript(std::string task, std::function<Status()> job);
 
+        // manifold.unity's requests: on the job thread only (inside RunForScript). What they hand out is held
+        // in a group of its own until ScriptRelease, apart from the window's, and only that may be passed back.
+        bool ScriptHolds(std::uint64_t object) const;
+        Status ScriptReady();
+        Status ScriptScenes(std::vector<UnityScene>& scenes);
+        Status ScriptRoots(int handle, bool dontDestroy, std::vector<UnityNode>& nodes);
+        Status ScriptChildren(std::uint64_t object, std::vector<UnityNode>& nodes);
+        Status ScriptFind(const UnitySearch& request, std::size_t limit, UnitySearchResult& result);
+        Status ScriptGameObject(std::uint64_t object, UnityGameObject& out);
+        void ScriptRelease();
+
         void ReadScenes();
         void ExpandScene(int scene);
         void ExpandNode(int node);
@@ -405,6 +416,7 @@ namespace Manifold::Target
         // A held GameObject's details, and a held component's GameObject, for scripts.
         std::string AskGameObject(int group, std::uint64_t object, UnityGameObject& out);
         std::string AskOwner(int group, std::uint64_t component, std::uint64_t& owner);
+        Status ScriptRoom(std::size_t& room) const;
         void DoInspect(int id, bool properties);
         void DoSetMember(int id, int member, const std::string& text);
         void DoInvokeMethod(int id, int member, const std::vector<std::string>& arguments);
@@ -475,6 +487,7 @@ namespace Manifold::Target
         std::atomic<std::uint64_t> m_generation{ 1 };
         std::map<int, std::uint64_t> m_slotAddress;
         std::map<std::uint64_t, int> m_addressSlot;
+        std::unordered_set<std::uint64_t> m_scriptHeld;   // handed out to scripts; under m_stateLock
 
         // Job-thread only.
         std::unique_ptr<AgentLink> m_agent;

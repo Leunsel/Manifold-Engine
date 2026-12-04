@@ -61,23 +61,26 @@ Cost: not small. The binding of what exists is small (first seven rows). Statics
 | --- | --- |
 | `isReady()` | boolean: the agent answers from the game's frame callback |
 | `version()` | `Application.unityVersion` |
-| `scenes()` | list of `{ handle, name, buildIndex, rootCount, loaded, active }`, DontDestroyOnLoad last |
+| `requestAccess()` | asks the user, as the explorer's switch does |
+| `scenes()` | list of `{ handle, name, buildIndex, rootCount, loaded, active, dontDestroy }`, DontDestroyOnLoad last |
 | `roots(scene)`, `children(object)` | lists of game objects `{ object, transform, name, active, childCount }` |
 | `find(class, options?)` | list of `{ object, name, class }`; `options.name`, `options.hidden`, `options.limit` (1000). Unity classes through `FindObjectsOfType`, other classes through the existing heap scan |
-| `gameObject(object)` | `{ object, name, active, layer, tag, scene, transform, components }` |
-| `transform(object)` | `{ position, rotation, scale, localPosition, parent, childCount }`, vectors as `{ x, y, z }` |
-| `component(object, class)` | object or nil |
+| `gameObject(object)` | `{ object, name, active, activeSelf, layer, tag, scene, parent, childCount, transform, children, components }`; a component gives its GameObject |
+| `transform(object)` | `{ object, position, localPosition, rotation, scale, parent, childCount }`, vectors as `{ x, y, z }`, `rotation` as local Euler angles (the Mono agent reads no quaternion) |
+| `component(object, class)` | object or nil: the exact class, from `gameObject`'s list, no new agent call |
+| `release()` | lets go of every object scripts got |
 
 `object` is an address, so `manifold.mono.fields(object)` and Structure Dissect work on it.
 
-**Consent.** `manifold.unity` follows the explorer's gate: until the user has allowed Unity calls for the session, it returns `ME-4111` "Unity calls are not allowed yet", and a script cannot allow them itself. A script can ask with `manifold.unity.requestAccess()`, which shows the same question as the window.
+**Consent.** `manifold.unity` follows the explorer's gate: until the user has allowed Unity calls for the session, it returns `ME-4110` "Unity calls are not allowed yet", and a script cannot allow them itself. A script can ask with `manifold.unity.requestAccess()`, which shows the same question as the window.
 
 **Which objects may be passed back.** Only objects that `manifold.unity` handed out. An address from a scan or a pointer can be read with `manifold.mono`, but `manifold.unity` refuses it (`ME-4108`). The explorer does the same (UnityExplorer.cpp:2182, 2289; `kUnheldText`): objects are named only by the agent's slots, so no raw pointer reaches the runtime, and a call on stale memory cannot end the game.
 
-**How they are held.** On Mono as strong references in the agent's managed table of 65,536 slots with generation-tagged ids (Agent.cs:41, 381-475); on IL2CPP as GC handles with a slot table in Manifold (UnityExplorerIl2Cpp.cpp:282, 760). A script's objects stay held until `manifold.unity.release(objects?)`, the process closes, `mono_shutdown`, or the agent drops all after 30 s without Manifold's heartbeat (Agent.cs:221-230). The slots are shared with the explorer window, so scripts get their own groups and a share, not a fixed 50,000; when it is used up, `ME-4108`. On IL2CPP, handles of a game whose frame callback no longer runs are only forgotten, not freed (UnityExplorerIl2Cpp.cpp:840).
+**How they are held.** On Mono as strong references in the agent's managed table of 65,536 slots with generation-tagged ids (Agent.cs:41, 381-475); on IL2CPP as GC handles with a slot table in Manifold (UnityExplorerIl2Cpp.cpp:282, 760). A script's objects stay held until `manifold.unity.release()` (all of them; single objects are not released), the process closes, `mono_shutdown`, or the agent drops all after 30 s without Manifold's heartbeat (Agent.cs:221-230). The slots are shared with the explorer window, so scripts get their own groups (6 for what they got, 7 as scratch for scene lists) and a share: a new request is refused with `ME-4108` once scripts hold 20,000 objects, and a search is capped at the room left. A window search or Stop clears the explorer's queue; a script waiting on it then gets `ME-4109`, it never hangs. On IL2CPP, handles of a game whose frame callback no longer runs are only forgotten, not freed (UnityExplorerIl2Cpp.cpp:840).
 
-**Waiting.** Mono's agent works through requests in batches with a 4 ms budget per frame (Agent.cs:43, 251). A call waits as long as the explorer does: 15 s for calls, 30 s for scene lists and searches (UnityExplorer.cpp:1820, 2040; UnityExplorerIl2Cpp.cpp:24); after that `ME-4109` "the game did not reach its frame callback; is it minimised or loading?". The explorer works asynchronously, so a waiting Lua call needs a new path into its job thread.
+**Waiting.** Mono's agent works through requests in batches with a 4 ms budget per frame (Agent.cs:43, 251). A call waits as long as the explorer does: 15 s for calls, 30 s for scene lists and searches (UnityExplorer.cpp:1820, 2040; UnityExplorerIl2Cpp.cpp:24); after that the agent's `ME-4102` ("the game is not running frames" or "did not answer in time"); `ME-4109` "The game did not answer the Unity request" when the request was dropped from the queue or not done within 120 s. The explorer works asynchronously, so a waiting Lua call needs a new path into its job thread.
 - In a cooperative script the call yields and the program stays responsive.
+- Outside a cooperative script and outside a callback (the console, a plain script) the call blocks until the answer.
 - In a callback (timer, hotkey, event, Structure Dissect and symbol hooks) `manifold.unity` raises `ME-7007`: the callback limit (`ScriptCallbackLimitMs`, 2 s by default, 250 ms to 60 s, LuaEngine.cpp:365) is checked by an instruction hook and cannot stop a native call that blocks for 15 s, so the program would freeze.
 
 ## Stage 3: writes and calls

@@ -384,6 +384,8 @@ namespace Manifold::Lua
         bool HasTasks() const { return !m_tasks.empty(); }
         bool InTask() const { return !m_taskStack.empty(); }
         bool IsCooperative(lua_State* thread) const;
+        // Inside a callback with a time limit, which a blocking native call cannot be stopped by.
+        bool CallLimited() const { return m_callDeadline > 0.0; }
         bool HasBreakpointCallback(std::uint64_t address) const;
         bool RunBreakpointCallback(std::uint64_t address);
         void SetBreakpointCallback(std::uint64_t address, int reference);

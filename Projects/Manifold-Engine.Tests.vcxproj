@@ -210,6 +210,7 @@ python "$(ProjectDir)..\Tools\gen_buildinfo.py" "$(IntDir)Info\ManifoldBuild.h"<
     <ClCompile Include="..\Source\Lua\LuaTasks.cpp" />
     <ClCompile Include="..\Source\Lua\LuaTheme.cpp" />
     <ClCompile Include="..\Source\Lua\LuaUi.cpp" />
+    <ClCompile Include="..\Source\Lua\LuaUnityArea.cpp" />
     <ClCompile Include="..\Source\Lua\LuaUnreal.cpp" />
     <ClCompile Include="..\Source\Lua\UiForm.cpp" />
     <ClCompile Include="..\Source\Lua\UiFormImport.cpp" />
