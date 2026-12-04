@@ -379,10 +379,32 @@ namespace Manifold::Target
         std::shared_ptr<const MonoClassLayout> LoadLayout(std::uint64_t klass);
         bool IsUnityObjectClass(std::uint64_t klass);
 
+        // The agent's requests behind the scene tree, for the window and for
+        // scripts: they hold what they hand out in the given group and touch
+        // no state the window shows. An empty text means success.
+        std::string AskScenes(int group, std::vector<UnityScene>& scenes);
+        std::string AskRoots(int group, UnityScene& scene, const std::vector<int>& sceneSlots, std::vector<UnityNode>& nodes);
+        std::string AskChildren(int group, std::uint64_t transform, std::vector<UnityNode>& nodes);
+        std::vector<UnityNode> NodesOf(const std::vector<int>& slots, const std::vector<std::string>& names, const std::vector<std::pair<bool, int>>& states);
         void DoReadScenes();
         void DoExpandScene(int scene);
         void DoExpandNode(int node);
+        // Unity objects found are held in group (released first when release is set), at most limit of them.
+        void SearchInto(int group, bool release, std::size_t limit, const UnitySearch& request, UnitySearchResult& result);
         void DoSearch(UnitySearch request);
+        struct GameObjectReply
+        {
+            UnityGameObject Info;
+            int Transform = 0;
+            int Parent = 0;
+            std::vector<int> Children;
+            std::vector<int> Components;
+        };
+        static bool ReadGameObjectReply(AgentCursor& in, GameObjectReply& got);
+        UnityGameObject GameObjectFrom(std::uint64_t object, GameObjectReply& got);
+        // A held GameObject's details, and a held component's GameObject, for scripts.
+        std::string AskGameObject(int group, std::uint64_t object, UnityGameObject& out);
+        std::string AskOwner(int group, std::uint64_t component, std::uint64_t& owner);
         void DoInspect(int id, bool properties);
         void DoSetMember(int id, int member, const std::string& text);
         void DoInvokeMethod(int id, int member, const std::vector<std::string>& arguments);
@@ -398,7 +420,10 @@ namespace Manifold::Target
         std::uint64_t Il2Method(std::string_view className, std::string_view name, std::span<const char* const> parameters);
         std::uint64_t Il2Icall(const std::string& name);
         std::map<std::int32_t, std::string> Il2SceneNames(const std::vector<std::int32_t>& handles);
-        Status Il2DontDestroyByDifference(std::uint64_t generation, std::vector<std::uint64_t>& items, std::size_t& total);
+        Status Il2DontDestroyByDifference(const std::vector<int>& sceneSlots, std::vector<std::uint64_t>& items, std::size_t& total);
+        std::string Il2AskRoots(int group, UnityScene& scene, const std::vector<int>& sceneSlots, std::vector<UnityNode>& nodes);
+        std::string Il2AskChildren(int group, std::uint64_t transform, std::vector<UnityNode>& nodes);
+        std::vector<UnityNode> Il2UnityNodes(std::vector<Il2Node>& read);
         Status Il2Run(Il2Recipe& recipe, std::chrono::milliseconds timeout, bool cancellable = true);
         void Il2Keep(Il2Recipe& recipe, int group);
         int Il2Register(std::uint64_t address, std::uint64_t handle, int group);
@@ -406,6 +431,7 @@ namespace Manifold::Target
         void Il2Release(int group);
         std::string Il2Thrown(std::uint64_t exception);
         void Il2RefreshStatics(std::uint64_t klass);
+        std::string Il2AskScenes(int group, std::vector<UnityScene>& scenes);
         void Il2ReadScenes();
         void Il2ExpandScene(int scene);
         void Il2ExpandNode(int node);
@@ -413,8 +439,9 @@ namespace Manifold::Target
         Status Il2Nodes(const std::vector<std::uint64_t>& gameObjects, std::uint64_t parentTransform, std::size_t children, int group, std::vector<Il2Node>& out);
         Status Il2FindObjects(std::uint64_t klass, bool includeInactive, bool assetsFirst, std::size_t limit, std::vector<std::uint64_t>& items, std::size_t& total);
         Status Il2WalkRoots(bool describe, int group, std::vector<Il2SceneRoots>& scenes);
-        void Il2Search(const UnitySearch& request, std::uint64_t klass, UnitySearchResult& result);
-        void Il2Inspect(UnityInspection& inspection, bool properties, int group);
+        void Il2Search(int group, bool release, std::size_t limit, const UnitySearch& request, std::uint64_t klass, UnitySearchResult& result);
+        // members false reads only the Unity part (GameObject, owner, transform), without fields and elements.
+        void Il2Inspect(UnityInspection& inspection, bool properties, int group, bool members = true);
         Status Il2Edit(const std::string& what, std::uint64_t method, std::uint64_t self, const std::vector<AgentArg>& arguments, bool valueType = false);
         Status Il2SetRunInBackground(bool enabled);
         bool Il2Fits(const MonoTypeInfo& type, const AgentArg& argument, std::string& error);

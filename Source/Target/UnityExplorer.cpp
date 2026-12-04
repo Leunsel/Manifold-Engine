@@ -1471,6 +1471,146 @@ namespace Manifold::Target
         }
     }
 
+    std::string UnityExplorer::AskScenes(int group, std::vector<UnityScene>& scenes)
+    {
+        if (Il2())
+            return Il2AskScenes(group, scenes);
+        if (Status ready = EnsureAgent(); !ready)
+            return ready.Text;
+        AgentRequest request;
+        request.Op(AgentProtocol::Scenes).I32(group);
+        const Result<AgentLink::Exchanged> answer = Ask(request);
+        if (!answer)
+            return "Could not read the scenes: " + answer.Error().Text;
+        const AgentReply& reply = answer->Replies.front();
+        if (!reply.Ok())
+            return "Could not read the scenes (this Unity version may be older than 5.3): " + reply.Error();
+        AgentCursor in(reply.Payload);
+        const std::int32_t active = in.I32();
+        const std::int32_t count = in.I32();
+        for (std::int32_t i = 0; i < count && in.Ok(); ++i)
+        {
+            UnityScene scene;
+            scene.Slot = in.I32();
+            scene.Handle = in.I32();
+            scene.Name = in.Text();
+            scene.BuildIndex = in.I32();
+            scene.RootCount = in.I32();
+            scene.Loaded = in.U8() != 0;
+            scene.Active = scene.Handle == active;
+            if (scene.Name.empty())
+                scene.Name = "?";
+            scenes.push_back(std::move(scene));
+        }
+        if (!in.Ok())
+            return "The agent's scene list is damaged";
+        UnityScene dontDestroy;
+        dontDestroy.Name = "DontDestroyOnLoad";
+        dontDestroy.DontDestroy = true;
+        dontDestroy.Handle = m_dontDestroyHandle;
+        dontDestroy.Loaded = true;
+        scenes.push_back(std::move(dontDestroy));
+        return {};
+    }
+
+    std::vector<UnityNode> UnityExplorer::NodesOf(const std::vector<int>& slots, const std::vector<std::string>& names,
+        const std::vector<std::pair<bool, int>>& states)
+    {
+        std::vector<UnityNode> nodes;
+        std::lock_guard state(m_stateLock);
+        for (std::size_t i = 0; i < names.size(); ++i)
+        {
+            UnityNode node;
+            node.Object = m_slotAddress.count(slots[2 * i]) ? m_slotAddress[slots[2 * i]] : 0;
+            node.Transform = m_slotAddress.count(slots[2 * i + 1]) ? m_slotAddress[slots[2 * i + 1]] : 0;
+            node.Name = names[i].empty() ? std::string("?") : names[i];
+            node.Active = states[i].first;
+            node.ChildCount = states[i].second;
+            if (node.Object)
+                nodes.push_back(std::move(node));
+        }
+        return nodes;
+    }
+
+    std::string UnityExplorer::AskRoots(int group, UnityScene& scene, const std::vector<int>& sceneSlots, std::vector<UnityNode>& nodes)
+    {
+        if (Il2())
+            return Il2AskRoots(group, scene, sceneSlots, nodes);
+        if (Status ready = EnsureAgent(); !ready)
+            return ready.Text;
+        AgentRequest request;
+        request.Op(AgentProtocol::Roots).I32(group).I32(scene.DontDestroy ? 0 : scene.Slot).I32(static_cast<std::int32_t>(kMaxChildren));
+        const Result<AgentLink::Exchanged> answer = Ask(request, std::chrono::seconds(30));
+        if (!answer)
+            return "Could not read the scene's objects: " + answer.Error().Text;
+        const AgentReply& reply = answer->Replies.front();
+        if (!reply.Ok())
+            return "Could not read the scene's objects: " + reply.Error();
+        AgentCursor in(reply.Payload);
+        const int sceneSlot = in.I32();
+        const int handle = in.I32();
+        const std::int32_t total = in.I32();
+        const std::int32_t count = in.I32();
+        std::vector<int> slots;
+        std::vector<std::string> names;
+        std::vector<std::pair<bool, int>> states;
+        for (std::int32_t i = 0; i < count && in.Ok(); ++i)
+        {
+            NodeReply node = ReadNodeReply(in);
+            slots.push_back(node.Object);
+            slots.push_back(node.Transform);
+            names.push_back(std::move(node.Name));
+            states.emplace_back(node.Active, node.ChildCount);
+        }
+        if (!in.Ok())
+            return "The agent's list of the scene's objects is damaged";
+        LearnSlots(slots);
+        if (scene.DontDestroy)
+            m_dontDestroyHandle = handle;
+        scene.Slot = sceneSlot;
+        scene.Handle = handle;
+        scene.RootCount = total;
+        nodes = NodesOf(slots, names, states);
+        return {};
+    }
+
+    std::string UnityExplorer::AskChildren(int group, std::uint64_t transform, std::vector<UnityNode>& nodes)
+    {
+        if (Il2())
+            return Il2AskChildren(group, transform, nodes);
+        if (Status ready = EnsureAgent(); !ready)
+            return ready.Text;
+        const int slot = SlotOf(transform);
+        if (!slot)
+            return "Manifold no longer holds this object; read the scenes again";
+        AgentRequest request;
+        request.Op(AgentProtocol::Children).I32(group).I32(slot).I32(static_cast<std::int32_t>(kMaxChildren));
+        const Result<AgentLink::Exchanged> answer = Ask(request, std::chrono::seconds(30));
+        if (!answer)
+            return "Could not read the child objects: " + answer.Error().Text;
+        if (!answer->Replies.front().Ok())
+            return "Could not read the child objects: " + answer->Replies.front().Error();
+        AgentCursor in(answer->Replies.front().Payload);
+        in.I32();
+        const std::int32_t count = in.I32();
+        std::vector<int> slots;
+        std::vector<std::string> names;
+        std::vector<std::pair<bool, int>> states;
+        for (std::int32_t i = 0; i < count && in.Ok(); ++i)
+        {
+            NodeReply node = ReadNodeReply(in);
+            slots.push_back(node.Object);
+            slots.push_back(node.Transform);
+            names.push_back(std::move(node.Name));
+            states.emplace_back(node.Active, node.ChildCount);
+        }
+        if (!in.Ok())
+            return "The agent's list of child objects is damaged";
+        LearnSlots(slots);
+        nodes = NodesOf(slots, names, states);
+        return {};
+    }
+
     void UnityExplorer::DoReadScenes()
     {
         if (Il2())
@@ -1485,50 +1625,13 @@ namespace Manifold::Target
             return;
         }
         ReleaseGroup(kTreeGroup);
-        AgentRequest request;
-        request.Op(AgentProtocol::Scenes).I32(kTreeGroup);
-        const Result<AgentLink::Exchanged> answer = Ask(request);
-        if (!answer)
-        {
-            Fail("Could not read the scenes: " + answer.Error().Text);
-            return;
-        }
-        const AgentReply& reply = answer->Replies.front();
-        if (!reply.Ok())
-        {
-            Fail("Could not read the scenes (this Unity version may be older than 5.3): " + reply.Error());
-            return;
-        }
-        AgentCursor in(reply.Payload);
-        const std::int32_t active = in.I32();
-        const std::int32_t count = in.I32();
         UnityTree tree;
         tree.Read = true;
-        for (std::int32_t i = 0; i < count && in.Ok(); ++i)
+        if (const std::string error = AskScenes(kTreeGroup, tree.Scenes); !error.empty())
         {
-            UnityScene scene;
-            scene.Slot = in.I32();
-            scene.Handle = in.I32();
-            scene.Name = in.Text();
-            scene.BuildIndex = in.I32();
-            scene.RootCount = in.I32();
-            scene.Loaded = in.U8() != 0;
-            scene.Active = scene.Handle == active;
-            if (scene.Name.empty())
-                scene.Name = "?";
-            tree.Scenes.push_back(std::move(scene));
-        }
-        if (!in.Ok())
-        {
-            Fail("The agent's scene list is damaged");
+            Fail(error);
             return;
         }
-        UnityScene dontDestroy;
-        dontDestroy.Name = "DontDestroyOnLoad";
-        dontDestroy.DontDestroy = true;
-        dontDestroy.Handle = m_dontDestroyHandle;
-        dontDestroy.Loaded = true;
-        tree.Scenes.push_back(std::move(dontDestroy));
         {
             std::lock_guard state(m_stateLock);
             tree.Generation = m_tree.Generation + 1;
@@ -1565,55 +1668,22 @@ namespace Manifold::Target
                 else
                     Publish();
             };
-        if (Status ready = EnsureAgent(); !ready)
-            return finish(ready.Text);
-        AgentRequest request;
-        request.Op(AgentProtocol::Roots).I32(kTreeGroup).I32(scene.DontDestroy ? 0 : scene.Slot).I32(static_cast<std::int32_t>(kMaxChildren));
-        const Result<AgentLink::Exchanged> answer = Ask(request, std::chrono::seconds(30));
-        if (!answer)
-            return finish("Could not read the scene's objects: " + answer.Error().Text);
-        const AgentReply& reply = answer->Replies.front();
-        if (!reply.Ok())
-            return finish("Could not read the scene's objects: " + reply.Error());
-        AgentCursor in(reply.Payload);
-        const int sceneSlot = in.I32();
-        const int handle = in.I32();
-        const std::int32_t total = in.I32();
-        const std::int32_t count = in.I32();
-        std::vector<NodeReply> replies;
-        std::vector<int> slots;
-        for (std::int32_t i = 0; i < count && in.Ok(); ++i)
-        {
-            replies.push_back(ReadNodeReply(in));
-            slots.push_back(replies.back().Object);
-            slots.push_back(replies.back().Transform);
-        }
-        if (!in.Ok())
-            return finish("The agent's list of the scene's objects is damaged");
-        LearnSlots(slots);
-        if (scene.DontDestroy)
-            m_dontDestroyHandle = handle;
+        std::vector<UnityNode> nodes;
+        if (const std::string error = AskRoots(kTreeGroup, scene, {}, nodes); !error.empty())
+            return finish(error);
         {
             std::lock_guard state(m_stateLock);
             if (m_tree.Generation != generation)
                 return;
             UnityScene& target = m_tree.Scenes[static_cast<std::size_t>(sceneIndex)];
-            target.Slot = sceneSlot;
-            target.Handle = handle;
-            target.RootCount = total;
-            for (const NodeReply& reply : replies)
+            target.Slot = scene.Slot;
+            target.Handle = scene.Handle;
+            target.RootCount = scene.RootCount;
+            for (UnityNode& node : nodes)
             {
                 if (m_tree.Nodes.size() >= kMaxNodes)
                     break;
-                UnityNode node;
-                node.Object = m_slotAddress.count(reply.Object) ? m_slotAddress[reply.Object] : 0;
-                node.Transform = m_slotAddress.count(reply.Transform) ? m_slotAddress[reply.Transform] : 0;
-                node.Name = reply.Name.empty() ? std::string("?") : reply.Name;
-                node.Active = reply.Active;
-                node.ChildCount = reply.ChildCount;
                 node.Scene = sceneIndex;
-                if (!node.Object)
-                    continue;
                 target.Roots.push_back(static_cast<int>(m_tree.Nodes.size()));
                 m_tree.Nodes.push_back(std::move(node));
             }
@@ -1634,59 +1704,20 @@ namespace Manifold::Target
             parent = m_tree.Nodes[static_cast<std::size_t>(nodeIndex)];
             generation = m_tree.Generation;
         }
-        std::string error;
-        std::vector<NodeReply> replies;
-        if (Status ready = EnsureAgent(); !ready)
-            error = ready.Text;
-        else if (const int transform = SlotOf(parent.Transform); !transform)
-            error = "Manifold no longer holds this object; read the scenes again";
-        else
-        {
-            AgentRequest request;
-            request.Op(AgentProtocol::Children).I32(kTreeGroup).I32(transform).I32(static_cast<std::int32_t>(kMaxChildren));
-            const Result<AgentLink::Exchanged> answer = Ask(request, std::chrono::seconds(30));
-            if (!answer)
-                error = "Could not read the child objects: " + answer.Error().Text;
-            else if (!answer->Replies.front().Ok())
-                error = "Could not read the child objects: " + answer->Replies.front().Error();
-            else
-            {
-                AgentCursor in(answer->Replies.front().Payload);
-                in.I32();
-                const std::int32_t count = in.I32();
-                std::vector<int> slots;
-                for (std::int32_t i = 0; i < count && in.Ok(); ++i)
-                {
-                    replies.push_back(ReadNodeReply(in));
-                    slots.push_back(replies.back().Object);
-                    slots.push_back(replies.back().Transform);
-                }
-                if (!in.Ok())
-                    error = "The agent's list of child objects is damaged";
-                else
-                    LearnSlots(slots);
-            }
-        }
+        std::vector<UnityNode> nodes;
+        const std::string error = AskChildren(kTreeGroup, parent.Transform, nodes);
         {
             std::lock_guard state(m_stateLock);
             if (m_tree.Generation == generation && nodeIndex < static_cast<int>(m_tree.Nodes.size()))
             {
                 m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].Loading = false;
                 m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].ChildrenLoaded = error.empty();
-                for (const NodeReply& reply : replies)
+                for (UnityNode& node : nodes)
                 {
                     if (m_tree.Nodes.size() >= kMaxNodes)
                         break;
-                    UnityNode node;
-                    node.Object = m_slotAddress.count(reply.Object) ? m_slotAddress[reply.Object] : 0;
-                    node.Transform = m_slotAddress.count(reply.Transform) ? m_slotAddress[reply.Transform] : 0;
-                    node.Name = reply.Name.empty() ? std::string("?") : reply.Name;
-                    node.Active = reply.Active;
-                    node.ChildCount = reply.ChildCount;
                     node.Parent = nodeIndex;
                     node.Scene = parent.Scene;
-                    if (!node.Object)
-                        continue;
                     m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].Children.push_back(static_cast<int>(m_tree.Nodes.size()));
                     m_tree.Nodes.push_back(std::move(node));
                 }
@@ -1722,18 +1753,8 @@ namespace Manifold::Target
         Post("Searching for " + request.ClassName, [this, request] { DoSearch(request); });
     }
 
-    void UnityExplorer::DoSearch(UnitySearch request)
+    void UnityExplorer::SearchInto(int group, bool release, std::size_t limit, const UnitySearch& request, UnitySearchResult& result)
     {
-        UnitySearchResult result;
-        result.Request = request;
-        const auto publish = [&](bool done)
-            {
-                std::lock_guard state(m_stateLock);
-                result.Generation = m_search.Generation;
-                result.Running = !done;
-                result.Done = done;
-                m_search = result;
-            };
         std::uint64_t klass = FindClass(Trim(request.ClassName));
         if (!klass)
         {
@@ -1751,16 +1772,12 @@ namespace Manifold::Target
         if (!klass)
         {
             result.Error = "No class named " + request.ClassName;
-            publish(true);
-            Publish();
             return;
         }
         const std::string className = ClassName(klass);
         if (Il2() && IsUnityObjectClass(klass))
         {
-            Il2Search(request, klass, result);
-            publish(true);
-            Publish();
+            Il2Search(group, release, limit, request, klass, result);
             return;
         }
         if (IsUnityObjectClass(klass))
@@ -1768,33 +1785,28 @@ namespace Manifold::Target
             if (Status ready = EnsureAgent(); !ready)
             {
                 result.Error = ready.Text;
-                publish(true);
-                Publish();
                 return;
             }
             const auto [image, token] = ClassToken(klass);
             if (image.empty() || !token)
             {
                 result.Error = "Could not name " + className + " to the agent";
-                publish(true);
-                Publish();
                 return;
             }
-            ReleaseGroup(kSearchGroup);
+            if (release)
+                ReleaseGroup(group);
             AgentRequest find;
             find.Op(AgentProtocol::Find)
-                .I32(kSearchGroup)
+                .I32(group)
                 .Text(image)
                 .U32(token)
                 .U8(request.IncludeHidden ? 1 : 0)
                 .Text(Trim(request.NameFilter))
-                .I32(static_cast<std::int32_t>(kMaxHits));
+                .I32(static_cast<std::int32_t>(limit));
             const Result<AgentLink::Exchanged> answer = Ask(find, std::chrono::seconds(30));
             if (!answer || !answer->Replies.front().Ok())
             {
                 result.Error = "The search failed: " + (answer ? answer->Replies.front().Error() : answer.Error().Text);
-                publish(true);
-                Publish();
                 return;
             }
             AgentCursor in(answer->Replies.front().Payload);
@@ -1821,8 +1833,6 @@ namespace Manifold::Target
             }
             if (!in.Ok())
                 result.Error = "The agent's search result is damaged";
-            publish(true);
-            Publish();
             return;
         }
 
@@ -1837,8 +1847,6 @@ namespace Manifold::Target
         if (!process)
         {
             result.Error = "No process";
-            publish(true);
-            Publish();
             return;
         }
         constexpr std::uint64_t kChunk = 0x100000;
@@ -1888,8 +1896,6 @@ namespace Manifold::Target
         if (vtables.empty())
         {
             result.Error = "Found no vtable for " + className + ", so its instances cannot be located in memory";
-            publish(true);
-            Publish();
             return;
         }
         sweep(vtables, true, [&](std::uint64_t object)
@@ -1905,11 +1911,24 @@ namespace Manifold::Target
                         return true;
                 }
                 ++result.Total;
-                if (result.Hits.size() < kMaxHits)
+                if (result.Hits.size() < limit)
                     result.Hits.push_back({ object, std::string(), className });
-                return result.Hits.size() < kMaxHits;
+                return result.Hits.size() < limit;
             });
-        publish(true);
+    }
+
+    void UnityExplorer::DoSearch(UnitySearch request)
+    {
+        UnitySearchResult result;
+        result.Request = request;
+        SearchInto(kSearchGroup, true, kMaxHits, request, result);
+        {
+            std::lock_guard state(m_stateLock);
+            result.Generation = m_search.Generation;
+            result.Running = false;
+            result.Done = true;
+            m_search = result;
+        }
         Publish();
     }
 
@@ -1997,6 +2016,144 @@ namespace Manifold::Target
                     target[i] = in.F32();
             }
         }
+    }
+
+    bool UnityExplorer::ReadGameObjectReply(AgentCursor& in, GameObjectReply& got)
+    {
+        got.Info.Name = in.Text();
+        got.Info.Tag = in.Text();
+        got.Info.Layer = in.I32();
+        got.Info.ActiveSelf = in.U8() != 0;
+        got.Info.ActiveInHierarchy = in.U8() != 0;
+        got.Info.Scene = in.Text();
+        got.Transform = in.I32();
+        ReadTransformReply(in, got.Info.Transform);
+        got.Parent = in.I32();
+        got.Info.ParentName = in.Text();
+        got.Info.ChildCount = in.I32();
+        const std::int32_t children = in.I32();
+        for (std::int32_t k = 0; k < children && in.Ok(); ++k)
+        {
+            got.Children.push_back(in.I32());
+            got.Info.Children.push_back({ 0, in.Text(), "GameObject" });
+        }
+        const std::int32_t components = in.I32();
+        for (std::int32_t k = 0; k < components && in.Ok(); ++k)
+        {
+            UnityComponent entry;
+            got.Components.push_back(in.I32());
+            entry.HasEnabled = in.U8() != 0;
+            entry.Enabled = in.U8() != 0;
+            got.Info.Components.push_back(std::move(entry));
+        }
+        return in.Ok();
+    }
+
+    UnityGameObject UnityExplorer::GameObjectFrom(std::uint64_t object, GameObjectReply& got)
+    {
+        UnityGameObject info = std::move(got.Info);
+        info.Object = object;
+        info.Transform.Object = AddressOf(got.Transform);
+        info.Parent = AddressOf(got.Parent);
+        if (!info.Parent)
+            info.ParentName.clear();
+        else if (info.ParentName.empty())
+            info.ParentName = "?";
+        for (std::size_t k = 0; k < info.Children.size(); ++k)
+        {
+            info.Children[k].Object = AddressOf(got.Children[k]);
+            if (info.Children[k].Name.empty())
+                info.Children[k].Name = "?";
+        }
+        info.Children.erase(std::remove_if(info.Children.begin(), info.Children.end(), [](const UnityHit& hit) { return !hit.Object; }), info.Children.end());
+        for (std::size_t k = 0; k < info.Components.size(); ++k)
+        {
+            info.Components[k].Object = AddressOf(got.Components[k]);
+            info.Components[k].Class = ClassNameOf(info.Components[k].Object);
+        }
+        info.Components.erase(std::remove_if(info.Components.begin(), info.Components.end(), [](const UnityComponent& entry) { return !entry.Object; }), info.Components.end());
+        return info;
+    }
+
+    std::string UnityExplorer::AskGameObject(int group, std::uint64_t object, UnityGameObject& out)
+    {
+        if (Il2())
+        {
+            UnityInspection inspection;
+            inspection.Object = object;
+            inspection.Klass = ClassOf(object);
+            inspection.Layout = LoadLayout(inspection.Klass);
+            Il2Inspect(inspection, false, group, false);
+            if (!inspection.Error.empty())
+                return inspection.Error;
+            if (!inspection.GameObject)
+                return "The agent did not describe this GameObject";
+            out = std::move(*inspection.GameObject);
+            return {};
+        }
+        if (Status ready = EnsureAgent(); !ready)
+            return ready.Text;
+        const int self = SlotOf(object);
+        if (!self)
+            return std::string(kUnheldText);
+        AgentRequest request;
+        request.Op(AgentProtocol::GameObject).I32(group).I32(self).I32(static_cast<std::int32_t>(kMaxShownChildren));
+        const Result<AgentLink::Exchanged> answer = Ask(request);
+        if (!answer)
+            return answer.Error().Text;
+        const AgentReply& reply = answer->Replies.front();
+        if (!reply.Ok())
+            return reply.Error();
+        AgentCursor in(reply.Payload);
+        GameObjectReply got;
+        if (!ReadGameObjectReply(in, got))
+            return "The agent's answer about this GameObject is damaged";
+        std::vector<int> slots{ got.Transform, got.Parent };
+        slots.insert(slots.end(), got.Children.begin(), got.Children.end());
+        slots.insert(slots.end(), got.Components.begin(), got.Components.end());
+        LearnSlots(slots);
+        out = GameObjectFrom(object, got);
+        return {};
+    }
+
+    std::string UnityExplorer::AskOwner(int group, std::uint64_t component, std::uint64_t& owner)
+    {
+        owner = 0;
+        if (Il2())
+        {
+            UnityInspection inspection;
+            inspection.Object = component;
+            inspection.Klass = ClassOf(component);
+            inspection.Layout = LoadLayout(inspection.Klass);
+            Il2Inspect(inspection, false, group, false);
+            owner = inspection.Owner;
+            return inspection.Error;
+        }
+        if (Status ready = EnsureAgent(); !ready)
+            return ready.Text;
+        const int self = SlotOf(component);
+        if (!self)
+            return std::string(kUnheldText);
+        AgentRequest request;
+        request.Op(AgentProtocol::UnityObject).I32(group).I32(self);
+        const Result<AgentLink::Exchanged> answer = Ask(request);
+        if (!answer)
+            return answer.Error().Text;
+        const AgentReply& reply = answer->Replies.front();
+        if (!reply.Ok())
+            return reply.Error();
+        AgentCursor in(reply.Payload);
+        in.Text();
+        const int slot = in.I32();
+        in.Text();
+        in.U8();
+        UnityTransform ignored;
+        ReadTransformReply(in, ignored);
+        if (!in.Ok())
+            return "The agent's answer about this object is damaged";
+        LearnSlots({ slot });
+        owner = AddressOf(slot);
+        return {};
     }
 
     void UnityExplorer::DoInspect(int id, bool properties)
@@ -2111,14 +2268,6 @@ namespace Manifold::Target
                     {
                         const std::vector<AgentReply>& replies = answer->Replies;
                         std::vector<int> slots;
-                        struct GameObjectReply
-                        {
-                            UnityGameObject Info;
-                            int Transform = 0;
-                            int Parent = 0;
-                            std::vector<int> Children;
-                            std::vector<int> Components;
-                        };
                         std::optional<GameObjectReply> gameObject;
                         int owner = 0;
                         std::optional<UnityTransform> transform;
@@ -2131,33 +2280,7 @@ namespace Manifold::Target
                             else if (layout.GameObject)
                             {
                                 GameObjectReply got;
-                                got.Info.Name = in.Text();
-                                got.Info.Tag = in.Text();
-                                got.Info.Layer = in.I32();
-                                got.Info.ActiveSelf = in.U8() != 0;
-                                got.Info.ActiveInHierarchy = in.U8() != 0;
-                                got.Info.Scene = in.Text();
-                                got.Transform = in.I32();
-                                ReadTransformReply(in, got.Info.Transform);
-                                got.Parent = in.I32();
-                                got.Info.ParentName = in.Text();
-                                got.Info.ChildCount = in.I32();
-                                const std::int32_t children = in.I32();
-                                for (std::int32_t k = 0; k < children && in.Ok(); ++k)
-                                {
-                                    got.Children.push_back(in.I32());
-                                    got.Info.Children.push_back({ 0, in.Text(), "GameObject" });
-                                }
-                                const std::int32_t components = in.I32();
-                                for (std::int32_t k = 0; k < components && in.Ok(); ++k)
-                                {
-                                    UnityComponent entry;
-                                    got.Components.push_back(in.I32());
-                                    entry.HasEnabled = in.U8() != 0;
-                                    entry.Enabled = in.U8() != 0;
-                                    got.Info.Components.push_back(std::move(entry));
-                                }
-                                if (in.Ok())
+                                if (ReadGameObjectReply(in, got))
                                 {
                                     inspection.ObjectName = got.Info.Name;
                                     slots.push_back(got.Transform);
@@ -2226,30 +2349,7 @@ namespace Manifold::Target
                         }
                         LearnSlots(slots);
                         if (gameObject)
-                        {
-                            UnityGameObject info = std::move(gameObject->Info);
-                            info.Object = inspection.Object;
-                            info.Transform.Object = AddressOf(gameObject->Transform);
-                            info.Parent = AddressOf(gameObject->Parent);
-                            if (!info.Parent)
-                                info.ParentName.clear();
-                            else if (info.ParentName.empty())
-                                info.ParentName = "?";
-                            for (std::size_t k = 0; k < info.Children.size(); ++k)
-                            {
-                                info.Children[k].Object = AddressOf(gameObject->Children[k]);
-                                if (info.Children[k].Name.empty())
-                                    info.Children[k].Name = "?";
-                            }
-                            info.Children.erase(std::remove_if(info.Children.begin(), info.Children.end(), [](const UnityHit& hit) { return !hit.Object; }), info.Children.end());
-                            for (std::size_t k = 0; k < info.Components.size(); ++k)
-                            {
-                                info.Components[k].Object = AddressOf(gameObject->Components[k]);
-                                info.Components[k].Class = ClassNameOf(info.Components[k].Object);
-                            }
-                            info.Components.erase(std::remove_if(info.Components.begin(), info.Components.end(), [](const UnityComponent& entry) { return !entry.Object; }), info.Components.end());
-                            inspection.GameObject = std::move(info);
-                        }
+                            inspection.GameObject = GameObjectFrom(inspection.Object, *gameObject);
                         if (unityReply >= 0 && !layout.GameObject)
                         {
                             inspection.Owner = AddressOf(owner);

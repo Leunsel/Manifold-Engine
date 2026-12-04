@@ -1156,23 +1156,16 @@ namespace Manifold::Target
         return names;
     }
 
-    void UnityExplorer::Il2ReadScenes()
+    std::string UnityExplorer::Il2AskScenes(int group, std::vector<UnityScene>& scenes)
     {
         using Arg = Il2Recipe::Arg;
-        {
-            std::lock_guard state(m_stateLock);
-            m_status.Error.clear();
-        }
         if (Status ready = Il2EnsureHook(); !ready)
-            return Fail(ready.Text);
-        Il2Release(kTreeGroup);
+            return ready.Text;
         const std::uint64_t getCount = Il2Method(kSceneManagerClass, "get_sceneCount", {});
         const std::uint64_t getAt = Il2Method(kSceneManagerClass, "GetSceneAt", { "System.Int32" });
         const std::uint64_t getActive = Il2Method(kSceneManagerClass, "GetActiveScene", {});
         if (!m_il2->BoxedThis)
-            return Fail("Could not read the scenes: Manifold could not find out how this IL2CPP version passes a struct to its own methods");
-        UnityTree tree;
-        tree.Read = true;
+            return "Could not read the scenes: Manifold could not find out how this IL2CPP version passes a struct to its own methods";
         if (!getCount || !getAt)
         {
             // A stripped build: the scenes come from the root walk.
@@ -1182,7 +1175,7 @@ namespace Manifold::Target
                 Il2Recipe first(*this);
                 const std::uint64_t activeCell = first.Unbox(first.Invoke(getActive, Arg::Null()).Call, 4);
                 if (const Status ran = Il2Run(first, kCallWait); !ran)
-                    return Fail("Could not read the scenes: " + ran.Text);
+                    return "Could not read the scenes: " + ran.Text;
                 active = first.Number<std::int32_t>(activeCell);
             }
             if (!m_dontDestroyHandle)
@@ -1192,8 +1185,8 @@ namespace Manifold::Target
                 Il2DontDestroyScene(slot, handle);
             }
             std::vector<Il2SceneRoots> found;
-            if (const Status walked = Il2WalkRoots(true, kTreeGroup, found); !walked)
-                return Fail("Could not read the scenes: " + walked.Text);
+            if (const Status walked = Il2WalkRoots(true, group, found); !walked)
+                return "Could not read the scenes: " + walked.Text;
             std::vector<std::int32_t> nameless;
             for (const Il2SceneRoots& read : found)
             {
@@ -1220,7 +1213,7 @@ namespace Manifold::Target
                 scene.Loaded = true;
                 scene.Active = scene.Handle == active;
                 if (scene.Slot)
-                    tree.Scenes.push_back(std::move(scene));
+                    scenes.push_back(std::move(scene));
             }
         }
         else
@@ -1229,7 +1222,7 @@ namespace Manifold::Target
             const std::uint64_t countCell = first.Unbox(first.Invoke(getCount, Arg::Null()).Call, 4);
             const std::uint64_t activeCell = first.Unbox(first.Invoke(getActive, Arg::Null()).Call, 4);
             if (const Status ran = Il2Run(first, kCallWait); !ran)
-                return Fail("Could not read the scenes: " + ran.Text);
+                return "Could not read the scenes: " + ran.Text;
             const std::size_t count = static_cast<std::size_t>(std::clamp(first.Number<std::int32_t>(countCell), 0, static_cast<std::int32_t>(kMaxScenes)));
             const std::int32_t active = first.Number<std::int32_t>(activeCell);
 
@@ -1265,8 +1258,8 @@ namespace Manifold::Target
             if (!plans.empty())
             {
                 if (const Status ran = Il2Run(second, kCallWait); !ran)
-                    return Fail("Could not read the scenes: " + ran.Text);
-                Il2Keep(second, kTreeGroup);
+                    return "Could not read the scenes: " + ran.Text;
+                Il2Keep(second, group);
             }
             for (const Plan& plan : plans)
             {
@@ -1279,16 +1272,16 @@ namespace Manifold::Target
                 scene.Loaded = plan.Loaded ? second.Number<std::uint8_t>(plan.Loaded) != 0 : true;
                 scene.Active = scene.Handle == active;
                 if (scene.Slot)
-                    tree.Scenes.push_back(std::move(scene));
+                    scenes.push_back(std::move(scene));
             }
             std::vector<std::int32_t> nameless;
-            for (const UnityScene& scene : tree.Scenes)
+            for (const UnityScene& scene : scenes)
             {
                 if (scene.Name.empty())
                     nameless.push_back(scene.Handle);
             }
             const std::map<std::int32_t, std::string> named = Il2SceneNames(nameless);
-            for (UnityScene& scene : tree.Scenes)
+            for (UnityScene& scene : scenes)
             {
                 if (!scene.Name.empty())
                     continue;
@@ -1301,7 +1294,23 @@ namespace Manifold::Target
         dontDestroy.DontDestroy = true;
         dontDestroy.Handle = m_dontDestroyHandle;
         dontDestroy.Loaded = true;
-        tree.Scenes.push_back(std::move(dontDestroy));
+        scenes.push_back(std::move(dontDestroy));
+        return {};
+    }
+
+    void UnityExplorer::Il2ReadScenes()
+    {
+        {
+            std::lock_guard state(m_stateLock);
+            m_status.Error.clear();
+        }
+        if (Status ready = Il2EnsureHook(); !ready)
+            return Fail(ready.Text);
+        Il2Release(kTreeGroup);
+        UnityTree tree;
+        tree.Read = true;
+        if (const std::string error = Il2AskScenes(kTreeGroup, tree.Scenes); !error.empty())
+            return Fail(error);
         {
             std::lock_guard state(m_stateLock);
             tree.Generation = m_tree.Generation + 1;
@@ -1355,20 +1364,9 @@ namespace Manifold::Target
         return Status::Success();
     }
 
-    Status UnityExplorer::Il2DontDestroyByDifference(std::uint64_t generation, std::vector<std::uint64_t>& items, std::size_t& total)
+    Status UnityExplorer::Il2DontDestroyByDifference(const std::vector<int>& sceneSlots, std::vector<std::uint64_t>& items, std::size_t& total)
     {
         using Arg = Il2Recipe::Arg;
-        std::vector<int> sceneSlots;
-        {
-            std::lock_guard state(m_stateLock);
-            if (m_tree.Generation != generation)
-                return Status::Fail(ErrorCode::MonoCallFailed, "the scenes were read again meanwhile");
-            for (const UnityScene& scene : m_tree.Scenes)
-            {
-                if (!scene.DontDestroy && scene.Slot)
-                    sceneSlots.push_back(scene.Slot);
-            }
-        }
         std::vector<Il2SceneRoots> found;
         if (const Status walked = Il2WalkRoots(false, kScratchGroup, found); !walked)
             return walked;
@@ -1405,9 +1403,94 @@ namespace Manifold::Target
         return Status::Success();
     }
 
-    void UnityExplorer::Il2ExpandScene(int sceneIndex)
+    std::vector<UnityNode> UnityExplorer::Il2UnityNodes(std::vector<Il2Node>& read)
+    {
+        std::vector<UnityNode> nodes;
+        for (Il2Node& one : read)
+        {
+            UnityNode node;
+            node.Object = one.Object;
+            node.Transform = one.Transform;
+            node.Name = one.Name.empty() ? std::string("?") : std::move(one.Name);
+            node.Active = one.Active;
+            node.ChildCount = one.ChildCount;
+            nodes.push_back(std::move(node));
+        }
+        return nodes;
+    }
+
+    std::string UnityExplorer::Il2AskRoots(int group, UnityScene& scene, const std::vector<int>& sceneSlots, std::vector<UnityNode>& nodes)
     {
         using Arg = Il2Recipe::Arg;
+        if (Status ready = Il2EnsureHook(); !ready)
+            return ready.Text;
+        int slot = scene.Slot;
+        int handle = scene.Handle;
+        std::size_t total = 0;
+        std::vector<std::uint64_t> items;
+        const std::uint64_t getRootList = Il2Method(kSceneClass, "GetRootGameObjects", {});
+        const bool byDifference = scene.DontDestroy && !Il2Method(kGameObjectClass, "get_scene", {}) && getRootList;
+        if (scene.DontDestroy && !byDifference)
+        {
+            if (const Status probed = Il2DontDestroyScene(slot, handle); !probed)
+                return (probed.Text);
+        }
+        const std::uint64_t address = byDifference ? 0 : AddressOf(slot);
+        if (!address && !byDifference)
+            return "Manifold no longer holds this scene; read the scenes again";
+        if (byDifference)
+        {
+            // ∑ No GameObject.scene (GTFO, Golf With Your Friends): the DontDestroyOnLoad roots are the
+            //   parentless GameObjects that no loaded scene lists among its own roots.
+            if (const Status listed = Il2DontDestroyByDifference(sceneSlots, items, total); !listed)
+                return "Could not read the DontDestroyOnLoad objects: " + listed.Text;
+        }
+        else if (getRootList)
+        {
+            Il2Recipe first(*this);
+            const Il2Recipe::Invoked roots = first.Invoke(getRootList, first.This(Arg::Object(address)));
+            const int array = first.Hold(Arg::Of(roots.Call), kScratchGroup);
+            if (const Status ran = Il2Run(first, kListWait); !ran)
+                return "Could not read the scene's objects: " + ran.Text;
+            Il2Keep(first, kScratchGroup);
+            if (const std::uint64_t thrown = first.Exception(roots))
+            {
+                Il2Release(kScratchGroup);
+                return "Could not read the scene's objects: Scene.GetRootGameObjects " + Il2Thrown(thrown);
+            }
+            items = ReadArray(first.Address(array), kMaxChildren, &total);
+        }
+        else
+        {
+            // A stripped build: this scene's roots from the walk over all Transforms.
+            std::vector<Il2SceneRoots> found;
+            if (const Status walked = Il2WalkRoots(false, kScratchGroup, found); !walked)
+                return "Could not read the scene's objects: " + walked.Text;
+            for (Il2SceneRoots& read : found)
+            {
+                if (read.Handle == handle)
+                {
+                    total = read.GameObjects.size();
+                    if (read.GameObjects.size() > kMaxChildren)
+                        read.GameObjects.resize(kMaxChildren);
+                    items = std::move(read.GameObjects);
+                }
+            }
+        }
+        std::vector<Il2Node> read;
+        const Status listed = Il2Nodes(items, 0, 0, group, read);
+        Il2Release(kScratchGroup);
+        if (!listed)
+            return "Could not read the scene's objects: " + listed.Text;
+        scene.Slot = slot;
+        scene.Handle = handle;
+        scene.RootCount = static_cast<int>(total);
+        nodes = Il2UnityNodes(read);
+        return {};
+    }
+
+    void UnityExplorer::Il2ExpandScene(int sceneIndex)
+    {
         UnityScene scene;
         std::uint64_t generation = 0;
         {
@@ -1432,84 +1515,33 @@ namespace Manifold::Target
                 else
                     Publish();
             };
-        if (Status ready = Il2EnsureHook(); !ready)
-            return finish(ready.Text);
-        int slot = scene.Slot;
-        int handle = scene.Handle;
-        std::size_t total = 0;
-        std::vector<std::uint64_t> items;
-        const std::uint64_t getRootList = Il2Method(kSceneClass, "GetRootGameObjects", {});
-        const bool byDifference = scene.DontDestroy && !Il2Method(kGameObjectClass, "get_scene", {}) && getRootList;
-        if (scene.DontDestroy && !byDifference)
+        std::vector<int> sceneSlots;
+        if (scene.DontDestroy)
         {
-            if (const Status probed = Il2DontDestroyScene(slot, handle); !probed)
-                return finish(probed.Text);
-        }
-        const std::uint64_t address = byDifference ? 0 : AddressOf(slot);
-        if (!address && !byDifference)
-            return finish("Manifold no longer holds this scene; read the scenes again");
-        if (byDifference)
-        {
-            // ∑ No GameObject.scene (GTFO, Golf With Your Friends): the DontDestroyOnLoad roots are the
-            //   parentless GameObjects that no loaded scene lists among its own roots.
-            if (const Status listed = Il2DontDestroyByDifference(generation, items, total); !listed)
-                return finish("Could not read the DontDestroyOnLoad objects: " + listed.Text);
-        }
-        else if (getRootList)
-        {
-            Il2Recipe first(*this);
-            const Il2Recipe::Invoked roots = first.Invoke(getRootList, first.This(Arg::Object(address)));
-            const int array = first.Hold(Arg::Of(roots.Call), kScratchGroup);
-            if (const Status ran = Il2Run(first, kListWait); !ran)
-                return finish("Could not read the scene's objects: " + ran.Text);
-            Il2Keep(first, kScratchGroup);
-            if (const std::uint64_t thrown = first.Exception(roots))
+            std::lock_guard state(m_stateLock);
+            if (m_tree.Generation != generation)
+                return finish("Could not read the DontDestroyOnLoad objects: " + Status::Fail(ErrorCode::MonoCallFailed, "the scenes were read again meanwhile").Text);
+            for (const UnityScene& other : m_tree.Scenes)
             {
-                Il2Release(kScratchGroup);
-                return finish("Could not read the scene's objects: Scene.GetRootGameObjects " + Il2Thrown(thrown));
-            }
-            items = ReadArray(first.Address(array), kMaxChildren, &total);
-        }
-        else
-        {
-            // A stripped build: this scene's roots from the walk over all Transforms.
-            std::vector<Il2SceneRoots> found;
-            if (const Status walked = Il2WalkRoots(false, kScratchGroup, found); !walked)
-                return finish("Could not read the scene's objects: " + walked.Text);
-            for (Il2SceneRoots& read : found)
-            {
-                if (read.Handle == handle)
-                {
-                    total = read.GameObjects.size();
-                    if (read.GameObjects.size() > kMaxChildren)
-                        read.GameObjects.resize(kMaxChildren);
-                    items = std::move(read.GameObjects);
-                }
+                if (!other.DontDestroy && other.Slot)
+                    sceneSlots.push_back(other.Slot);
             }
         }
-        std::vector<Il2Node> nodes;
-        const Status listed = Il2Nodes(items, 0, 0, kTreeGroup, nodes);
-        Il2Release(kScratchGroup);
-        if (!listed)
-            return finish("Could not read the scene's objects: " + listed.Text);
+        std::vector<UnityNode> nodes;
+        if (const std::string error = Il2AskRoots(kTreeGroup, scene, sceneSlots, nodes); !error.empty())
+            return finish(error);
         {
             std::lock_guard state(m_stateLock);
             if (m_tree.Generation != generation)
                 return;
             UnityScene& target = m_tree.Scenes[static_cast<std::size_t>(sceneIndex)];
-            target.Slot = slot;
-            target.Handle = handle;
-            target.RootCount = static_cast<int>(total);
-            for (Il2Node& read : nodes)
+            target.Slot = scene.Slot;
+            target.Handle = scene.Handle;
+            target.RootCount = scene.RootCount;
+            for (UnityNode& node : nodes)
             {
                 if (m_tree.Nodes.size() >= kMaxNodes)
                     break;
-                UnityNode node;
-                node.Object = read.Object;
-                node.Transform = read.Transform;
-                node.Name = read.Name.empty() ? std::string("?") : std::move(read.Name);
-                node.Active = read.Active;
-                node.ChildCount = read.ChildCount;
                 node.Scene = sceneIndex;
                 target.Roots.push_back(static_cast<int>(m_tree.Nodes.size()));
                 m_tree.Nodes.push_back(std::move(node));
@@ -1518,28 +1550,19 @@ namespace Manifold::Target
         finish({});
     }
 
-    void UnityExplorer::Il2ExpandNode(int nodeIndex)
+    std::string UnityExplorer::Il2AskChildren(int group, std::uint64_t transform, std::vector<UnityNode>& nodes)
     {
         using Arg = Il2Recipe::Arg;
-        UnityNode parent;
-        std::uint64_t generation = 0;
-        {
-            std::lock_guard state(m_stateLock);
-            if (nodeIndex < 0 || nodeIndex >= static_cast<int>(m_tree.Nodes.size()))
-                return;
-            parent = m_tree.Nodes[static_cast<std::size_t>(nodeIndex)];
-            generation = m_tree.Generation;
-        }
         std::string error;
-        std::vector<Il2Node> nodes;
+        std::vector<Il2Node> read;
         if (Status ready = Il2EnsureHook(); !ready)
             error = ready.Text;
-        else if (!SlotOf(parent.Transform))
+        else if (!SlotOf(transform))
             error = "Manifold no longer holds this object; read the scenes again";
         else
         {
             Il2Recipe first(*this);
-            const Il2Recipe::Invoked counted = first.Invoke(Il2Method(kTransformClass, "get_childCount", {}), Arg::Object(parent.Transform));
+            const Il2Recipe::Invoked counted = first.Invoke(Il2Method(kTransformClass, "get_childCount", {}), Arg::Object(transform));
             const std::uint64_t countCell = first.Unbox(counted.Call, 4);
             if (const Status ran = Il2Run(first, kCallWait); !ran)
                 error = "Could not read the child objects: " + ran.Text;
@@ -1550,26 +1573,37 @@ namespace Manifold::Target
             else
             {
                 const std::size_t count = static_cast<std::size_t>(std::clamp<std::int64_t>(first.Number<std::int32_t>(countCell), 0, static_cast<std::int64_t>(kMaxChildren)));
-                if (const Status listed = Il2Nodes({}, parent.Transform, count, kTreeGroup, nodes); !listed)
+                if (const Status listed = Il2Nodes({}, transform, count, group, read); !listed)
                     error = "Could not read the child objects: " + listed.Text;
             }
         }
+        nodes = Il2UnityNodes(read);
+        return error;
+    }
+
+    void UnityExplorer::Il2ExpandNode(int nodeIndex)
+    {
+        UnityNode parent;
+        std::uint64_t generation = 0;
+        {
+            std::lock_guard state(m_stateLock);
+            if (nodeIndex < 0 || nodeIndex >= static_cast<int>(m_tree.Nodes.size()))
+                return;
+            parent = m_tree.Nodes[static_cast<std::size_t>(nodeIndex)];
+            generation = m_tree.Generation;
+        }
+        std::vector<UnityNode> nodes;
+        const std::string error = Il2AskChildren(kTreeGroup, parent.Transform, nodes);
         {
             std::lock_guard state(m_stateLock);
             if (m_tree.Generation == generation && nodeIndex < static_cast<int>(m_tree.Nodes.size()))
             {
                 m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].Loading = false;
                 m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].ChildrenLoaded = error.empty();
-                for (Il2Node& read : nodes)
+                for (UnityNode& node : nodes)
                 {
                     if (m_tree.Nodes.size() >= kMaxNodes)
                         break;
-                    UnityNode node;
-                    node.Object = read.Object;
-                    node.Transform = read.Transform;
-                    node.Name = read.Name.empty() ? std::string("?") : std::move(read.Name);
-                    node.Active = read.Active;
-                    node.ChildCount = read.ChildCount;
                     node.Parent = nodeIndex;
                     node.Scene = parent.Scene;
                     m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].Children.push_back(static_cast<int>(m_tree.Nodes.size()));
@@ -1650,7 +1684,7 @@ namespace Manifold::Target
         return Status::Success();
     }
 
-    void UnityExplorer::Il2Search(const UnitySearch& request, std::uint64_t klass, UnitySearchResult& result)
+    void UnityExplorer::Il2Search(int group, bool release, std::size_t limit, const UnitySearch& request, std::uint64_t klass, UnitySearchResult& result)
     {
         using Arg = Il2Recipe::Arg;
         if (Status ready = Il2EnsureHook(); !ready)
@@ -1658,7 +1692,8 @@ namespace Manifold::Target
             result.Error = ready.Text;
             return;
         }
-        Il2Release(kSearchGroup);
+        if (release)
+            Il2Release(group);
         std::size_t total = 0;
         std::vector<std::uint64_t> items;
         if (const Status found = Il2FindObjects(klass, request.IncludeHidden, true, kMaxSearched, items, total); !found)
@@ -1672,7 +1707,7 @@ namespace Manifold::Target
         const std::uint64_t getName = Il2Method(kObjectClass, "get_name", {});
         std::vector<std::pair<std::uint64_t, std::string>> hits;
         std::size_t next = 0;
-        while (next < items.size() && hits.size() < kMaxHits && !Aborted())
+        while (next < items.size() && hits.size() < limit && !Aborted())
         {
             Il2Recipe recipe(*this);
             std::vector<std::pair<std::uint64_t, std::uint64_t>> plans;
@@ -1692,7 +1727,7 @@ namespace Manifold::Target
                 std::string name = recipe.TextAt(cell);
                 if (!filter.empty() && Lower(name).find(filter) == std::string::npos)
                     continue;
-                if (hits.size() < kMaxHits)
+                if (hits.size() < limit)
                     hits.emplace_back(item, std::move(name));
             }
         }
@@ -1707,7 +1742,7 @@ namespace Manifold::Target
                 result.Error = "The search failed: " + ran.Text;
                 break;
             }
-            Il2Keep(recipe, kSearchGroup);
+            Il2Keep(recipe, group);
         }
         Il2Release(kScratchGroup);
         for (auto& [item, name] : hits)
@@ -1725,7 +1760,7 @@ namespace Manifold::Target
     // ---------------------------------------------------------------------
     // Inspector and edits
 
-    void UnityExplorer::Il2Inspect(UnityInspection& inspection, bool properties, int group)
+    void UnityExplorer::Il2Inspect(UnityInspection& inspection, bool properties, int group, bool members)
     {
         using Arg = Il2Recipe::Arg;
         const MonoClassLayout& layout = *inspection.Layout;
@@ -1870,7 +1905,7 @@ namespace Manifold::Target
         }
         for (const MonoMember& member : layout.Members)
         {
-            if (member.Kind != MonoMemberKind::Field || member.Literal || member.Type.ValueType || member.Type.Code == MonoTypeCode::String)
+            if (!members || member.Kind != MonoMemberKind::Field || member.Literal || member.Type.ValueType || member.Type.Code == MonoTypeCode::String)
                 continue;
             std::uint64_t address = 0;
             if (member.Static)
@@ -1885,7 +1920,7 @@ namespace Manifold::Target
                 continue;
             recipe.Hold(Arg::Of(recipe.Load(address)));
         }
-        if (layout.Rank > 0 && object && !layout.Element.ValueType)
+        if (members && layout.Rank > 0 && object && !layout.Element.ValueType)
         {
             const std::uint64_t length = std::min<std::uint64_t>(static_cast<std::uint64_t>(process->ReadValue<std::uint32_t>(object + objects.ArrayLength).value_or(0)), kMaxShownElements);
             for (std::uint64_t i = 0; i < length && recipe.Batch.Fits(2, 0); ++i)
