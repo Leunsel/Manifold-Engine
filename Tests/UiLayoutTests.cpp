@@ -1,6 +1,7 @@
 #include "TestKit.h"
 
 #include "Layout/Layout.h"
+#include "UI/UiScale.h"
 #include "UI/Widgets.h"
 
 #include "imgui.h"
@@ -448,6 +449,10 @@ namespace Manifold::Tests
             for (const char* name : names)
                 labels += ImGui::CalcTextSize(name).x;
             CHECK_MSG(drawn.x >= labels, "the switch is " + std::to_string(drawn.x) + " px wide, its labels need " + std::to_string(labels) + " px");
+            const float segment = std::floor(drawn.x / static_cast<float>(names.size()));
+            for (const char* name : names)
+                CHECK_MSG(segment - UI::Px(12.0f) >= ImGui::CalcTextSize(name).x,
+                    std::string(name) + " needs " + std::to_string(ImGui::CalcTextSize(name).x) + " px in a segment of " + std::to_string(segment) + " px");
         }
 
         void RegionsRestoreTheWindow()

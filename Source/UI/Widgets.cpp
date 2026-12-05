@@ -1117,8 +1117,10 @@ namespace Manifold::UI
         const ImGuiStyle& style = ImGui::GetStyle();
         if (width <= 0.0f)
         {
+            // ∑ the segments are equally wide, so each needs the room of the widest label
             for (const char* option : options)
-                width += ImGui::CalcTextSize(option, nullptr, true).x + style.FramePadding.x * 2.0f + Px(8.0f);
+                width = std::max(width, ImGui::CalcTextSize(option, nullptr, true).x + style.FramePadding.x * 2.0f + Px(8.0f));
+            width *= static_cast<float>(options.size());
         }
         // ∑ never wider than its place; the labels give way instead (below)
         if (Layout::Bounded())

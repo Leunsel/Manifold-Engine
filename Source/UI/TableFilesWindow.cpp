@@ -1455,9 +1455,6 @@ namespace Manifold::UI
             if (views[i] == view)
                 chosen = static_cast<int>(i);
         }
-        float switchWidth = 0.0f;
-        for (const char* name : names)
-            switchWidth += ImGui::CalcTextSize(name).x + ImGui::GetStyle().FramePadding.x * 2.0f + Px(8.0f);
         std::string facts = std::string(Table::FileKindName(info.Kind)) + "  ·  " + ByteSize(info.Size);
         if (const auto uses = m_uses.find(m_current); uses != m_uses.end())
             facts += "  ·  named in " + Count(uses->second.size(), "script", "scripts");
@@ -1475,7 +1472,7 @@ namespace Manifold::UI
         });
         header.Cell([&] { Layout::Muted(facts); });
         header.Cell([&] {
-            if (Segmented("##fileview", &chosen, names, switchWidth))
+            if (Segmented("##fileview", &chosen, names, 0.0f))
                 m_view = views[static_cast<std::size_t>(chosen)];
         });
         header.End();
