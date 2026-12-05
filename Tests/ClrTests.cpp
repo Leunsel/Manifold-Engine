@@ -717,6 +717,13 @@ namespace Manifold::Tests
             CHECK(seed.has_value());
             if (seed)
                 CHECK_EQ(Read<std::int32_t>(process, *seed), 4242);
+            // FINDMONOMETHOD names a method's code, never a static field's data.
+            const Asm::AaResult method = engine.AutoAssemble("FINDMONOMETHOD(mmHurt,Manifold.FakeGame:Player:Hurt)\nregistersymbol(mmHurt)\n", false);
+            CHECK_MSG(method.Ok(), method.Error.Text);
+            CHECK_EQ(engine.Evaluate("mmHurt").value_or(0), mono.AddressOf("Manifold.FakeGame.Player:Hurt").value_or(1));
+            engine.Symbols().Unregister("mmHurt");
+            const Asm::AaResult field = engine.AutoAssemble("FINDMONOMETHOD(mmSeed,Manifold.FakeGame:World:Seed)\n", false);
+            CHECK_MSG(!field.Ok() && field.Error.Text.find("Manifold.FakeGame:World:Seed could not be found") != std::string::npos, field.Error.Text);
             if (const auto gravity = engine.Symbols().Resolve("Manifold.FakeGame.World:Gravity"))
                 CHECK_EQ(Read<double>(process, *gravity), 9.81);
             else

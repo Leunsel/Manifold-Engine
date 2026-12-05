@@ -36,6 +36,8 @@ Failures name the line and end in an `ME-3xxx` code; see [ERRORS.md](ERRORS.md).
 | `loadlibrary(path)` | Loads a DLL into the process before the code is assembled, so its exports can be used. |
 | `include(file)` | Inserts another script file, looked up next to the table or in the autorun folder. |
 | `luacall(code)` | Runs Lua code while the script runs. |
+| `USEMONO()` | Starts the Mono reader for the opened process; the script fails when the game runs no Mono, IL2CPP or .NET. |
+| `FINDMONOMETHOD(name, Namespace:Class:Method)` | Defines `name` as the code address of a managed method, compiled first if needed. With an empty namespace (`:Class:Method`) the class is found by its short name. Both commands are registered from Lua at start, as in Cheat Engine. |
 | `{$lua}` ... `{$asm}` | A Lua block. A string it returns is inserted as script text. The global `syntaxcheck` is true while a script is only checked. |
 | `{$log}` | Writes every step of this script to the log, see [Step log](#step-log). Cheat Engine reads it as a comment. |
 

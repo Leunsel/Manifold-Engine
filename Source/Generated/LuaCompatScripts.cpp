@@ -5351,6 +5351,47 @@ end
 setmetatable(_G, globalMeta)
 )MLUA"),
         };
+        constexpr std::array<std::string_view, 1> kScript6 = {
+            std::string_view(R"MLUA(-- Cheat Engine's Mono commands for the Auto Assembler, registered from Lua as its monoscript.lua does:
+-- USEMONO() starts the Mono reader, FINDMONOMETHOD(name, Namespace:Class:Method) defines name as the method's code.
+registerAutoAssemblerCommand("USEMONO", function(parameters, syntaxcheck)
+  if not syntaxcheck and not mono_initialize() then
+    return nil, "The mono handler failed to initialize"
+  end
+  return ""
+end)
+
+registerAutoAssemblerCommand("FINDMONOMETHOD", function(parameters, syntaxcheck)
+  local trim = function(text) return (string.match(text, "^%s*(.-)%s*$")) end
+  local name, full = string.match(parameters, "^([^,]*),(.*)$")
+  if name == nil then
+    return nil, "Invalid parameters (name could not be determined), expected FINDMONOMETHOD(name, Namespace:Class:Method)"
+  end
+  local namespace, class, method = string.match(full, "^([^:]*):([^:]*):(.*)$")
+  if namespace == nil then
+    return nil, "Invalid parameters (Class or method could not be determined), expected FINDMONOMETHOD(name, Namespace:Class:Method)"
+  end
+  name, full, namespace, class, method = trim(name), trim(full), trim(namespace), trim(class), trim(method)
+  if syntaxcheck then
+    return "define(" .. name .. ",00000000)"
+  end
+  if not mono_initialize() then
+    return nil, "The mono handler failed to initialize"
+  end
+  class = namespace == "" and class or namespace .. "." .. class
+  local isMethod = false
+  for _, known in ipairs(mono_class_getMethods(class) or {}) do
+    isMethod = isMethod or known == method
+  end
+  -- ∑ mono_getAddress also names a static field's data when no method matches, and code must not go there.
+  local address = isMethod and mono_getAddress(class, method)
+  if not address or address == 0 then
+    return nil, full .. " could not be found"
+  end
+  return string.format("define(%s,%X)", name, address)
+end)
+)MLUA"),
+        };
         constexpr std::array<std::string_view, 22> kManifold0 = {
             std::string_view(R"MLUA(local native = ...
 
@@ -11334,13 +11375,14 @@ function utf8.codepoint(s, i, j) end
 )MLUA"),
         };
 
-        const std::array<CompatScript, 6> kScripts = {
+        const std::array<CompatScript, 7> kScripts = {
             CompatScript{ "Defines.lua", std::span<const std::string_view>(kScript0) },
             CompatScript{ "Classes.lua", std::span<const std::string_view>(kScript1) },
             CompatScript{ "Lcl.lua", std::span<const std::string_view>(kScript2) },
             CompatScript{ "DotNet.lua", std::span<const std::string_view>(kScript3) },
             CompatScript{ "Extensions.lua", std::span<const std::string_view>(kScript4) },
             CompatScript{ "Functions.lua", std::span<const std::string_view>(kScript5) },
+            CompatScript{ "Mono.lua", std::span<const std::string_view>(kScript6) },
         };
 
         const std::array<CompatScript, 3> kManifoldScripts = {

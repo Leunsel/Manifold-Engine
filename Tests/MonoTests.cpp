@@ -503,6 +503,36 @@ namespace Manifold::Tests
         CHECK(Target::UnityExplorer::ExitNote(status, "Game.exe", std::nullopt, 1.0).Text.rfind("Game.exe ended while", 0) == 0);
     }
 
+    // Cheat Engine's Auto Assembler commands for Mono, as tables use them:
+    // USEMONO() starts the reader, FINDMONOMETHOD(name, Namespace:Class:Method)
+    // defines name as the method's code.
+    void CheckMonoAaCommands(Engine& engine, std::uint64_t take, std::uint64_t heal)
+    {
+        engine.Mono().Stop();
+        CHECK(!engine.MonoPresent());
+        const Asm::AaResult checked = engine.AutoAssemble("USEMONO()\nFINDMONOMETHOD(mmTake,Game:Player:TakeDamage)\nmmTake:\n", true);
+        CHECK_MSG(checked.Ok(), checked.Error.Text);
+        CHECK_MSG(!engine.MonoPresent(), "a syntax check started the Mono reader");
+
+        const Asm::AaResult used = engine.AutoAssemble(
+            "USEMONO()\n"
+            "FINDMONOMETHOD(mmTake,Game:Player:TakeDamage)\n"
+            "FINDMONOMETHOD( mmHeal , Game : Player : Heal )\n"
+            "registersymbol(mmTake)\n"
+            "registersymbol(mmHeal)\n", false);
+        CHECK_MSG(used.Ok(), used.Error.Text);
+        CHECK(engine.MonoPresent());
+        CHECK_EQ(engine.Evaluate("mmTake").value_or(0), take);
+        CHECK_EQ(engine.Evaluate("mmHeal").value_or(0), heal);
+        engine.Symbols().Unregister("mmTake");
+        engine.Symbols().Unregister("mmHeal");
+
+        const Asm::AaResult missing = engine.AutoAssemble("FINDMONOMETHOD(mmNone,Game:Player:Missing)\n", false);
+        CHECK_MSG(!missing.Ok() && missing.Error.Text.find("Game:Player:Missing could not be found") != std::string::npos, missing.Error.Text);
+        const Asm::AaResult malformed = engine.AutoAssemble("FINDMONOMETHOD(mmNone,Player.TakeDamage)\n", true);
+        CHECK_MSG(!malformed.Ok() && malformed.Error.Text.find("Namespace:Class:Method") != std::string::npos, malformed.Error.Text);
+    }
+
     void CheckMono(Engine& engine)
     {
         const Target::Process& process = *engine.Process();
@@ -665,6 +695,8 @@ namespace Manifold::Tests
             const std::string expected = "2,2," + Hex(*take) + ",28";
             CHECK_EQ(luaResult, expected);
         }
+        if (take && heal)
+            CheckMonoAaCommands(engine, *take, *heal);
         CheckMonoInBackground(engine);
         CheckUnityFormat(engine);
         CheckClassVetting(engine);
