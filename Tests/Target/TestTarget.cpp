@@ -118,6 +118,8 @@ extern "C" __declspec(allocate(".mfgap$b")) volatile unsigned char ExportGapHigh
 // Set by a test: the next mono_class_get_name of Game.Unit (--mono-api) takes
 // longer than the bridge waits for a call.
 extern "C" __declspec(dllexport) volatile long g_apiSlowName = 0;
+// Set by a test: the next mono_assembly_foreach (a Mono load) sleeps this many milliseconds.
+extern "C" __declspec(dllexport) volatile long g_monoSlowLoad = 0;
 
 // A tiny stand-in for the Mono runtime: enough exported mono_* functions, with
 // the same shapes the real ones have, to exercise the remote-call worker and
@@ -604,6 +606,8 @@ extern "C"
     }
     __declspec(dllexport) void mono_assembly_foreach(void (*fn)(void*, void*), void* user)
     {
+        if (const long slow = ::InterlockedExchange(&g_monoSlowLoad, 0))
+            ::Sleep(static_cast<DWORD>(slow));
         fn(const_cast<FakeImage*>(&kImage), user);
         if (g_monoValues)
             fn(const_cast<FakeImage*>(&kValuesImage), user);

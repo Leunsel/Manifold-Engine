@@ -10,6 +10,7 @@
 #include "Target/UnityExplorer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -533,6 +534,66 @@ namespace Manifold::Tests
         CHECK_MSG(!malformed.Ok() && malformed.Error.Text.find("Namespace:Class:Method") != std::string::npos, malformed.Error.Text);
     }
 
+    // A record whose script loads Mono with USEMONO() must not freeze the
+    // window: the load runs while the main thread keeps ticking.
+    void CheckUseMonoActivation(Engine& engine)
+    {
+        engine.Mono().Stop();
+        const auto slow = engine.Evaluate(std::filesystem::path(engine.Process()->Name()).stem().string() + ".g_monoSlowLoad");
+        CHECK(slow.has_value());
+        if (!slow)
+            return;
+        constexpr long kSlowMs = 800;
+        CHECK(engine.Process()->Write(*slow, &kSlowMs, sizeof(kSlowMs)).Ok());
+        engine.SetAsync(true);
+        Table::MemoryRecord& script = engine.Table().AddScript("use mono", "[ENABLE]\nUSEMONO()\n[DISABLE]\n");
+        engine.RequestActive(script, true);
+        double longest = 0.0;
+        const auto start = std::chrono::steady_clock::now();
+        while (engine.Working() && std::chrono::steady_clock::now() - start < std::chrono::seconds(15))
+        {
+            const auto before = std::chrono::steady_clock::now();
+            engine.Tick();
+            longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count());
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        CHECK_MSG(script.Active, script.LastError);
+        CHECK(engine.MonoPresent());
+        CHECK_MSG(longest < kSlowMs / 2, "a main-thread tick took " + std::to_string(static_cast<int>(longest)) + " ms while USEMONO loaded Mono");
+        engine.RequestActive(script, false);
+        while (engine.Working() && std::chrono::steady_clock::now() - start < std::chrono::seconds(20))
+            engine.Tick();
+
+        // The main thread waiting for the activation (closing the process, a
+        // new table) while the load runs: both must still come to an end.
+        engine.Mono().Stop();
+        CHECK(engine.Process()->Write(*slow, &kSlowMs, sizeof(kSlowMs)).Ok());
+        engine.RequestActive(script, true);
+        while (!engine.Managed().Loading() && engine.Working() && std::chrono::steady_clock::now() - start < std::chrono::seconds(30))
+            engine.Tick();
+        CHECK(engine.Managed().Loading());
+        std::atomic<bool> returned{ false };
+        std::thread watchdog([&returned]
+            {
+                for (int i = 0; i < 1000 && !returned; ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                if (returned)
+                    return;
+                std::printf("\nHANG: WaitForActivation did not return while USEMONO loaded Mono; the run stops here\n");
+                std::fflush(stdout);
+                ::TerminateProcess(::GetCurrentProcess(), 3);
+            });
+        engine.Activation().WaitForActivation();
+        returned = true;
+        watchdog.join();
+        CHECK_MSG(script.Active, script.LastError);
+        CHECK(engine.MonoPresent());
+        engine.RequestActive(script, false);
+        while (engine.Working() && std::chrono::steady_clock::now() - start < std::chrono::seconds(40))
+            engine.Tick();
+        engine.SetAsync(false);
+    }
+
     void CheckMono(Engine& engine)
     {
         const Target::Process& process = *engine.Process();
@@ -697,6 +758,7 @@ namespace Manifold::Tests
         }
         if (take && heal)
             CheckMonoAaCommands(engine, *take, *heal);
+        CheckUseMonoActivation(engine);
         CheckMonoInBackground(engine);
         CheckUnityFormat(engine);
         CheckClassVetting(engine);

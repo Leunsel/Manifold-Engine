@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <thread>
 
 namespace Manifold
 {
@@ -767,6 +768,20 @@ namespace Manifold
                 host.RunCustomCommand = [this, recordId, identity](std::string_view name, std::string_view parameters, bool syntaxCheck, std::string& output)
                     {
                         Status status = Status::Success();
+                        // ∑ USEMONO and FINDMONOMETHOD would load Mono in the main thread and freeze the window
+                        //   for the whole load; started here, it runs in the background while this worker waits.
+                        if (!syntaxCheck && (EqualsNoCase(name, "usemono") || EqualsNoCase(name, "findmonomethod")))
+                        {
+                            bool loading = false;
+                            RunOnMainAndWait([&]() { m_engine.Managed().Load(true); loading = m_engine.Managed().Loading(); });
+                            while (loading)
+                            {
+                                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                                // ∑ a main thread waiting for this worker ticks no background work, so the load would never
+                                //   end for this loop; the command's own Ensure() then waits for the load instead.
+                                RunOnMainAndWait([&]() { loading = m_engine.Managed().Loading() && !m_waitingForWorker; });
+                            }
+                        }
                         RunOnMainAndWait([&]()
                             {
                                 m_workerLuaActive = true;
