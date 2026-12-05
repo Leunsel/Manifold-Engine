@@ -109,6 +109,8 @@ namespace Manifold
         Status OpenProcessByName(std::string_view name);
         Status RunAutorun();
         void CloseProcess();
+        bool Paused() const { return m_paused; }
+        Status SetPaused(bool paused);
         const std::shared_ptr<Target::Process>& Process() const { return m_target.Process(); }
         bool HasProcess() const { return m_target.Attached(); }
         std::uint64_t ProcessGeneration() const { return m_target.Generation(); }
@@ -274,6 +276,10 @@ namespace Manifold
         std::atomic<bool> m_crashWatchWanted{ false };
         std::atomic<bool> m_scriptRegionsChanged{ false };
         bool m_crashWatchFailed = false;
+        bool m_paused = false;
+        bool m_pauseKeyDown = false;
+        std::string m_pauseKeysText;
+        std::vector<int> m_pauseKeys;
         mutable std::mutex m_crashLock;
         std::optional<CrashReport> m_lastCrash;
     };

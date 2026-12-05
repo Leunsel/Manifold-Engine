@@ -1633,15 +1633,13 @@ namespace Manifold::Lua
 
         int PauseProcess(lua_State* state)
         {
-            if (Owner(state).Process())
-                Owner(state).Process()->Suspend();
+            Owner(state).SetPaused(true);
             return 0;
         }
 
         int UnpauseProcess(lua_State* state)
         {
-            if (Owner(state).Process())
-                Owner(state).Process()->Resume();
+            Owner(state).SetPaused(false);
             return 0;
         }
 

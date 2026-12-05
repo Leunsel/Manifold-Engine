@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace Manifold::UI
 {
@@ -49,6 +50,7 @@ namespace Manifold::UI
         bool DebuggerPage(SettingsList& list, Settings& settings);
         bool SignatureOptionsPage(SettingsList& list, Settings& settings);
         bool ShortcutsPage(SettingsList& list, Settings& settings);
+        bool GlobalHotkeys(SettingsList& list, Settings& settings, float keyWidth, float control);
         bool ThemeGallery(SettingsList& list, Settings& settings);
         void ThemeCardMenu(const Themes::CustomTheme& theme, Settings& settings);
         void ThemeNameDialog(Settings& settings);
@@ -72,6 +74,8 @@ namespace Manifold::UI
         bool m_shortcutsReset = false;
         int m_captureCommand = -1;
         int m_captureSlot = 0;
+        bool m_capturePause = false;
+        std::vector<int> m_pauseCapture;
         std::string m_search;
         std::string m_autoAttach;
         std::string m_saveError;

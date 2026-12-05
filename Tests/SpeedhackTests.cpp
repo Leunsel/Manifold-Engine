@@ -4,10 +4,12 @@
 #include "App/Settings.h"
 #include "Core/Text.h"
 #include "Lua/LuaEngine.h"
+#include "Table/AddressList.h"
 #include "Target/PatchScan.h"
 #include "Target/Speedhack.h"
 #include "Target/SpeedhackProtocol.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -22,6 +24,7 @@
 #include <vector>
 
 #include <windows.h>
+#include <tlhelp32.h>
 
 #include "Syscalls/Syscall.h"
 
@@ -459,6 +462,85 @@ namespace Manifold::Tests
             CHECK(!engine.Speed().Installed());
         }
 
+        // The lowest and highest suspend count of the target's threads: 0 and 0 while it runs, 1 or more while paused.
+        std::pair<DWORD, DWORD> SuspendCounts(DWORD pid)
+        {
+            std::pair<DWORD, DWORD> counts{ MAXDWORD, 0 };
+            const HANDLE snapshot = ::CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if (snapshot == INVALID_HANDLE_VALUE)
+                return counts;
+            THREADENTRY32 entry{ sizeof(entry) };
+            for (BOOL more = ::Thread32First(snapshot, &entry); more; more = ::Thread32Next(snapshot, &entry))
+            {
+                if (entry.th32OwnerProcessID != pid)
+                    continue;
+                const HANDLE thread = ::OpenThread(THREAD_SUSPEND_RESUME, FALSE, entry.th32ThreadID);
+                if (!thread)
+                    continue;
+                const DWORD before = ::SuspendThread(thread);
+                if (before != static_cast<DWORD>(-1))
+                {
+                    ::ResumeThread(thread);
+                    counts.first = std::min(counts.first, before);
+                    counts.second = std::max(counts.second, before);
+                }
+                ::CloseHandle(thread);
+            }
+            ::CloseHandle(snapshot);
+            return counts;
+        }
+
+        void CheckPause(Session& session)
+        {
+            Engine& engine = session.Core;
+            const DWORD pid = session.Target.Info.dwProcessId;
+            static bool s_down[256] = {};
+            Table::SetKeyDownReader([](int key) { return key >= 0 && key < 256 && s_down[key]; });
+            engine.Options().PauseProcessKeys = "Ctrl+F9";
+            const auto press = [&] {
+                engine.Tick();
+                s_down[VK_CONTROL] = s_down[VK_F9] = true;
+                engine.Tick();
+                s_down[VK_CONTROL] = s_down[VK_F9] = false;
+                engine.Tick();
+            };
+            const auto paused = [&] { const auto counts = SuspendCounts(pid); return counts.first >= 1 && counts.first != MAXDWORD; };
+            const auto running = [&] { const auto counts = SuspendCounts(pid); return counts.first == 0 && counts.second == 0; };
+
+            CHECK_MSG(running() && !engine.Paused(), session.Label + ": the target was suspended before the pause key");
+            press();
+            CHECK_MSG(paused() && engine.Paused(), session.Label + ": the pause key did not suspend the target");
+            press();
+            CHECK_MSG(running() && !engine.Paused(), session.Label + ": the pause key did not resume the target");
+
+            engine.Options().PauseProcessKeys.clear();
+            press();
+            CHECK_MSG(running() && !engine.Paused(), session.Label + ": without pause keys a key paused the target");
+            engine.Options().PauseProcessKeys = "Ctrl+F9";
+
+            press();
+            CHECK(paused());
+            engine.CloseProcess();
+            CHECK_MSG(running() && !engine.Paused(), session.Label + ": closing the process left it suspended");
+            CHECK(engine.OpenProcess(MakeProcessId(pid)).Ok());
+            {
+                Settings settings;
+                settings.PauseProcessKeys = "Ctrl+F9";
+                Engine other(settings);
+                CHECK(other.OpenProcess(MakeProcessId(pid)).Ok());
+                CHECK(other.SetPaused(true).Ok() && paused());
+            }
+            CHECK_MSG(running(), session.Label + ": quitting left the process suspended");
+            std::string result;
+            const Status lua = engine.Lua().RunWithResult("pause() return 'ok'", "pause", result);
+            CHECK_MSG(lua.Ok() && result == "ok" && paused() && engine.Paused(), session.Label + ": Lua pause() did not set the pause state");
+            CHECK(engine.Lua().RunWithResult("unpause() return 'ok'", "unpause", result).Ok() && result == "ok");
+            CHECK_MSG(running() && !engine.Paused(), session.Label + ": Lua unpause() did not clear the pause state");
+            Table::SetKeyDownReader(nullptr);
+            engine.Options().PauseProcessKeys.clear();
+            CHECK(session.Target.Alive());
+        }
+
         void CheckHostLoss(Session& session, const std::filesystem::path& tests)
         {
             Engine& engine = session.Core;
@@ -526,6 +608,7 @@ namespace Manifold::Tests
             CheckDebugger(session);
             CheckDebuggerClock(session);
             CheckLua(session);
+            CheckPause(session);
             CheckHostLoss(session, tests);
             engine.CloseProcess();
             CHECK_MSG(target.Alive(), std::string(label) + ": the target ended during the speedhack tests");

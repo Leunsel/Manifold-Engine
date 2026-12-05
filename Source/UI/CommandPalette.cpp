@@ -144,6 +144,15 @@ namespace Manifold::UI
             const Command command = info.Id;
             add(std::move(item), [this, command] { m_workspace.RunAnywhere(command); });
         }
+        if (engine.HasProcess())
+        {
+            PaletteItem item;
+            item.Kind = PaletteKind::Command;
+            item.Key = "command:PauseProcess";
+            item.Title = engine.Paused() ? "Resume Process" : "Pause Process";
+            item.Shortcut = Table::KeysText(Table::ParseKeysText(engine.Options().PauseProcessKeys));
+            add(std::move(item), [&engine] { engine.Notify(engine.SetPaused(!engine.Paused())); });
+        }
 
         const bool release = engine.Options().ReleaseMode;
         for (const NamedWindow& window : kWindows)

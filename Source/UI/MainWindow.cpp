@@ -745,7 +745,12 @@ namespace Manifold::UI
             name = process.Name();
             if (!m_release)
                 detail = Format("%s  ·  pid %u", process.Is64Bit() ? "64-bit" : "32-bit", process.Id());
-            if (!m_release && debugger.Attached())
+            if (engine.Paused() && !debugger.Broken())
+            {
+                badge = ICON_FA_PAUSE_CIRCLE;
+                badgeColor = ManifoldTheme::Warning;
+            }
+            else if (!m_release && debugger.Attached())
             {
                 badge = debugger.Broken() ? ICON_FA_PAUSE_CIRCLE : ICON_FA_BUG;
                 badgeColor = debugger.Broken() ? ManifoldTheme::Warning : ManifoldTheme::Accent;
@@ -877,7 +882,7 @@ namespace Manifold::UI
             const ImVec2 dot(cx + icon - Px(1.0f), textY + icon - Px(1.0f));
             const float radius = Px(2.6f) + Px(1.6f) * connect;
             draw->AddCircleFilled(dot, radius + Px(1.3f), ImGui::GetColorU32(ManifoldTheme::Sidebar));
-            draw->AddCircleFilled(dot, radius, ImGui::GetColorU32(debugger.Broken() ? ManifoldTheme::Warning : ManifoldTheme::Success));
+            draw->AddCircleFilled(dot, radius, ImGui::GetColorU32(debugger.Broken() || engine.Paused() ? ManifoldTheme::Warning : ManifoldTheme::Success));
         }
         cx += icon + gap;
         if (nameWidth > Px(4.0f))
@@ -915,6 +920,8 @@ namespace Manifold::UI
         {
             if (onBadge && debugger.Broken())
                 m_workspace.OpenMemoryViewer(debugger.Break().Address);
+            else if (onBadge && engine.Paused())
+                engine.Notify(engine.SetPaused(false));
             else
                 m_workspace.OpenProcessPicker();
         }
@@ -923,7 +930,9 @@ namespace Manifold::UI
         if (hovered)
         {
             std::string tip;
-            if (onBadge)
+            if (onBadge && engine.Paused() && !debugger.Broken())
+                tip = "The process is paused. Click to resume it.";
+            else if (onBadge)
                 tip = debugger.Broken() ? "The process is stopped at a breakpoint. Click to show it." : "The debugger is attached to the process.";
             else if (hasProcess)
             {
@@ -947,6 +956,9 @@ namespace Manifold::UI
         const std::string& last = m_engine.Options().LastProcess;
         const std::string lastLabel = ICON_FA_HISTORY "  Open " + (last.empty() ? std::string("the last process") : last);
         Item(lastLabel.c_str(), Command::OpenLastProcess);
+        const std::string pauseKeys = Table::KeysText(Table::ParseKeysText(m_engine.Options().PauseProcessKeys));
+        if (ImGui::MenuItem(m_engine.Paused() ? ICON_FA_PLAY "  Resume Process" : ICON_FA_PAUSE "  Pause Process", pauseKeys.empty() ? nullptr : pauseKeys.c_str(), false, m_engine.HasProcess()))
+            m_engine.Notify(m_engine.SetPaused(!m_engine.Paused()));
         if (ImGui::MenuItem(ICON_FA_TIMES "  Close Process", nullptr, false, m_engine.HasProcess()))
             m_engine.CloseProcess();
     }

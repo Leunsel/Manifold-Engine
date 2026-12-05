@@ -8,6 +8,7 @@
 #include "Core/BuildInfo.h"
 #include "Generated/IconsFontAwesome5.h"
 #include "Scan/ScanStore.h"
+#include "Table/AddressList.h"
 #include "Target/Process.h"
 #include "Layout/Layout.h"
 #include "UI/Fonts.h"
@@ -848,6 +849,7 @@ namespace Manifold::UI
         const float keyWidth = std::round(Px(150.0f));
         const float frame = ImGui::GetFrameHeight();
         const float control = keyWidth * 2.0f + frame + Px(12.0f);
+        changed |= GlobalHotkeys(list, settings, keyWidth, control);
         for (int scope = 0; scope < static_cast<int>(CommandScope::Count); ++scope)
         {
             list.Section(ScopeName(static_cast<CommandScope>(scope)));
@@ -917,6 +919,72 @@ namespace Manifold::UI
         }
         if (changed)
             settings.Shortcuts = ShortcutSettings();
+        return changed;
+    }
+
+    // ∑ Read with GetAsyncKeyState like a record's hotkeys, not as an ImGui chord: the key
+    //   works while the game has the focus, so it is a key set as the table stores them.
+    bool SettingsWindow::GlobalHotkeys(SettingsList& list, Settings& settings, float keyWidth, float control)
+    {
+        bool changed = false;
+        if (m_capturePause)
+        {
+            KeepEscape();
+            SetShortcutCapture(true);
+            std::vector<int> down;
+            for (int key = 0x08; key <= 0xFE; ++key)
+            {
+                if (key == VK_LBUTTON || key == VK_RBUTTON || key == VK_MBUTTON || key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU)
+                    continue;
+                if (::GetAsyncKeyState(key) & 0x8000)
+                    down.push_back(key == VK_LCONTROL || key == VK_RCONTROL ? VK_CONTROL : key == VK_LSHIFT || key == VK_RSHIFT ? VK_SHIFT : key == VK_LMENU || key == VK_RMENU ? VK_MENU : key);
+            }
+            if (std::find(down.begin(), down.end(), VK_ESCAPE) != down.end())
+                m_capturePause = false;
+            for (const int key : down)
+            {
+                if (std::find(m_pauseCapture.begin(), m_pauseCapture.end(), key) == m_pauseCapture.end())
+                    m_pauseCapture.push_back(key);
+            }
+            if (m_capturePause && down.empty() && Table::UsableHotkeyKeys(m_pauseCapture))
+            {
+                std::stable_sort(m_pauseCapture.begin(), m_pauseCapture.end(), [](int a, int b)
+                    {
+                        const auto rank = [](int key) { return key == VK_CONTROL ? 0 : key == VK_SHIFT ? 1 : key == VK_MENU ? 2 : 3; };
+                        return rank(a) < rank(b);
+                    });
+                settings.PauseProcessKeys = Table::KeysText(m_pauseCapture);
+                m_capturePause = false;
+                changed = true;
+            }
+        }
+
+        list.Section("Global Hotkeys");
+        if (!list.Row("Pause / Resume Process", "Works while the game has the focus.", control))
+            return changed;
+        const std::string keys = Table::KeysText(Table::ParseKeysText(settings.PauseProcessKeys));
+        std::string label = m_capturePause ? (m_pauseCapture.empty() ? std::string("Press keys...") : Table::KeysText(m_pauseCapture)) : keys.empty() ? std::string("none") : keys;
+        label += "##pausekeys";
+        const bool capturing = m_capturePause;
+        ImGui::PushStyleColor(ImGuiCol_Text, capturing ? ManifoldTheme::Accent : keys.empty() ? ManifoldTheme::Muted : ManifoldTheme::AddressText);
+        if (capturing)
+            ImGui::PushStyleColor(ImGuiCol_Button, ManifoldTheme::WithAlpha(ManifoldTheme::Accent, 0.18f));
+        PushMono();
+        if (ImGui::Button(label.c_str(), ImVec2(keyWidth, 0.0f)) && !capturing)
+        {
+            m_capturePause = true;
+            m_pauseCapture.clear();
+        }
+        PopMono();
+        ImGui::PopStyleColor(capturing ? 2 : 1);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !settings.PauseProcessKeys.empty())
+        {
+            settings.PauseProcessKeys.clear();
+            m_capturePause = false;
+            changed = true;
+        }
+        ItemTooltip(capturing ? "Press the new keys. Esc cancels." : "Click to change, right-click to remove.");
+        list.EndRow();
         return changed;
     }
 

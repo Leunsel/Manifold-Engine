@@ -168,6 +168,7 @@ namespace Manifold
         int SignatureCopyFormat = 0;
         std::string SignatureLabel = "INJECT";
 
+        std::string PauseProcessKeys;
         std::string CodeFilterOutKeys = "F7";
         std::string CodeFilterKeepKeys = "F8";
         bool CodeFilterCalls = false;

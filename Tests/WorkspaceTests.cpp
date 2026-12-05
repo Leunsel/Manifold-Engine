@@ -16,6 +16,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -1188,7 +1189,54 @@ namespace Manifold::Tests
             ::VirtualFree(g_obscured, 0, MEM_RELEASE);
         }
 
-        int RunWorkspaceTests()
+        // Quitting resumes a paused process before the debugger leaves it: the in-process debugger's detach waits for its
+        // thread in the game, and scripts turn off with threads in it, neither of which runs while the game is paused.
+        void QuitResumesPausedProcess(const std::filesystem::path& targetPath)
+        {
+            std::wstring command = L"\"" + targetPath.wstring() + L"\"";
+            STARTUPINFOW startup{ sizeof(startup) };
+            PROCESS_INFORMATION target{};
+            if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &target))
+            {
+                Skip("the test target could not be started");
+                return;
+            }
+            for (const bool withScript : { false, true })
+            {
+                Settings settings;
+                settings.UseInProcessDebugger = true;
+                settings.ActiveScriptsOnQuit = QuitPolicy::Disable;
+                Engine engine(settings);
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                bool opened = false;
+                for (int attempt = 0; attempt < 40 && !opened; ++attempt)
+                {
+                    ::Sleep(100);
+                    opened = engine.OpenProcess(MakeProcessId(target.dwProcessId)).Ok();
+                }
+                CHECK_MSG(opened && engine.EnsureDebugger().Ok(), "the in-process debugger did not attach to the test target");
+                if (withScript)
+                {
+                    engine.Table().AddScript("Quit", "[ENABLE]\n[DISABLE]\n").Active = true;
+                    engine.Table().SetClean();
+                }
+                CHECK(engine.SetPaused(true).Ok());
+                frames.Frames(workspace, 2);
+                const auto start = std::chrono::steady_clock::now();
+                workspace.RequestQuit();
+                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                CHECK_MSG(shell.Closes == 1 && !engine.Paused() && seconds < 3.0,
+                    Format("quitting%s left the process paused while the debugger detached (%.1f s, %d closes)", withScript ? " with an active script" : "", seconds, shell.Closes));
+            }
+            ::TerminateProcess(target.hProcess, 0);
+            ::WaitForSingleObject(target.hProcess, 3000);
+            ::CloseHandle(target.hProcess);
+            ::CloseHandle(target.hThread);
+        }
+
+        int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
             Smoke();
@@ -1204,9 +1252,10 @@ namespace Manifold::Tests
             DissectChildStartEdges();
             DissectEditsOffsetInto();
             HoneypotEdits();
+            QuitResumesPausedProcess(target);
             return Totals().Failures - before;
         }
     }
 
-    MANIFOLD_SUITE("workspace", "Workspace (the program's windows without a GPU)", 48, [](const SuiteContext&) { return RunWorkspaceTests(); });
+    MANIFOLD_SUITE("workspace", "Workspace (the program's windows without a GPU)", 48, [](const SuiteContext& context) { return RunWorkspaceTests(context.Target); });
 }

@@ -58,6 +58,7 @@ namespace Manifold
 
     Engine::~Engine()
     {
+        SetPaused(false);
         m_work.Stop();
         CancelActivations();
         m_activation.WaitForActivation();
@@ -274,6 +275,8 @@ namespace Manifold
     {
         if (!m_target.Process())
             return;
+        SetPaused(false);
+        m_paused = false;
         CancelActivations();
         m_activation.WaitForActivation();
         m_managed.CancelWork();
@@ -304,6 +307,20 @@ namespace Manifold
         m_codeDissect.reset();
         if (m_lua)
             m_lua->OnProcessClosed();
+    }
+
+    Status Engine::SetPaused(bool paused)
+    {
+        if (!m_target.Process())
+            return Status::Fail(ErrorCode::NoProcess);
+        if (paused == m_paused)
+            return Status::Success();
+        const Target::Process& process = *m_target.Process();
+        if (!(paused ? process.Suspend() : process.Resume()))
+            return Status::Fail(ErrorCode::ProcessAccessDenied, paused ? "it could not be paused" : "it could not be resumed");
+        m_paused = paused;
+        LOG_INFO("Process", (paused ? "Paused " : "Resumed ") + process.Name());
+        return Status::Success();
     }
 
     void Engine::LoadSymbols(bool windowsSymbols)
@@ -790,6 +807,13 @@ namespace Manifold
             PROFILE_ZONE("Hotkeys");
             Table::BeginHotkeyFrame();
             m_tables.UpdateHotkeys();
+            if (m_pauseKeysText != m_settings.PauseProcessKeys)
+            {
+                m_pauseKeysText = m_settings.PauseProcessKeys;
+                m_pauseKeys = Table::ParseKeysText(m_pauseKeysText);
+            }
+            if (Table::UsableHotkeyKeys(m_pauseKeys) && Table::KeysPressed(m_pauseKeys, m_pauseKeyDown) && m_target.Process())
+                Notify(SetPaused(!m_paused));
         }
         {
             PROFILE_ZONE("Address list values");

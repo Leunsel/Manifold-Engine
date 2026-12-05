@@ -177,6 +177,7 @@ namespace Manifold
             { "Signatures", "MinSaving", &Settings::SignatureMinSaving, 0, 64 },
             { "Signatures", "CopyFormat", &kSignatureCopyFormat },
             { "Signatures", "Label", &Settings::SignatureLabel },
+            { "Hotkeys", "PauseProcess", &Settings::PauseProcessKeys },
             { "CodeFilter", "FilterOutKeys", &Settings::CodeFilterOutKeys },
             { "CodeFilter", "KeepOnlyKeys", &Settings::CodeFilterKeepKeys },
             { "CodeFilter", "CallTargets", &Settings::CodeFilterCalls },
