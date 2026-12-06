@@ -1,0 +1,89 @@
+name: Cheat Engine compatibility
+description: A table, script or function works in Cheat Engine and behaves differently in Manifold Engine.
+labels: ["ce-compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Manifold Engine aims to run Cheat Engine tables and scripts unchanged. When one does not, the fastest way to a fix is the same small case in both programs, side by side.
+
+        [Docs/CE-COMPAT.md](https://github.com/Leunsel/Manifold-Engine/blob/main/Docs/CE-COMPAT.md) lists the Cheat Engine functions that are known to be missing or to do nothing. If yours is on that list, please say why you need it.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What differs
+      options:
+        - Lua function (result, text or error)
+        - Auto Assembler command or script
+        - Loading or saving a .CT table
+        - Address list behaviour (records, groups, hotkeys, drop-downs)
+        - Structure Dissect or structures in a table
+        - Keyboard shortcut or menu
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: case
+    attributes:
+      label: The smallest case
+      description: A short Lua snippet, Auto Assembler script or table record that shows the difference. The less it needs from a particular game, the better.
+      placeholder: |
+        local extra, opcode = splitDisassembledString(disassemble(address))
+        print(opcode)
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: cheat-engine-result
+    attributes:
+      label: Result in Cheat Engine
+      description: Exactly what Cheat Engine prints, returns or writes. Copy the text rather than retyping it; spaces and letter case matter.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: manifold-result
+    attributes:
+      label: Result in Manifold Engine
+      description: Exactly what Manifold Engine prints, returns or writes, including any error code (`ME-...`).
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: cheat-engine-version
+    attributes:
+      label: Cheat Engine version
+      placeholder: "7.6"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Manifold Engine version
+      description: Help → About Manifold Engine shows it.
+      placeholder: "1.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: bitness
+    attributes:
+      label: Target process
+      options:
+        - 64-bit
+        - 32-bit (WOW64)
+        - Not about a process
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: Where the difference shows up in practice, for example which part of a table stops working. The game's name is not needed; its engine and bitness usually are enough.

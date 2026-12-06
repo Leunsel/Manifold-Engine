@@ -1,0 +1,56 @@
+name: Feature request
+description: Suggest something new, or a change to how something works.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem you want solved first, then the solution you have in mind. A problem often has a simpler answer than the first idea.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The task, and what makes it hard or slow today.
+      placeholder: When I compare two objects in Structure Dissect, I have to scroll both columns by hand to find the fields that differ.
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you picture it working. Screenshots or sketches are welcome.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Scanner
+        - Pointer scan
+        - Address list and cheat tables
+        - Memory viewer, disassembler, signatures
+        - Debugger
+        - Auto Assembler, templates
+        - Lua engine, manifold API
+        - Structure Dissect
+        - Unity, .NET, Unreal Engine, C++ RTTI
+        - Interface (windows, layout, themes, Form Editor)
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: cheat-engine
+    attributes:
+      label: Cheat Engine or other tools
+      description: If Cheat Engine or another tool already does this, how does it work there, and what would you keep or change?
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do today instead
+      description: Workarounds, scripts or other tools you use for it now.

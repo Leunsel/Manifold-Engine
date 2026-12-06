@@ -1,0 +1,160 @@
+name: Bug report
+description: Something in Manifold Engine fails, crashes or gives a wrong result.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. One bug per issue, please.
+
+        A good title names the area and what goes wrong, for example *Scanner: an Unchanged scan misses values at the end of a region*.
+
+        If a table or script works in Cheat Engine and not here, the **Cheat Engine compatibility** form fits better.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happens
+      description: What you did, what the program did, and any message or error code it showed (codes look like `ME-1006`).
+      placeholder: |
+        I opened the memory viewer at an address in a 32-bit game and pressed F5.
+        The log shows ME-4004 and the breakpoint is not set.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      placeholder: The breakpoint is set and the game stops on the instruction.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest way to make it happen again. Say how often it happens if it does not happen every time.
+      placeholder: |
+        1. Open a 32-bit game with Ctrl+P.
+        2. Go to the address in the memory viewer.
+        3. Press F5.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Where in the program it happens. Pick the closest one.
+      options:
+        - Scanner (value scans, AOB scans, scan results)
+        - Pointer scan
+        - Address list and cheat tables
+        - Memory viewer, disassembler, signatures
+        - Debugger (breakpoints, tracing, find out what accesses)
+        - Auto Assembler, templates
+        - Lua engine, Cheat Engine Lua API, manifold API
+        - Structure Dissect, struct import and export
+        - Unity (Mono or IL2CPP)
+        - .NET reader
+        - Unreal Engine
+        - C++ RTTI
+        - Speedhack
+        - Interface (windows, layout, themes, Form Editor)
+        - Installer, updates
+        - Something else
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Manifold Engine version
+      description: Help → About Manifold Engine shows it.
+      placeholder: "1.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: bitness
+    attributes:
+      label: Target process
+      description: Process Explorer or the Processes window (Ctrl+P) shows whether it is 32-bit.
+      options:
+        - 64-bit
+        - 32-bit (WOW64)
+        - Not about a process
+    validations:
+      required: true
+
+  - type: input
+    id: engine
+    attributes:
+      label: Game engine or runtime
+      description: The engine is usually enough, the game's name is not needed.
+      placeholder: Unity IL2CPP, Unreal Engine 4, .NET, native C++, unknown
+
+  - type: dropdown
+    id: admin
+    attributes:
+      label: Running as administrator
+      options:
+        - "Yes"
+        - "No"
+        - Not sure
+
+  - type: dropdown
+    id: cheat-engine
+    attributes:
+      label: Same steps in Cheat Engine
+      description: If the same thing works in Cheat Engine, that helps a lot to find the difference.
+      options:
+        - Works in Cheat Engine
+        - Fails in Cheat Engine too
+        - Not tried
+        - Does not apply
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The lines around the failure from the Log window (Ctrl+Shift+L) or from `logs\Manifold-Engine.log` next to the program.
+        After a crash, say that `crashes` holds a report; you can attach the `.txt` there.
+        Replace your Windows user name in paths before posting.
+      render: text
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics report
+      description: |
+        Optional, useful for crashes, slowness and display problems: Profiler and Diagnostics (Ctrl+Shift+F12) → Report → Copy Report.
+        Replace your Windows user name in paths before posting.
+      render: text
+
+  - type: textarea
+    id: script
+    attributes:
+      label: Table, script or pattern
+      description: The smallest script, record or AOB that shows the problem. You can also attach a `.CT` file. Check it for anything you do not want to share first.
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the open and closed issues and found no report of this.
+          required: true
+        - label: The process is not protected by an anti-cheat system (those are not supported).
+          required: true

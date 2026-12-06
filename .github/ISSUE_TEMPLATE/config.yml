@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Error codes
+    url: https://github.com/Leunsel/Manifold-Engine/blob/main/Docs/ERRORS.md
+    about: Every ME- code with its cause and what helps. Many messages are answered there.
+  - name: Cheat Engine functions that are missing
+    url: https://github.com/Leunsel/Manifold-Engine/blob/main/Docs/CE-COMPAT.md
+    about: The Cheat Engine functions that are not there yet or do nothing.
+  - name: Documentation
+    url: https://github.com/Leunsel/Manifold-Engine/blob/main/README.md#documentation
+    about: Features, shortcuts, the Lua API and the Auto Assembler.
