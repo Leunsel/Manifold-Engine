@@ -884,6 +884,8 @@ namespace Manifold::Asm
                 std::vector<std::pair<std::string, std::string>> seen;
                 if (!ExpandCustomCommands(included, expanded, seen, 0))
                     return false;
+                if (!ReplaceStructs(expanded))
+                    return false;
 
                 // ∑ CE applies defines in script order (autoassembler.pas 2004-2050): a define counts
                 //   from its own line on, its value already has the earlier defines applied (so
@@ -1063,6 +1065,108 @@ namespace Manifold::Asm
                     if (!ExpandCustomCommands(produced, out, seen, depth + 1))
                         return false;
                 }
+                return true;
+            }
+
+            // ∑ CE's replaceStructWithDefines (autoassembler.pas 503-697): a struct block becomes
+            //   define(Name_size), then define(Name.element) and define(element) for each element
+            //   from the last to the first, at the block's place. The block is read as written,
+            //   before any define applies, and res* counts with StrToInt (decimal, $ or 0x hex).
+            bool ReplaceStructs(std::vector<SourceLine>& lines)
+            {
+                const auto unit = [](char c) -> std::uint64_t { return c == 'B' ? 1 : c == 'W' ? 2 : c == 'D' ? 4 : c == 'Q' ? 8 : 0; };
+                static const std::vector<std::string> prefixes = { "lock", "rep", "repe", "repz", "repne", "repnz", "xacquire", "xrelease", "bnd", "notrack" };
+                const auto opens = [](const std::string& text) { return text.size() >= 7 && EqualsNoCase(text.substr(0, 6), "struct") && (text[6] == ' ' || text[6] == '\t'); };
+                std::vector<SourceLine> out;
+                for (std::size_t i = 0; i < lines.size(); ++i)
+                {
+                    const SourceLine start = lines[i];
+                    if (!opens(start.Text))
+                    {
+                        out.push_back(start);
+                        continue;
+                    }
+                    const std::string name = Trim(start.Text.substr(7));
+                    const auto broken = [&](const SourceLine& line, const std::string& reason) {
+                        return Fail(ErrorCode::AsmSyntax, line.Line, "Error in the structure definition of " + name + (reason.empty() ? "" : ": " + reason), line.Text);
+                    };
+                    std::vector<std::pair<std::string, std::uint64_t>> elements;
+                    std::vector<const SourceLine*> places;
+                    std::uint64_t offset = 0;
+                    bool ended = false;
+                    while (!ended && ++i < lines.size())
+                    {
+                        const SourceLine& line = lines[i];
+                        std::vector<std::string> tokens;
+                        std::istringstream words(line.Text);
+                        for (std::string word; words >> word;)
+                            tokens.push_back(word);
+                        std::size_t j = 0;
+                        if (!tokens.empty() && tokens[0].back() == ':')
+                        {
+                            elements.emplace_back(tokens[0].substr(0, tokens[0].size() - 1), offset);
+                            places.push_back(&line);
+                            j = 1;
+                        }
+                        ended = !tokens.empty() && (EqualsNoCase(tokens[0], "ends") || EqualsNoCase(tokens[0], "endstruct"));
+                        for (; !ended && j < tokens.size(); ++j)
+                        {
+                            const std::string token = Upper(tokens[j]);
+                            if (token.size() == 4 && token.starts_with("RES") && unit(token[3]))
+                            {
+                                const auto count = j + 1 < tokens.size() ? ParseSize(tokens[++j]) : std::nullopt;
+                                if (!count || *count > kMaxAllocSize)
+                                    return broken(line, "");
+                                offset += unit(token[3]) * *count;
+                            }
+                            else if (token.size() == 2 && token[0] == 'D' && unit(token[1]) && j + 1 < tokens.size())
+                            {
+                                offset += unit(token[1]);
+                                for (++j; j + 1 < tokens.size() && tokens[j + 1] == "?"; ++j)
+                                    offset += unit(token[1]);
+                            }
+                            else
+                                return broken(line, token[0] == 'R' || token[0] == 'D' ? "" : "No idea what " + token + " is");
+                        }
+                    }
+                    if (!ended)
+                        return broken(lines.back(), "No end found");
+                    // ∑ CE refuses every name in its own opcode list, because define(element) would
+                    //   rewrite that instruction. Only an instruction a later line really uses is refused
+                    //   here, matched as case-sensitively as the define replaces it, so a name CE takes
+                    //   (a Unity field named delay) works too, without a copy of CE's list. A later struct
+                    //   block is read as written, so no define reaches its lines.
+                    bool inside = false;
+                    for (std::size_t later = i + 1; later < lines.size(); ++later)
+                    {
+                        std::istringstream words(lines[later].Text);
+                        std::string word;
+                        if (inside || opens(lines[later].Text))
+                        {
+                            inside = !(words >> word && (EqualsNoCase(word, "ends") || EqualsNoCase(word, "endstruct")));
+                            continue;
+                        }
+                        while (words >> word)
+                        {
+                            word = word.substr(0, word.find('['));
+                            for (std::size_t e = 0; e < elements.size(); ++e)
+                            {
+                                if (elements[e].first == word)
+                                    return broken(*places[e], word + " is a reserved word, line " + std::to_string(lines[later].Line) + " uses it as an instruction");
+                            }
+                            if (std::find(prefixes.begin(), prefixes.end(), Lower(word)) == prefixes.end())
+                                break;
+                        }
+                    }
+                    Step(start.Line, "struct " + name, std::to_string(elements.size()) + " elements, " + Hex(offset) + " bytes");
+                    out.push_back({ "define(" + name + "_size," + Hex(offset) + ")", start.Line, true });
+                    for (auto element = elements.rbegin(); element != elements.rend(); ++element)
+                    {
+                        out.push_back({ "define(" + name + "." + element->first + "," + Hex(element->second) + ")", start.Line, true });
+                        out.push_back({ "define(" + element->first + "," + Hex(element->second) + ")", start.Line, true });
+                    }
+                }
+                lines = std::move(out);
                 return true;
             }
 

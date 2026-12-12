@@ -1186,6 +1186,39 @@ namespace Manifold::Tests
             result = check("{$lua}\nreturn 'x'\n{$asm}\nalloc(cave,$100)\ncave:\njmp skip\nskip:\nret\n");
             Expect(report, !result.Ok(), "{$strict} from {$lua} output turns implicit labels off", AaOutcome(result));
             host.RunLua = nullptr;
+
+            // a struct block, as Cheat Engine's replaceStructWithDefines reads it
+            result = check("struct Vec\nx: dd ?\n");
+            Expect(report, !result.Ok() && result.Line == 2 && result.Error.Text.find("Vec") != std::string::npos && result.Error.Text.find("No end found") != std::string::npos,
+                "a struct without ends fails", AaOutcome(result));
+            result = check("struct Vec\nx: dd ?\nfoo 4\nends\n");
+            Expect(report, !result.Ok() && result.Line == 3 && result.Error.Text.find("No idea what FOO is") != std::string::npos, "an unknown size word in a struct fails", AaOutcome(result));
+            result = check("struct Vec\nmov: dd ?\nends\nalloc(cave,$100)\ncave:\nmov eax,1\n");
+            Expect(report, !result.Ok() && result.Line == 2 && result.Error.Text.find("mov is a reserved word, line 6 uses it as an instruction") != std::string::npos,
+                "a struct element named like an instruction the script uses fails", AaOutcome(result));
+            result = check("struct Vec\nmovsb: dd ?\nends\nalloc(cave,$100)\ncave:\nrep movsb\n");
+            Expect(report, !result.Ok() && result.Line == 2 && result.Error.Text.find("movsb is a reserved word, line 6") != std::string::npos, "an instruction after a prefix counts as used",
+                AaOutcome(result));
+            result = check("struct Vec\nrep: dd ?\nends\nalloc(cave,$100)\ncave:\nrep movsb\n");
+            Expect(report, !result.Ok() && result.Line == 2 && result.Error.Text.find("rep is a reserved word, line 6") != std::string::npos, "a struct element named like a prefix the script uses fails",
+                AaOutcome(result));
+            result = check("struct Vec\ncall: dd ?\nends\nalloc(cave,$100)\ncave:\ncall[rax]\n");
+            Expect(report, !result.Ok() && result.Line == 2 && result.Error.Text.find("call is a reserved word, line 6") != std::string::npos,
+                "an instruction written right before its [ counts as used", AaOutcome(result));
+            result = check("struct A\nends: dd ?\nends\nstruct B\nx: dd ?\nends\nalloc(cave,$100)\ncave:\ndd A.ends,B.x\n");
+            Expect(report, result.Ok(), "the lines of a later struct are no instructions", AaOutcome(result));
+            result = check("struct Vec\nmov: dd ?\nends\nalloc(cave,$100)\ncave:\ndd Vec.mov\n");
+            Expect(report, result.Ok(), "a struct element named like an instruction the script does not use works", AaOutcome(result));
+            result = check("struct Vec\nx: resb\nends\n");
+            Expect(report, !result.Ok() && result.Line == 2, "resb without a count fails", AaOutcome(result));
+            result = check("struct Vec\nx: resb four\nends\n");
+            Expect(report, !result.Ok() && result.Line == 2, "resb with a count that is no number fails", AaOutcome(result));
+            result = check("struct Vec\nx: dd ?\nENDSTRUCT\nalloc(cave,$100)\ncave:\ndd Vec.x\n");
+            Expect(report, result.Ok(), "endstruct ends a struct too", AaOutcome(result));
+            result = check("struct Vec\ndelay: dd ?\nends\nalloc(cave,$100)\ncave:\ndd Vec.delay\n");
+            Expect(report, result.Ok(), "a struct element may be named like an instruction Cheat Engine does not know", AaOutcome(result));
+            result = check("struct\tVec\nx:\tdd\t?\nends\nalloc(cave,$100)\ncave:\ndd Vec.x\n");
+            Expect(report, result.Ok(), "tabs separate the words of a struct, as Cheat Engine reads them as blanks", AaOutcome(result));
         }
 
         // Real runs in this process (allocations and writes only in memory the script allocates).
@@ -1263,6 +1296,35 @@ namespace Manifold::Tests
                 const Asm::AaResult result = Asm::RunAutoAssembler("alloc(cave,$100)\nlabel(returnhere)\ncave:\njmp returnhere\nret\n", host, memory, options);
                 Expect(report, !result.Ok() && result.Error.Code == ErrorCode::AaLabelNotPlaced && result.Writes.empty() && memory.Allocations.empty(),
                     "a used label that is never placed fails on the real pass", AaOutcome(result));
+                release(memory);
+            }
+            {
+                // struct ... ends defines Name.element, element and Name_size; res* counts are decimal
+                // ($ and 0x hex), d* ? adds one element per ?
+                Asm::AaMemory memory;
+                const Asm::AaResult result = Asm::RunAutoAssembler(
+                    "struct Player\n"
+                    "vtable: resb 16\n"
+                    "health:  resb 12\n"
+                    "ammo:  resb 1\n"
+                    "ends\n"
+                    "struct Vec\n"
+                    "x: dd ?\n"
+                    "y: dd ? ?\n"
+                    "  dw ? db ?\n"
+                    "z:\n"
+                    "resq 2 resw $3\n"
+                    "ends\n"
+                    "alloc(cave,$100)\n"
+                    "cave:\n"
+                    "dd Player_size,Player.health,ammo,Player.vtable\n"
+                    "dd Vec.x,Vec.y,y,z,Vec_size\n",
+                    host, memory, options);
+                Expect(report, result.Ok(), "a script with two structs runs", AaOutcome(result));
+                Expect(report, HexBytes(written(result, cave(memory, "cave"), 36)) ==
+                                   "1D 00 00 00 10 00 00 00 1C 00 00 00 00 00 00 00 "
+                                   "00 00 00 00 04 00 00 00 04 00 00 00 0F 00 00 00 25 00 00 00",
+                    "the struct defines hold the element offsets and sizes", HexBytes(written(result, cave(memory, "cave"), 36)));
                 release(memory);
             }
         }

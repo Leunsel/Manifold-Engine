@@ -532,6 +532,25 @@ namespace Manifold::Tests
         CHECK_MSG(!missing.Ok() && missing.Error.Text.find("Game:Player:Missing could not be found") != std::string::npos, missing.Error.Text);
         const Asm::AaResult malformed = engine.AutoAssemble("FINDMONOMETHOD(mmNone,Player.TakeDamage)\n", true);
         CHECK_MSG(!malformed.Ok() && malformed.Error.Text.find("Namespace:Class:Method") != std::string::npos, malformed.Error.Text);
+
+        // GETMONOSTRUCT(name, Namespace:Class) or GETMONOSTRUCT(Class) gives the class's own instance
+        // fields as a struct block, the text Cheat Engine's monoAA_GETMONOSTRUCT builds.
+        std::string block;
+        const Status named = engine.Lua().RunAutoAssemblerCommand("GETMONOSTRUCT", " Hero , Game : Player ", false, block);
+        CHECK_MSG(named.Ok(), named.Text);
+        CHECK_EQ(block, std::string("struct Hero\nvtable: resb 16\nhealth:  resb 12\nammo:  resb 1\nends\n"));
+        block.clear();
+        const Status bare = engine.Lua().RunAutoAssemblerCommand("GETMONOSTRUCT", "Player", true, block);
+        CHECK_MSG(bare.Ok(), bare.Text);
+        CHECK_EQ(block, std::string("struct Player\nvtable: resb 16\nhealth:  resb 12\nammo:  resb 1\nends\n"));
+        const Asm::AaResult structured = engine.AutoAssemble("GETMONOSTRUCT(Player)\nalloc(cave,$100)\ncave:\ndd Player.health,ammo,Player_size\n", true);
+        CHECK_MSG(structured.Ok(), structured.Error.Text);
+        const Asm::AaResult noClass = engine.AutoAssemble("GETMONOSTRUCT(Nope,Game:Nope)\n", false);
+        CHECK_MSG(!noClass.Ok() && noClass.Error.Text.find("The class Game:Nope could not be found") != std::string::npos, noClass.Error.Text);
+        engine.Mono().Stop();
+        const Asm::AaResult unloaded = engine.AutoAssemble("GETMONOSTRUCT(Player)\n", true);
+        CHECK_MSG(!unloaded.Ok() && unloaded.Error.Text.find("The class :Player could not be found") != std::string::npos, unloaded.Error.Text);
+        CHECK_MSG(!engine.MonoPresent(), "GETMONOSTRUCT started the Mono reader");
     }
 
     // A record whose script loads Mono with USEMONO() must not freeze the

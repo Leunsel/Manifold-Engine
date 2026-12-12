@@ -22,6 +22,7 @@ Failures name the line and end in an `ME-3xxx` code; see [ERRORS.md](ERRORS.md).
 | `dealloc(name)` | Frees an allocation, also one made by the `[ENABLE]` section of the same record. |
 | `label(name, ...)` | Declares labels that are placed later with `name:`. |
 | `define(name, text)` | Replaces the word `name` with `text` in every other line. |
+| `struct Name` ... `ends` | Lays out a structure: `element:` lines name offsets, `db ?`/`dw ?`/`dd ?`/`dq ?` add one element per `?`, `resb n`/`resw n`/`resd n`/`resq n` add `n` (decimal, `$` or `0x` hex). Defines `Name.element` and `element` as offsets and `Name_size` as the size, from the block on. An element may not be named like an instruction a later line uses, since the define would replace it; Cheat Engine refuses every name in its instruction list. `endstruct` also ends it, as in Cheat Engine. |
 | `registersymbol(name, ...)` | Makes a label, allocation or `aobscan` result usable by other scripts, by addresses in the table and by Lua. |
 | `unregistersymbol(name, ...)` | Removes registered symbols. |
 | `aobscan(name, bytes)` | Finds the first match of a byte pattern in the whole process. `??` or `*` matches any byte, `4?` matches any low nibble. |
@@ -37,7 +38,8 @@ Failures name the line and end in an `ME-3xxx` code; see [ERRORS.md](ERRORS.md).
 | `include(file)` | Inserts another script file, looked up next to the table or in the autorun folder. |
 | `luacall(code)` | Runs Lua code while the script runs. |
 | `USEMONO()` | Starts the Mono reader for the opened process; the script fails when the game runs no Mono, IL2CPP or .NET. |
-| `FINDMONOMETHOD(name, Namespace:Class:Method)` | Defines `name` as the code address of a managed method, compiled first if needed. With an empty namespace (`:Class:Method`) the class is found by its short name. Both commands are registered from Lua at start, as in Cheat Engine. |
+| `FINDMONOMETHOD(name, Namespace:Class:Method)` | Defines `name` as the code address of a managed method, compiled first if needed. With an empty namespace (`:Class:Method`) the class is found by its short name. |
+| `GETMONOSTRUCT(Class)` / `GETMONOSTRUCT(name, Namespace:Class)` | Becomes a `struct` block named `name` (or `Class`) of the instance fields the class declares, its parents' left out: `vtable` up to the first field, each field up to the next, the last one 1 byte. Needs the Mono reader running (`USEMONO()` before it), also when the script is only checked. The three Mono commands are registered from Lua at start, as in Cheat Engine. |
 | `{$lua}` ... `{$asm}` | A Lua block. A string it returns is inserted as script text. The global `syntaxcheck` is true while a script is only checked. |
 | `{$log}` | Writes every step of this script to the log, see [Step log](#step-log). Cheat Engine reads it as a comment. |
 

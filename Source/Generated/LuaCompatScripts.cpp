@@ -5390,6 +5390,56 @@ registerAutoAssemblerCommand("FINDMONOMETHOD", function(parameters, syntaxcheck)
   end
   return string.format("define(%s,%X)", name, address)
 end)
+
+-- GETMONOSTRUCT(Class) or GETMONOSTRUCT(name, Namespace:Class) is replaced by a struct block that names the class's
+-- own instance fields by their offsets, the text Cheat Engine's monoAA_GETMONOSTRUCT writes.
+registerAutoAssemblerCommand("GETMONOSTRUCT", function(parameters)
+  local trim = function(text) return (string.match(text, "^%s*(.-)%s*$")) end
+  local name, namespace, class = parameters, "", parameters
+  local comma = string.find(parameters, ",", 1, true)
+  if comma then
+    name, class = string.sub(parameters, 1, comma - 1), string.sub(parameters, comma + 1)
+    local colon = string.find(class, ":", 1, true)
+    if colon then
+      namespace, class = string.sub(class, 1, colon - 1), string.sub(class, colon + 1)
+    end
+  end
+  name, namespace, class = trim(name), trim(namespace), trim(class)
+  -- ∑ Also while a script is only checked, as in CE, and without loading Mono: CE asks only a running data collector.
+  --   A class not found in its namespace is looked up by its short name, as CE's mono_image_findClassSlow does.
+  local found, failure
+  if namespace ~= "" then
+    found, failure = manifold.mono.class(namespace .. "." .. class)
+  end
+  if not found then
+    found, failure = manifold.mono.class(class)
+  end
+  if not found then
+    return nil, "The class " .. namespace .. ":" .. class .. " could not be found" .. (failure and " (" .. tostring(failure.message) .. ")" or "")
+  end
+  if #found.fields == 0 and #found.statics == 0 then
+    return nil, namespace .. ":" .. class .. " has no fields"
+  end
+  local names, offsets = {}, {}
+  for _, field in ipairs(found.fields) do
+    if field.offset ~= 0 then
+      if names[field.offset] == nil then
+        offsets[#offsets + 1] = field.offset
+      end
+      names[field.offset] = field.name
+    end
+  end
+  table.sort(offsets)
+  local text = "struct " .. name .. "\n"
+  if #offsets > 0 then
+    text = text .. string.format("vtable: resb %d", offsets[1])
+  end
+  text = text .. "\n"
+  for i, offset in ipairs(offsets) do
+    text = text .. string.format("%s:  resb %d\n", names[offset], (offsets[i + 1] or offset + 1) - offset)
+  end
+  return text .. "ends\n"
+end)
 )MLUA"),
         };
         constexpr std::array<std::string_view, 22> kManifold0 = {
