@@ -99,6 +99,8 @@ namespace FakeUnreal
         // The last property of the big chain links back to the first: a chain that never ends.
         bool LoopChain = false;
         bool Containers = false;
+        // UE 5.8: TUObjectArray is Objects, NumElements, MaxElements, NumChunks, MaxChunks, PreAllocatedObjects.
+        bool CountsFirst = false;
     };
 
     inline constexpr int kLocationDouble = 0x120;
@@ -339,6 +341,14 @@ namespace FakeUnreal
             g_pool.Cursor = static_cast<std::uint32_t>(m_used / 2);
             Fake.Pool = reinterpret_cast<std::uintptr_t>(&g_pool);
             Fake.Objects = reinterpret_cast<std::uintptr_t>(&g_objects);
+            if (variant.CountsFirst)
+            {
+                g_objects = { chunkTable };
+                Put<std::int32_t>(Fake.Objects, o.Pointer, kObjectCount);
+                Put<std::int32_t>(Fake.Objects, o.Pointer + 4, 0x20000);
+                Put<std::int32_t>(Fake.Objects, o.Pointer + 8, 1);
+                Put<std::int32_t>(Fake.Objects, o.Pointer + 12, 2);
+            }
             return true;
         }
 
