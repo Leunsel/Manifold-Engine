@@ -322,7 +322,6 @@ namespace Manifold::UI
         std::vector<std::unique_ptr<TraceWindow>> m_traces;
         int m_nextTrace = 1;
         MemoryViewer& ActiveMemoryViewer();
-        int m_nextWindow = 1;
         std::uint32_t m_scriptDock = 0;
         int m_scriptDockFrame = -1;
         std::uint32_t m_structureDock = 0;

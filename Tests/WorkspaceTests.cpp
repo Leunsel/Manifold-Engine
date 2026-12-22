@@ -23,6 +23,7 @@
 #include <fstream>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace Manifold::Tests
 {
@@ -1236,6 +1237,156 @@ namespace Manifold::Tests
             ::CloseHandle(target.hThread);
         }
 
+        // The windows on screen whose name contains part, docked ones too, without their child windows.
+        std::vector<ImGuiWindow*> ShownWindows(const std::string& part)
+        {
+            std::vector<ImGuiWindow*> shown;
+            for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            {
+                if (window->WasActive && (!window->ParentWindow || window->DockIsActive) && std::string(window->Name).find(part) != std::string::npos)
+                    shown.push_back(window);
+            }
+            return shown;
+        }
+
+        // N51: Dear ImGui frees no window it has seen. A Structure Dissect or script editor that gets a new window ID each
+        // time it opens costs 3 to 4 KB per opening until the program ends, and a line each in the layout file.
+        void ReopenedWindowsKeepTheirIds()
+        {
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            frames.Frames(workspace, 5);
+            const std::string lines = [] {
+                std::string text;
+                for (int i = 0; i < 400; ++i)
+                    text += "// line " + std::to_string(i) + "\n";
+                return text + "// " + std::string(2000, 'x');
+            }();
+            const auto close = [&](ImGuiWindow* window)
+                {
+                    frames.Frame([&] {
+                        ImGui::FocusWindow(window);
+                        if (window->DockIsActive)
+                            window->DockNode->WantCloseTabId = window->TabId;
+                        else
+                            ImGui::ActivateItemByID(window->GetID("#CLOSE"));
+                        workspace.Draw();
+                    });
+                    frames.Frames(workspace, 3);
+                };
+            ImGuiID below = 0;
+            // With lowPane the window sits in a dock lower than its minimum, where the window itself scrolls too.
+            const auto check = [&](const std::string& part, bool lowPane, const std::function<void()>& open)
+                {
+                    int first = 0;
+                    for (int round = 0; round < 6; ++round)
+                    {
+                        open();
+                        frames.Frames(workspace, 4);
+                        const std::vector<ImGuiWindow*> shown = ShownWindows(part);
+                        CHECK_MSG(shown.size() == 1, part + " did not open in round " + std::to_string(round));
+                        if (shown.size() != 1)
+                            return;
+                        ImGuiWindow* window = shown.front();
+                        for (ImGuiWindow* child : ImGui::GetCurrentContext()->Windows)
+                        {
+                            if (child->WasActive && child->RootWindow == window)
+                                CHECK_MSG(child->Scroll.x == 0.0f && child->Scroll.y == 0.0f, part + " opened scrolled to " + std::to_string(child->Scroll.x) + ", " + std::to_string(child->Scroll.y) + " in round " + std::to_string(round) + ": " + child->Name);
+                        }
+                        if (lowPane && round == 0)
+                        {
+                            frames.Frame([&] {
+                                if (below == 0)
+                                {
+                                    const ImGuiID node = ImGui::DockBuilderAddNode(0, ImGuiDockNodeFlags_None);
+                                    ImGui::DockBuilderSetNodePos(node, ImVec2(100.0f, 50.0f));
+                                    ImGui::DockBuilderSetNodeSize(node, ImVec2(900.0f, 800.0f));
+                                    ImGuiID above = 0;
+                                    below = ImGui::DockBuilderSplitNode(node, ImGuiDir_Down, 0.25f, nullptr, &above);
+                                    for (ImGuiWindow* neighbour : ShownWindows("###shortcuts"))
+                                        ImGui::DockBuilderDockWindow(neighbour->Name, above);
+                                    ImGui::DockBuilderFinish(node);
+                                }
+                                ImGui::DockBuilderDockWindow(window->Name, below);
+                                workspace.Draw();
+                            });
+                            frames.Frames(workspace, 4);
+                        }
+                        CHECK_MSG(!lowPane || (window->DockIsActive && window->ScrollMax.y > 0.0f), part + " does not scroll in the low pane in round " + std::to_string(round) + ", height " + std::to_string(window->Size.y));
+                        float scrolled = 0.0f;
+                        frames.Frame([&] {
+                            for (ImGuiWindow* child : ImGui::GetCurrentContext()->Windows)
+                            {
+                                if (child->WasActive && child->RootWindow == window)
+                                {
+                                    ImGui::SetScrollY(child, child->ScrollMax.y);
+                                    scrolled = std::max(scrolled, child->ScrollMax.y);
+                                }
+                            }
+                            workspace.Draw();
+                        });
+                        CHECK_MSG(scrolled > 0.0f, part + " has nothing to scroll");
+                        frames.Frames(workspace, 2);
+                        close(window);
+                        // ∑ a mouse wheel that still turns when its window closes scrolls it on, for up to 0.7 s
+                        for (ImGuiWindow* child : ImGui::GetCurrentContext()->Windows)
+                        {
+                            if (child->RootWindow == window)
+                            {
+                                ImGui::SetScrollX(child, child->ScrollMax.x);
+                                ImGui::SetScrollY(child, child->ScrollMax.y);
+                            }
+                        }
+                        CHECK_MSG(ShownWindows(part).empty(), part + " did not close in round " + std::to_string(round));
+                        const int known = ImGui::GetCurrentContext()->Windows.Size;
+                        if (round == 0)
+                            first = known;
+                        else if (round == 5)
+                            CHECK_MSG(known == first, "Dear ImGui knows " + std::to_string(known) + " windows after " + part + " was opened 6 times, " + std::to_string(first) + " after the first");
+                    }
+                };
+            Table::StructDefinition& rows = engine.Structures().Add("Rows");
+            for (int i = 0; i < 400; ++i)
+            {
+                Table::StructField field;
+                field.Offset = i * 4;
+                field.Name = "f" + std::to_string(i);
+                rows.Fields.push_back(field);
+            }
+            workspace.OpenShortcuts();
+            frames.Frames(workspace, 4);
+            CHECK_EQ(ShownWindows("###shortcuts").size(), 1u);
+            for (const bool lowPane : { false, true })
+            {
+                check("Structure Dissect", lowPane, [&] { workspace.OpenStructure(0x10000, "Rows"); });
+                check("###script", lowPane, [&] { workspace.OpenScript(lines); });
+            }
+
+            workspace.OpenStructure(0);
+            workspace.OpenStructure(0, {}, true);
+            workspace.OpenScript(lines);
+            workspace.OpenScript(lines);
+            frames.Frames(workspace, 4);
+            for (const char* part : { "Structure Dissect", "###script" })
+            {
+                const std::vector<ImGuiWindow*> two = ShownWindows(part);
+                CHECK_MSG(two.size() == 2, std::string("two of ") + part + " open at once show " + std::to_string(two.size()) + " windows");
+                if (two.size() != 2)
+                    continue;
+                close(std::string(two[0]->Name).ends_with("1") ? two[0] : two[1]);
+                CHECK_EQ(ShownWindows(part).size(), 1u);
+                if (part[0] == '#')
+                    workspace.OpenScript(lines);
+                else
+                    workspace.OpenStructure(0, {}, true);
+                frames.Frames(workspace, 4);
+                CHECK_MSG(ShownWindows(part).size() == 2, std::string("a new ") + part + " after the first of two was closed took the other one's ID");
+            }
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1253,6 +1404,7 @@ namespace Manifold::Tests
             DissectEditsOffsetInto();
             HoneypotEdits();
             QuitResumesPausedProcess(target);
+            ReopenedWindowsKeepTheirIds();
             return Totals().Failures - before;
         }
     }

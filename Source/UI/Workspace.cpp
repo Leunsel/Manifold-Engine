@@ -94,6 +94,32 @@ namespace Manifold::UI
         {
             windows.erase(std::remove_if(windows.begin(), windows.end(), [](const std::unique_ptr<T>& window) { return window->Closed(); }), windows.end());
         }
+
+        // ∑ Dear ImGui frees no window it has seen, so a new window takes the lowest number no open one has at the end of
+        //   its ID, as the memory viewers do; a new number each time cost 3 to 4 KB per opening.
+        template <class T>
+        int FreeNumber(const std::vector<std::unique_ptr<T>>& windows)
+        {
+            const auto numberOf = [](const std::string& id) { return std::atoi(id.c_str() + id.find_last_not_of("0123456789") + 1); };
+            int number = 1;
+            while (std::any_of(windows.begin(), windows.end(), [&](const auto& window) { return numberOf(window->WindowId()) == number; }))
+                ++number;
+            return number;
+        }
+
+        // ∑ Dear ImGui still holds where the last window of that ID was scrolled to, and where a wheel that turned on after
+        //   it closed wants it.
+        void StartAtTop(const std::string& windowId)
+        {
+            for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            {
+                const std::string_view name(window->Name);
+                if (!name.ends_with(windowId) && name.find(windowId + "/") == std::string_view::npos)
+                    continue;
+                ImGui::SetScrollX(window, 0.0f);
+                ImGui::SetScrollY(window, 0.0f);
+            }
+        }
     }
 
     std::string NextWindowTitle(const char* base, int number)
@@ -602,8 +628,9 @@ namespace Manifold::UI
             target = m_structures.back().get();
         if (!target)
         {
-            m_structures.push_back(std::make_unique<StructureWindow>(*this, m_nextWindow++));
+            m_structures.push_back(std::make_unique<StructureWindow>(*this, FreeNumber(m_structures)));
             target = m_structures.back().get();
+            StartAtTop(target->WindowId());
         }
         target->Show(address, structure);
     }
@@ -661,7 +688,8 @@ namespace Manifold::UI
                 }
             }
         }
-        m_scripts.push_back(std::make_unique<ScriptWindow>(*this, m_nextWindow++, std::move(script), recordId, lua));
+        m_scripts.push_back(std::make_unique<ScriptWindow>(*this, FreeNumber(m_scripts), std::move(script), recordId, lua));
+        StartAtTop(m_scripts.back()->WindowId());
     }
 
     ScriptWindow* Workspace::ScriptFile(const std::filesystem::path& path)
@@ -687,8 +715,9 @@ namespace Manifold::UI
                 return nullptr;
             std::stringstream content;
             content << file.rdbuf();
-            m_scripts.push_back(std::make_unique<ScriptWindow>(*this, m_nextWindow++, content.str(), kNoRecord, true));
+            m_scripts.push_back(std::make_unique<ScriptWindow>(*this, FreeNumber(m_scripts), content.str(), kNoRecord, true));
             window = m_scripts.back().get();
+            StartAtTop(window->WindowId());
             window->SetFile(path);
         }
         window->Focus();
