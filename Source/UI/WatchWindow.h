@@ -11,10 +11,11 @@ namespace Manifold::UI
     class WatchWindow : public ToolWindow
     {
     public:
-        WatchWindow(Workspace& workspace, int watchId, Debug::WatchKind kind, std::uint64_t address, int size);
+        WatchWindow(Workspace& workspace, int number, int watchId, Debug::WatchKind kind, std::uint64_t address, int size);
         ~WatchWindow() override;
         void Draw() override;
         bool Closed() const override { return !m_open; }
+        std::string WindowId() const { return m_title.substr(m_title.rfind("###")); }
         // Re-registers this watch on the debugger's current backend (used after a
         // backend switch, e.g. moving to the in-process debugger for hidden threads).
         void Rearm();

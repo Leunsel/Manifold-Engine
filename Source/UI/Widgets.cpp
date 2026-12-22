@@ -1280,6 +1280,49 @@ namespace Manifold::UI
         Layout::Text(text, style);
     }
 
+    // ∑ Dear ImGui still holds where the last window of that ID was scrolled to, and where a wheel that turned on after
+    //   it closed wants it.
+    void StartAtTop(const std::string& windowId)
+    {
+        for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+        {
+            const std::string_view name(window->Name);
+            if (!name.ends_with(windowId) && name.find(windowId + "/") == std::string_view::npos)
+                continue;
+            ImGui::SetScrollX(window, 0.0f);
+            ImGui::SetScrollY(window, 0.0f);
+        }
+    }
+
+    // ∑ Dear ImGui frees no window it has seen: about 1.3 KB for each, for ever, if every notice brings its own number.
+    std::string ReusedWindowId(const char* kind, int id)
+    {
+        struct Holder
+        {
+            int Id = 0;
+            int Frame = 0;
+        };
+        static std::map<std::string, std::vector<Holder>> kinds;
+        std::vector<Holder>& holders = kinds[kind];
+        const int frame = ImGui::GetFrameCount();
+        auto holder = std::find_if(holders.begin(), holders.end(), [&](const Holder& known) { return known.Id == id; });
+        const bool given = holder == holders.end();
+        // ∑ For three frames Dear ImGui still hands what was typed in an edit that is gone to the next one of its ID.
+        if (given)
+            holder = std::find_if(holders.begin(), holders.end(), [&](const Holder& known) { return known.Frame > frame || known.Frame <= frame - 4; });
+        if (holder == holders.end())
+            holder = holders.insert(holders.end(), Holder{});
+        *holder = { id, frame };
+        const std::string windowId = kind + std::to_string(holder - holders.begin() + 1);
+        if (!given)
+            return windowId;
+        StartAtTop(windowId);
+        // Hidden for a frame like a new window, or it shows in its last size.
+        if (ImGuiWindow* window = ImGui::FindWindowByName(windowId.c_str()); window && (window->Flags & ImGuiWindowFlags_AlwaysAutoResize))
+            window->HiddenFramesCannotSkipItems = 2;
+        return windowId;
+    }
+
     bool KeepOutOfCentralDock(const char* title)
     {
         ImGuiID dockId = 0;

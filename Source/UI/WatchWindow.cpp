@@ -10,12 +10,12 @@
 
 namespace Manifold::UI
 {
-    WatchWindow::WatchWindow(Workspace& workspace, int watchId, Debug::WatchKind kind, std::uint64_t address, int size)
+    WatchWindow::WatchWindow(Workspace& workspace, int number, int watchId, Debug::WatchKind kind, std::uint64_t address, int size)
         : m_workspace(workspace), m_engine(workspace.Core()), m_watchId(watchId), m_kind(kind), m_address(address), m_size(size)
     {
         const char* icon = kind == Debug::WatchKind::Writes ? ICON_FA_PEN : kind == Debug::WatchKind::Calls ? ICON_FA_PHONE : kind == Debug::WatchKind::InstructionAccesses ? ICON_FA_LIST_UL : ICON_FA_EYE;
         const char* action = kind == Debug::WatchKind::Writes ? "Writes To" : kind == Debug::WatchKind::Calls ? "Calls" : kind == Debug::WatchKind::InstructionAccesses ? "Addresses This Instruction Accesses" : "Accesses";
-        m_title = std::string(icon) + "  Find Out What " + action + " " + m_engine.Describe(address) + "###watch" + std::to_string(watchId);
+        m_title = std::string(icon) + "  Find Out What " + action + " " + m_engine.Describe(address) + "###watch" + std::to_string(number);
     }
 
     WatchWindow::~WatchWindow()

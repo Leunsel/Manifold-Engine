@@ -391,8 +391,8 @@ namespace Manifold::UI
             return false;
         Lua::UiNode& window = *found;
         const int id = window.Id;
-        const std::string popup = "manifold.ui.modal." + std::to_string(id);
-        const std::string hashed = "###" + popup;
+        const std::string hashed = ReusedWindowId("###manifold.ui.modal.", id);
+        const std::string popup = hashed.substr(3);
         if (!ImGui::IsPopupOpen(hashed.c_str()))
         {
             ImGui::OpenPopup(hashed.c_str());
@@ -1753,7 +1753,7 @@ namespace Manifold::UI
             finish({ path ? Lua::UiValue(*path) : Lua::UiValue(std::monostate{}) });
             return;
         }
-        const std::string id = "manifold.ui.dialog" + std::to_string(dialog.Id);
+        const std::string id = ReusedWindowId("###manifold.ui.dialog", dialog.Id).substr(3);
         if (m_openDialog != dialog.Id)
         {
             m_openDialog = dialog.Id;
@@ -1777,7 +1777,12 @@ namespace Manifold::UI
         if (dialog.Kind == Lua::UiDialogKind::Input)
         {
             if (ImGui::IsWindowAppearing())
+            {
+                ImGuiInputTextState& last = ImGui::GetCurrentContext()->InputTextState;
+                if (last.ID == ImGui::GetID("##value"))
+                    last.ID = 0; // or undo brings back what was typed in the last dialog
                 ImGui::SetKeyboardFocusHere();
+            }
             ImGui::SetNextItemWidth(-FLT_MIN);
             InputText("##value", m_dialogText);
         }

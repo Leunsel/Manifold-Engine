@@ -106,20 +106,6 @@ namespace Manifold::UI
                 ++number;
             return number;
         }
-
-        // ∑ Dear ImGui still holds where the last window of that ID was scrolled to, and where a wheel that turned on after
-        //   it closed wants it.
-        void StartAtTop(const std::string& windowId)
-        {
-            for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
-            {
-                const std::string_view name(window->Name);
-                if (!name.ends_with(windowId) && name.find(windowId + "/") == std::string_view::npos)
-                    continue;
-                ImGui::SetScrollX(window, 0.0f);
-                ImGui::SetScrollY(window, 0.0f);
-            }
-        }
     }
 
     std::string NextWindowTitle(const char* base, int number)
@@ -1027,7 +1013,8 @@ namespace Manifold::UI
 
     void Workspace::OpenTrace(std::uint64_t address, unsigned int viewport)
     {
-        auto window = std::make_unique<TraceWindow>(*this, m_nextTrace++);
+        auto window = std::make_unique<TraceWindow>(*this, FreeNumber(m_traces));
+        StartAtTop(window->WindowId());
         window->Start(address, viewport);
         m_traces.push_back(std::move(window));
     }
@@ -1105,7 +1092,8 @@ namespace Manifold::UI
             Report(status);
             return;
         }
-        m_watches.push_back(std::make_unique<WatchWindow>(*this, id, kind, address, size));
+        m_watches.push_back(std::make_unique<WatchWindow>(*this, FreeNumber(m_watches), id, kind, address, size));
+        StartAtTop(m_watches.back()->WindowId());
     }
 
     void Workspace::UseVehForWatches()
@@ -1731,7 +1719,7 @@ namespace Manifold::UI
         for (auto it = notices.rbegin(); it != notices.rend(); ++it)
         {
             const Notice& notice = *it;
-            const std::string id = "##notice" + std::to_string(notice.Id);
+            const std::string id = ReusedWindowId("##notice", notice.Id);
             const float age = static_cast<float>(now - notice.At);
             const float alpha = !notice.Sticky && age > kNoticeSeconds - 0.6 ? std::max(0.0f, static_cast<float>((kNoticeSeconds - age) / 0.6)) : 1.0f;
             ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + viewport->Size.x - Px(20.0f), y), ImGuiCond_Always, ImVec2(1.0f, 1.0f));

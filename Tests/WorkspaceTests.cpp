@@ -6,6 +6,7 @@
 #include "Core/Paths.h"
 #include "Core/Text.h"
 #include "Layout/Layout.h"
+#include "Lua/LuaEngine.h"
 #include "Generated/IconsFontAwesome5.h"
 #include "Target/Process.h"
 #include "UI/UpdateDialog.h"
@@ -16,6 +17,8 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -1387,6 +1390,211 @@ namespace Manifold::Tests
             }
         }
 
+        // N90: a window Dear ImGui has seen is never freed, so whatever opens again and again must come back under an ID it knows.
+        void ClosedWindowsLeaveNoneBehind(const std::filesystem::path& targetPath)
+        {
+            Settings settings;
+            settings.UseInProcessDebugger = true;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            frames.Frames(workspace, 5);
+            const auto lua = [&](const char* text)
+                {
+                    const Status status = engine.Lua().Run(text, "n90");
+                    CHECK_MSG(status.Ok(), "the script failed: " + status.Text);
+                };
+            const auto check = [&](const char* what, const std::function<void()>& open, const std::function<void()>& close)
+                {
+                    int first = 0;
+                    std::string known;
+                    for (int round = 0; round < 6; ++round)
+                    {
+                        std::vector<ImGuiWindow*> shown;
+                        for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                        {
+                            if (window->Active)
+                                shown.push_back(window);
+                        }
+                        const std::size_t before = shown.size();
+                        open();
+                        frames.Frames(workspace, 4);
+                        for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                        {
+                            if (!window->Active || std::find(shown.begin(), shown.begin() + before, window) != shown.begin() + before)
+                                continue;
+                            shown.push_back(window);
+                            CHECK_MSG(window->Scroll.y == 0.0f, std::string(what) + " opened scrolled in round " + std::to_string(round) + ": " + window->Name);
+                            ImGui::SetScrollY(window, window->ScrollMax.y);
+                        }
+                        CHECK_MSG(shown.size() > before, std::string(what) + " did not open in round " + std::to_string(round));
+                        frames.Frames(workspace, 2);
+                        close();
+                        frames.Frames(workspace, 4);
+                        const int count = ImGui::GetCurrentContext()->Windows.Size;
+                        known += " " + std::to_string(count);
+                        if (round == 1)
+                            first = count;
+                        else if (round == 5)
+                            CHECK_MSG(count == first, std::string("Dear ImGui knows more windows each time ") + what + " opens:" + known);
+                    }
+                };
+            const auto closeShown = [&](const char* part)
+                {
+                    frames.Key(workspace, ImGuiKey_Escape);
+                    for (ImGuiWindow* window : ShownWindows(part))
+                    {
+                        frames.Frame([&] {
+                            ImGui::FocusWindow(window);
+                            ImGui::ActivateItemByID(window->GetID("#CLOSE"));
+                            workspace.Draw();
+                        });
+                    }
+                    frames.Frames(workspace, 3);
+                    CHECK_MSG(ShownWindows(part).empty(), std::string(part) + " did not close");
+                };
+
+            int notice = 0;
+            check("a notice", [&] { notice = engine.Notifications().Show(LogLevel::Info, "notice", engine.Now(), -1.0, true); },
+                [&] { engine.Notifications().Expire(notice, engine.Now() - 3600.0); });
+            for (const char* text : { "a notice that says a lot more than the next one does", "short" })
+            {
+                notice = engine.Notifications().Show(LogLevel::Info, text, engine.Now(), -1.0, true);
+                float first = 0.0f;
+                for (int frame = 0; frame < 5; ++frame)
+                {
+                    frames.Frames(workspace, 1);
+                    for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                    {
+                        if (!window->Active || std::string(window->Name).find("##notice") == std::string::npos)
+                            continue;
+                        if (first == 0.0f && !window->Hidden)
+                            first = window->Size.x;
+                        CHECK_MSG(window->Hidden || window->Size.x == first, Format("the notice \"%s\" is drawn %.0f wide first and %.0f in frame %d", text, first, window->Size.x, frame));
+                    }
+                }
+                engine.Notifications().Expire(notice, engine.Now() - 3600.0);
+                frames.Frames(workspace, 4);
+            }
+            for (int i = 0; i < 3; ++i)
+                engine.Notifications().Show(LogLevel::Info, "at once " + std::to_string(i), engine.Now(), -1.0, false);
+            frames.Frames(workspace, 3);
+            CHECK_EQ(ShownWindows("##notice").size(), 3u);
+
+            std::atomic<bool> done = false;
+            int work = 0;
+            check("a work toast", [&] {
+                    done = false;
+                    WorkOptions options;
+                    options.Title = "Busy";
+                    work = engine.Work().Start(options, [&](WorkProgress&) -> BackgroundWork::Finish {
+                        while (!done)
+                            ::Sleep(5);
+                        return {};
+                    });
+                    ::Sleep(400);
+                }, [&] {
+                    done = true;
+                    engine.Work().Complete(work);
+                });
+
+            for (const bool second : { false, true })
+            {
+                lua("answer = nil manifold.ui.dialog.input('q', { onClose = function(text) answer = text or 'cancelled' end })");
+                frames.Frames(workspace, 5);
+                if (!second)
+                {
+                    ImGui::GetIO().AddInputCharactersUTF8("typed");
+                    frames.Frames(workspace, 3);
+                    for (int i = 0; i < 5; ++i)
+                        frames.Key(workspace, ImGuiKey_Backspace);
+                }
+                else
+                {
+                    ImGuiIO& io = ImGui::GetIO();
+                    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+                    for (int i = 0; i < 3; ++i)
+                        frames.Key(workspace, ImGuiKey_Z);
+                    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+                    frames.Frames(workspace, 2);
+                }
+                frames.Key(workspace, ImGuiKey_Enter);
+                engine.Lua().Tick(engine.Now());
+                frames.Frames(workspace, 4);
+                lua("assert(answer == '', 'the dialog answered ' .. tostring(answer))");
+            }
+
+            // 2 comes first: it needs the longest wait, and once there is a second number, the next dialog gets that one.
+            for (const int gap : { 2, 1, 3, 4, 0 })
+            {
+                lua("first = manifold.ui.dialog.input('q', { onClose = function() end })");
+                frames.Frames(workspace, 5);
+                ImGui::GetIO().AddInputCharactersUTF8("typed");
+                frames.Frames(workspace, 3);
+                lua("first.close()");
+                frames.Frames(workspace, gap);
+                lua("answer = nil manifold.ui.dialog.input('q', { onClose = function(text) answer = text or 'cancelled' end })");
+                frames.Frames(workspace, 5);
+                frames.Key(workspace, ImGuiKey_Enter);
+                engine.Lua().Tick(engine.Now());
+                frames.Frames(workspace, 4);
+                lua(Format("assert(answer == '', 'opened %d frames later, a dialog answered ' .. tostring(answer))", gap).c_str());
+            }
+
+            check("a manifold.ui dialog", [&] { lua("n90 = manifold.ui.dialog.confirm('x')"); }, [&] { frames.Key(workspace, ImGuiKey_Escape); });
+
+            check("a modal manifold.ui window", [&] { lua("n90 = manifold.ui.window.create('n90', { modal = true, width = 300, height = 200 }) for i = 1, 40 do n90.add('text', { text = 'x' }) end"); },
+                [&] { lua("n90.remove() n90 = nil"); });
+
+            std::wstring command = L"\"" + targetPath.wstring() + L"\"";
+            STARTUPINFOW startup{ sizeof(startup) };
+            PROCESS_INFORMATION target{};
+            if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &target))
+            {
+                Skip("the test target could not be started");
+                return;
+            }
+            bool opened = false;
+            for (int attempt = 0; attempt < 40 && !opened; ++attempt)
+            {
+                ::Sleep(100);
+                opened = engine.OpenProcess(MakeProcessId(target.dwProcessId)).Ok();
+            }
+            CHECK_MSG(opened && engine.EnsureDebugger().Ok(), "the in-process debugger did not attach to the test target");
+            if (opened)
+            {
+                // Both open without a line to scroll, so this looks at where a closed one was still to be scrolled to.
+                const auto atTop = [&](const char* id, const std::function<void()>& open)
+                    {
+                        ImGuiWindow* window = ImGui::FindWindowByName(id);
+                        if (window)
+                            ImGui::SetScrollY(window, 40.0f);
+                        open();
+                        CHECK_MSG(!window || window->ScrollTarget.y == 0.0f, std::string(id) + " opens where the last one was scrolled to");
+                    };
+                const std::uint64_t code = engine.Process()->MainModule().value_or(Target::ModuleInfo{}).Base + 0x1000;
+                check("a trace window", [&] {
+                        atTop("###trace1", [&] { workspace.OpenTrace(code); });
+                        frames.Frames(workspace, 3);
+                        // Tab reaches the dialog's fields, then its Trace button, which Space presses
+                        for (int tab = 0; tab < 12 && ShownWindows("###trace").empty(); ++tab)
+                        {
+                            frames.Key(workspace, ImGuiKey_Tab);
+                            frames.Key(workspace, ImGuiKey_Space);
+                        }
+                        frames.Frames(workspace, 3);
+                        CHECK_MSG(ShownWindows("###trace").size() == 1, "the trace did not start");
+                    }, [&] { closeShown("###trace"); });
+                check("a watch window", [&] { atTop("###watch1", [&] { workspace.StartWatch(Debug::WatchKind::Writes, 0x10000, 4); }); }, [&] { closeShown("###watch"); });
+            }
+            engine.Debugger().Detach();
+            ::TerminateProcess(target.hProcess, 0);
+            ::WaitForSingleObject(target.hProcess, 3000);
+            ::CloseHandle(target.hProcess);
+            ::CloseHandle(target.hThread);
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1405,6 +1613,7 @@ namespace Manifold::Tests
             HoneypotEdits();
             QuitResumesPausedProcess(target);
             ReopenedWindowsKeepTheirIds();
+            ClosedWindowsLeaveNoneBehind(target);
             return Totals().Failures - before;
         }
     }

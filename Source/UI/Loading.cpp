@@ -239,7 +239,7 @@ namespace Manifold::UI
             if (info.Seconds < kToastDelaySeconds || Claimed(info.Id))
                 continue;
             const float alpha = static_cast<float>(std::clamp((info.Seconds - kToastDelaySeconds) / kToastFadeSeconds, 0.0, 1.0));
-            const std::string id = "##work" + std::to_string(info.Id);
+            const std::string id = ReusedWindowId("##work", info.Id);
             ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + viewport->Size.x - Px(20.0f), y), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
             ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Always);
             ImGui::SetNextWindowBgAlpha(0.97f * alpha);

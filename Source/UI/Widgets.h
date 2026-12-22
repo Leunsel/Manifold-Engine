@@ -92,6 +92,10 @@ namespace Manifold::UI
     bool TriStateCheckbox(const char* label, int& state);
 
     bool KeepOutOfCentralDock(const char* title);
+    void StartAtTop(const std::string& windowId);
+    // The ID of a window for something that comes and goes, such as a notice: kind and the lowest free number. It stays id's
+    // while it is asked for in every frame, and after that until something else needs a number.
+    std::string ReusedWindowId(const char* kind, int id);
     float CheckboxWidth(const char* label);
     float SmallButtonWidth(const char* label);
     bool FlowNext(float width, float indent = -1.0f);

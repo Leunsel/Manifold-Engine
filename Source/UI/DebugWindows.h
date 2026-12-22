@@ -84,6 +84,7 @@ namespace Manifold::UI
         ~TraceWindow() override;
         void Draw() override;
         int Number() const { return m_number; }
+        std::string WindowId() const { return "###trace" + std::to_string(m_number); }
         void Start(std::uint64_t address, ImGuiID viewport = 0);
 
     private:

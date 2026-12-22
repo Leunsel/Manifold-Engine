@@ -320,7 +320,6 @@ namespace Manifold::UI
         std::unique_ptr<FlowGraphWindow> m_flowGraph;
         std::unique_ptr<OpcodeWindow> m_opcodes;
         std::vector<std::unique_ptr<TraceWindow>> m_traces;
-        int m_nextTrace = 1;
         MemoryViewer& ActiveMemoryViewer();
         std::uint32_t m_scriptDock = 0;
         int m_scriptDockFrame = -1;
