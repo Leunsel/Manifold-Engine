@@ -1295,7 +1295,7 @@ namespace Manifold::UI
     }
 
     // ∑ Dear ImGui frees no window it has seen: about 1.3 KB for each, for ever, if every notice brings its own number.
-    std::string ReusedWindowId(const char* kind, int id)
+    std::string ReusedWindowId(const char* kind, int id, int spare)
     {
         struct Holder
         {
@@ -1307,10 +1307,16 @@ namespace Manifold::UI
         const int frame = ImGui::GetFrameCount();
         auto holder = std::find_if(holders.begin(), holders.end(), [&](const Holder& known) { return known.Id == id; });
         const bool given = holder == holders.end();
-        // ∑ For three frames Dear ImGui still hands what was typed in an edit that is gone to the next one of its ID.
-        if (given)
-            holder = std::find_if(holders.begin(), holders.end(), [&](const Holder& known) { return known.Frame > frame || known.Frame <= frame - 4; });
-        if (holder == holders.end())
+        for (auto known = holders.begin(); given && known != holders.end(); ++known)
+        {
+            // ∑ For three frames Dear ImGui still hands what was typed in an edit that is gone to the next one of its ID.
+            if (known->Frame <= frame && known->Frame > frame - 4)
+                continue;
+            --spare;
+            if (holder == holders.end() || known->Frame < holder->Frame)
+                holder = known;
+        }
+        if (holder == holders.end() || (given && spare >= 0))
             holder = holders.insert(holders.end(), Holder{});
         *holder = { id, frame };
         const std::string windowId = kind + std::to_string(holder - holders.begin() + 1);
@@ -1320,6 +1326,13 @@ namespace Manifold::UI
         // Hidden for a frame like a new window, or it shows in its last size.
         if (ImGuiWindow* window = ImGui::FindWindowByName(windowId.c_str()); window && (window->Flags & ImGuiWindowFlags_AlwaysAutoResize))
             window->HiddenFramesCannotSkipItems = 2;
+        // A table Dear ImGui does free; kept, its columns would be as wide as the last window's.
+        ImPool<ImGuiTable>& tables = ImGui::GetCurrentContext()->Tables;
+        for (int i = 0; i < tables.GetMapSize(); ++i)
+        {
+            if (ImGuiTable* table = tables.TryGetMapData(i); table && std::string_view(table->OuterWindow->Name).find(windowId + "/") != std::string_view::npos)
+                ImGui::TableRemove(table);
+        }
         return windowId;
     }
 

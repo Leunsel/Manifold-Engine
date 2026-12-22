@@ -1405,11 +1405,12 @@ namespace Manifold::Tests
                     const Status status = engine.Lua().Run(text, "n90");
                     CHECK_MSG(status.Ok(), "the script failed: " + status.Text);
                 };
-            const auto check = [&](const char* what, const std::function<void()>& open, const std::function<void()>& close)
+            // After `settled` rounds nothing new may come.
+            const auto check = [&](const char* what, const std::function<void()>& open, const std::function<void()>& close, int settled = 1)
                 {
                     int first = 0;
                     std::string known;
-                    for (int round = 0; round < 6; ++round)
+                    for (int round = 0; round < settled + 5; ++round)
                     {
                         std::vector<ImGuiWindow*> shown;
                         for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
@@ -1434,9 +1435,9 @@ namespace Manifold::Tests
                         frames.Frames(workspace, 4);
                         const int count = ImGui::GetCurrentContext()->Windows.Size;
                         known += " " + std::to_string(count);
-                        if (round == 1)
+                        if (round == settled)
                             first = count;
-                        else if (round == 5)
+                        else if (round == settled + 4)
                             CHECK_MSG(count == first, std::string("Dear ImGui knows more windows each time ") + what + " opens:" + known);
                     }
                 };
@@ -1498,6 +1499,180 @@ namespace Manifold::Tests
                     done = true;
                     engine.Work().Complete(work);
                 });
+
+            // Text still being typed when its form goes. These are the first forms, and more than are kept unused, so the next
+            // one gets the number of the first.
+            lua("many = {} for i = 1, 9 do local form = createForm(false) many[i] = { form = form, edit = createEdit(form) } form.show() end");
+            frames.Frames(workspace, 4);
+            frames.Frame([&] {
+                ImGui::FocusWindow(ImGui::FindWindowByName("###scriptform1"));
+                workspace.Draw();
+            });
+            frames.Key(workspace, ImGuiKey_Tab);
+            ImGui::GetIO().AddInputCharactersUTF8("typed");
+            frames.Frames(workspace, 3);
+            lua("local text = many[1].edit.Text for _, one in ipairs(many) do one.form.destroy() end assert(text == 'typed', 'nothing was typed: ' .. text)");
+            frames.Frames(workspace, 1);
+            lua("n90 = createForm(false) edit = createEdit(n90) edit.Text = '' n90.show()");
+            frames.Frames(workspace, 2);
+            lua("local text = edit.Text n90.destroy() assert(text == '', 'a new form took over: ' .. text)");
+            frames.Frames(workspace, 4);
+
+            check("a Lua form", [&] {
+                    lua("n90 = createForm(false) rows = (rows or 0) + 3 local first = createListView(n90) for i = 1, rows do first.Items.add().Caption = 'x' end local list = createListBox(n90) for i = 1, 90 do list.Items.add('row ' .. i) end local memo = createMemo(n90) memo.Lines.Text = ('line\\n'):rep(90) "
+                        "local tree = createTreeView(n90) tree.Items.add('node') local view = createListView(n90) view.Columns.add().Caption = 'c' view.Items.add().Caption = 'x' n90.show()");
+                }, [&] { lua("n90.close() n90 = nil"); }, 12);
+
+            // A form that takes the number of a closed one keeps nothing of it, and a hidden form keeps what it had.
+            const auto form = [&](const char* name, const char* widths)
+                {
+                    lua(Format("%s = createForm(false) %s.Caption = '%s' local view = createListView(%s) view.Width = 300 view.Height = 60 view.ViewStyle = vsReport "
+                               "for _, width in ipairs({ %s }) do view.Columns.add().Width = width end for i = 1, 90 do view.Items.add().Caption = 'x' end %s.show()", name, name, name, name, widths, name).c_str());
+                    frames.Frames(workspace, 4);
+                };
+            // Opens forms with open until one gets the window of the form shown last: the one unused for longest is reused first.
+            const auto reopen = [&](const std::string& name, const std::function<void()>& open)
+                {
+                    const std::string last = ShownWindows("###scriptform").front()->Name;
+                    const std::string id = last.substr(last.find("###"));
+                    lua((name + ".destroy()").c_str());
+                    frames.Frames(workspace, 4);
+                    for (int i = 0; i < 30; ++i)
+                    {
+                        open();
+                        ImGuiWindow* window = ImGui::FindWindowByName(id.c_str());
+                        if (window->Active)
+                            return;
+                        lua((name + ".destroy()").c_str());
+                        frames.Frames(workspace, 4);
+                    }
+                    CHECK_MSG(false, "no form got the window of " + last);
+                    open();
+                };
+            const auto columns = [&]
+                {
+                    ImGuiContext& g = *ImGui::GetCurrentContext();
+                    for (int i = 0; i < g.Tables.GetMapSize(); ++i)
+                    {
+                        const ImGuiTable* table = g.Tables.TryGetMapData(i);
+                        if (table && table->LastFrameActive >= g.FrameCount - 1 && std::string(table->OuterWindow->Name).find("###scriptform") != std::string::npos)
+                            return std::pair(table->Columns[0].WidthGiven, table->InnerWindow);
+                    }
+                    return std::pair(0.0f, static_cast<ImGuiWindow*>(nullptr));
+                };
+            const auto dock = [&](ImGuiWindow* window)
+                {
+                    frames.Frame([&] {
+                        const ImGuiID node = ImGui::DockBuilderAddNode(0, ImGuiDockNodeFlags_None);
+                        ImGui::DockBuilderSetNodePos(node, ImVec2(500.0f, 300.0f));
+                        ImGui::DockBuilderSetNodeSize(node, ImVec2(600.0f, 400.0f));
+                        ImGui::DockBuilderDockWindow(window->Name, node);
+                        ImGui::DockBuilderFinish(node);
+                        workspace.Draw();
+                    });
+                    frames.Frames(workspace, 3);
+                };
+            form("formA", "50, 250");
+            const float narrow = columns().first;
+            CHECK_EQ(ShownWindows("###scriptform").size(), 1u);
+            if (ShownWindows("###scriptform").size() != 1 || !columns().second)
+                return;
+            dock(ShownWindows("###scriptform").front());
+            const ImGuiID docked = ShownWindows("###scriptform").front()->DockId;
+            ImGui::SetScrollY(columns().second, 40.0f);
+            frames.Frames(workspace, 2);
+            lua("formA.hide()");
+            frames.Frames(workspace, 4);
+            form("formD", "250, 50");
+            lua("formD.destroy()");
+            frames.Frames(workspace, 4);
+            lua("formA.show()");
+            frames.Frames(workspace, 4);
+            CHECK_MSG(docked != 0, "the form was not docked");
+            CHECK_MSG(columns().second->Scroll.y == 40.0f, Format("a hidden form's list went from 40 to %.0f", columns().second->Scroll.y));
+            dock(ShownWindows("###scriptform").front());
+            reopen("formA", [&] { form("formA", "250, 50, 50"); });
+            CHECK_MSG(ShownWindows("###scriptform").front()->DockId == 0, "a new form opened in the dock of a closed one");
+            CHECK_MSG(narrow > 0.0f && columns().first > narrow * 2.0f, Format("a new form's column is %.0f wide, as wide as a closed form's (%.0f)", columns().first, narrow));
+            CHECK_MSG(columns().second->Scroll.y == 0.0f, "a new form's list opened scrolled");
+            form("formC", "100, 100");
+            CHECK_MSG(ShownWindows("###scriptform").size() == 2, "two forms at once share an ID");
+            lua("formA.destroy() formC.destroy()");
+            frames.Frames(workspace, 4);
+
+            const auto tabIn = [&]
+                {
+                    frames.Frame([&] {
+                        ImGui::FocusWindow(ShownWindows("###scriptform").front());
+                        workspace.Draw();
+                    });
+                    frames.Key(workspace, ImGuiKey_Tab);
+                };
+            // An edit's undo after another one's scroll bar was dragged.
+            lua("formE = createForm(false) editE = createEdit(formE) editE.Text = '' memoE = createMemo(formE) memoE.Top = 40 memoE.Height = 80 memoE.Lines.Text = ('line\\n'):rep(90) formE.show()");
+            frames.Frames(workspace, 4);
+            tabIn();
+            ImGui::GetIO().AddInputCharactersUTF8("typed");
+            frames.Frames(workspace, 3);
+            for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            {
+                if (!window->Active || std::string(window->Name).find("##memo") == std::string::npos)
+                    continue;
+                ImGuiIO& io = ImGui::GetIO();
+                const ImVec2 bar = ImGui::GetWindowScrollbarRect(window, ImGuiAxis_Y).GetCenter();
+                io.AddMousePosEvent(bar.x, bar.y);
+                frames.Frames(workspace, 2);
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+                frames.Frames(workspace, 3);
+                CHECK_MSG(window->Scroll.y > 0.0f, "the memo's scroll bar was not dragged");
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+                frames.Frames(workspace, 2);
+                io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+                break;
+            }
+            frames.Frame([&] {
+                ImGuiWindow* window = ShownWindows("###scriptform").front();
+                ImGui::FocusWindow(window);
+                ImGui::ActivateItemByID(ImGui::GetCurrentContext()->InputTextState.ID);
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 2);
+            frames.Press(workspace, ShownWindows("###scriptform").front()->Name, ImGuiKey_Z, ImGuiMod_Ctrl);
+            lua("assert(editE.Text ~= 'typed', 'the edit lost its undo') formE.destroy()");
+            frames.Frames(workspace, 4);
+
+            // What a closed form was given last: its place, and what was typed and deleted in its edit.
+            lua("formE = createForm(false) editE = createEdit(formE) editE.Text = '' formE.show()");
+            frames.Frames(workspace, 4);
+            tabIn();
+            ImGui::GetIO().AddInputCharactersUTF8("typed");
+            frames.Frames(workspace, 3);
+            lua("assert(editE.Text == 'typed', 'nothing was typed: ' .. editE.Text)");
+            for (int i = 0; i < 5; ++i)
+                frames.Key(workspace, ImGuiKey_Backspace);
+            lua("assert(editE.Text == '', 'not deleted: ' .. editE.Text)");
+            frames.Press(workspace, ShownWindows("###scriptform").front()->Name, ImGuiKey_Z, ImGuiMod_Ctrl);
+            lua("assert(editE.Text ~= '', 'undo does nothing in this test')");
+            for (int i = 0; i < 5; ++i)
+                frames.Key(workspace, ImGuiKey_Backspace);
+            frames.Frame([&] {
+                ImGui::SetWindowPos(ShownWindows("###scriptform").front(), ImVec2(20.0f, 30.0f));
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 2);
+            reopen("formE", [&] {
+                lua("formE = createForm(false) editE = createEdit(formE) editE.Text = '' formE.show()");
+                frames.Frames(workspace, 1);
+                lua("firstLeft = formE.Left");
+                frames.Frames(workspace, 3);
+            });
+            lua("assert(firstLeft == formE.Left, 'a new form was at ' .. firstLeft .. ' first, then at ' .. formE.Left)");
+            tabIn();
+            for (int i = 0; i < 3; ++i)
+                frames.Press(workspace, ShownWindows("###scriptform").front()->Name, ImGuiKey_Z, ImGuiMod_Ctrl);
+            lua("assert(editE.Text == '', 'undo in a new form brought back: ' .. editE.Text)");
+            lua("formE.destroy()");
+            frames.Frames(workspace, 4);
 
             for (const bool second : { false, true })
             {

@@ -93,9 +93,10 @@ namespace Manifold::UI
 
     bool KeepOutOfCentralDock(const char* title);
     void StartAtTop(const std::string& windowId);
-    // The ID of a window for something that comes and goes, such as a notice: kind and the lowest free number. It stays id's
-    // while it is asked for in every frame, and after that until something else needs a number.
-    std::string ReusedWindowId(const char* kind, int id);
+    // The ID of a window for something that comes and goes, such as a notice: kind and a number. The number stays id's while
+    // it is asked for in every frame, and after that until something else needs one and more than `spare` are unused: the one
+    // unused for longest goes first. So with a few to spare, what is only hidden finds its window as it left it.
+    std::string ReusedWindowId(const char* kind, int id, int spare = 0);
     float CheckboxWidth(const char* label);
     float SmallButtonWidth(const char* label);
     bool FlowNext(float width, float indent = -1.0f);

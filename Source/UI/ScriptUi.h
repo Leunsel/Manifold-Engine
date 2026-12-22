@@ -108,6 +108,8 @@ namespace Manifold::UI
         std::set<ImGuiID> m_surfaces;
         ImGuiID m_background = 0;
         FormState* m_state = nullptr;
+        int m_form = 0;
+        int m_edited = 0; // the edit last typed in
         float m_scale = 1.0f;
         bool m_cards = true;
         bool m_appLook = true;

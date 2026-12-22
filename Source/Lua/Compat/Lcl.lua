@@ -1875,13 +1875,19 @@ Impl.memoryview = {
 
 local uids = setmetatable({}, { __mode = "v" })
 local nextUid = 0
+-- Rows and tree nodes count apart: a form made anew gives its controls the same numbers after its own, however many rows it has.
+local nextRow = 1 << 30
 
-local function uidOf(obj)
+local function uidOf(obj, row)
   local d = D[obj]
   if not d.uid then
-    nextUid = nextUid + 1
-    d.uid = nextUid
-    uids[nextUid] = obj
+    if row then
+      nextRow = nextRow + 1
+    else
+      nextUid = nextUid + 1
+    end
+    d.uid = row and nextRow or nextUid
+    uids[d.uid] = obj
   end
   return d.uid
 end
@@ -2694,7 +2700,7 @@ local function nodeEntries(list)
     local nd = D[node]
     if nd then
       out[#out + 1] = {
-        id = uidOf(node),
+        id = uidOf(node, true),
         text = tostring(nd.props.text or ""),
         expanded = nd.props.expanded == true,
         haschildren = nd.props.haschildren == true,
@@ -2816,7 +2822,7 @@ local function controlEntry(control, form)
     entry.rows = {}
     for i, item in ipairs(D[control.Items].items) do
       local ip = D[item].props
-      entry.rows[i] = { id = uidOf(item), text = tostring(ip.caption or ""), sub = stringItems(ip.subitems), checked = ip.checked == true }
+      entry.rows[i] = { id = uidOf(item, true), text = tostring(ip.caption or ""), sub = stringItems(ip.subitems), checked = ip.checked == true }
     end
   else
     entry.text = plainCaption(controlText(control, d))

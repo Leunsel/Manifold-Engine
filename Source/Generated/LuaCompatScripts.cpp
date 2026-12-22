@@ -3222,13 +3222,19 @@ Impl.memoryview = {
 
 local uids = setmetatable({}, { __mode = "v" })
 local nextUid = 0
+-- Rows and tree nodes count apart: a form made anew gives its controls the same numbers after its own, however many rows it has.
+local nextRow = 1 << 30
 
-local function uidOf(obj)
+local function uidOf(obj, row)
   local d = D[obj]
   if not d.uid then
-    nextUid = nextUid + 1
-    d.uid = nextUid
-    uids[nextUid] = obj
+    if row then
+      nextRow = nextRow + 1
+    else
+      nextUid = nextUid + 1
+    end
+    d.uid = row and nextRow or nextUid
+    uids[d.uid] = obj
   end
   return d.uid
 end
@@ -3548,15 +3554,15 @@ local function autoSizeOf(control, d)
     local _, h = measure(control, "Xg")
     return nil, h + 8
   end
-  return nil, nil
+)MLUA"),
+            std::string_view(R"MLUA(  return nil, nil
 end
 
 local function insertBefore(c1, c2, align)
   local p1, p2 = D[c1].props, D[c2].props
   local b1, b2 = D[c1].base or {}, D[c2].base or {}
   if align == 1 then
-)MLUA"),
-            std::string_view(R"MLUA(    return num(p1.top) < num(p2.top) or (num(p1.top) == num(p2.top) and num(b1.top) < num(b2.top))
+    return num(p1.top) < num(p2.top) or (num(p1.top) == num(p2.top) and num(b1.top) < num(b2.top))
   elseif align == 3 then
     return num(p1.left) < num(p2.left) or (num(p1.left) == num(p2.left) and num(b1.left) < num(b2.left))
   elseif align == 2 then
@@ -3927,13 +3933,13 @@ Impl.canvas.draw = function(self, x, y, graphic)
     native(D[self].serial, D[source].serial, num(x), num(y), 0, 0)
   end
 end
-Impl.canvas.stretchdraw = function(self, rect, graphic)
+)MLUA"),
+            std::string_view(R"MLUA(Impl.canvas.stretchdraw = function(self, rect, graphic)
   local native = rawget(_G, "__manifoldCanvasDraw")
   if not native or not isObject(graphic) or type(rect) ~= "table" then
     return
   end
-)MLUA"),
-            std::string_view(R"MLUA(  local source = graphic.Canvas
+  local source = graphic.Canvas
   if source and D[source] then
     local left, top = num(rect.Left or rect[1]), num(rect.Top or rect[2])
     native(D[self].serial, D[source].serial, left, top, num(rect.Right or rect[3]) - left, num(rect.Bottom or rect[4]) - top)
@@ -4043,7 +4049,7 @@ local function nodeEntries(list)
     local nd = D[node]
     if nd then
       out[#out + 1] = {
-        id = uidOf(node),
+        id = uidOf(node, true),
         text = tostring(nd.props.text or ""),
         expanded = nd.props.expanded == true,
         haschildren = nd.props.haschildren == true,
@@ -4165,7 +4171,7 @@ local function controlEntry(control, form)
     entry.rows = {}
     for i, item in ipairs(D[control.Items].items) do
       local ip = D[item].props
-      entry.rows[i] = { id = uidOf(item), text = tostring(ip.caption or ""), sub = stringItems(ip.subitems), checked = ip.checked == true }
+      entry.rows[i] = { id = uidOf(item, true), text = tostring(ip.caption or ""), sub = stringItems(ip.subitems), checked = ip.checked == true }
     end
   else
     entry.text = plainCaption(controlText(control, d))
@@ -4284,15 +4290,15 @@ __manifoldFormFire = function(id, event, a, b, c)
   elseif event == "itemselect" then
     local old = D[control.Items].items[(tonumber(a) or -1) + 1]
     if old then
-      call(p.onselectitem, control, old, false)
+)MLUA"),
+            std::string_view(R"MLUA(      call(p.onselectitem, control, old, false)
     end
     local item = control.Selected
     if item then
       call(p.onselectitem, control, item, true)
       call(p.onchange, control, item, 2)
     end
-)MLUA"),
-            std::string_view(R"MLUA(  elseif event == "itemcheck" then
+  elseif event == "itemcheck" then
     call(p.onitemchecked, control, (live(a)))
   elseif event == "columnclick" then
     call(p.oncolumnclick, control, D[control.Columns].items[(tonumber(a) or -1) + 1])

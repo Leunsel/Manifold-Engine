@@ -363,6 +363,7 @@ namespace Manifold::UI
         Lua::LuaEngine& lua = m_engine.Lua();
         FormState& state = m_formStates[form.Id];
         m_state = &state;
+        m_form = form.Id;
         const ImGuiStyle& style = ImGui::GetStyle();
         const float s = m_scale;
         const float menuHeight = form.Menu ? ImGui::GetFrameHeight() : 0.0f;
@@ -394,7 +395,7 @@ namespace Manifold::UI
         }
         const ImVec2 minimum(std::max(Px(160.0f), static_cast<float>(form.MinWidth) * s), std::max(Px(90.0f), static_cast<float>(form.MinHeight) * s));
         ImGui::SetNextWindowSizeConstraints(minimum, ImVec2(FLT_MAX, FLT_MAX));
-        const std::string label = (form.Caption.empty() ? std::string(" ") : form.Caption) + "###scriptform" + std::to_string(form.Id);
+        const std::string label = (form.Caption.empty() ? std::string(" ") : form.Caption) + ReusedWindowId("###scriptform", form.Id, 8);
         KeepOutOfCentralDock(label.c_str());
         bool open = true;
         ImGui::PushStyleColor(ImGuiCol_WindowBg, form.Color >= 0 ? BgrVec(form.Color) : ManifoldTheme::Page);
@@ -730,7 +731,9 @@ namespace Manifold::UI
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 size(max.x - min.x, max.y - min.y);
         const std::string& kind = control.Kind;
-        ImGui::PushID(control.Id);
+        // ∑ Counted from the form, so a script that makes its form anew gets the same IDs for the lists in it, which are
+        //   windows to Dear ImGui.
+        ImGui::PushID(control.Id - m_form);
         ImGui::PushClipRect(inner.Min, inner.Max, true);
         ImGui::BeginDisabled(!control.Enabled);
         if (!control.Unsupported.empty())
@@ -923,6 +926,11 @@ namespace Manifold::UI
             flags |= ImGuiInputTextFlags_Password;
         if (control.Popup)
             SkipEditMenu();
+        // ∑ Dear ImGui keeps the undo history of the edit last typed in by its ID, which can be that of a closed form's edit.
+        ImGuiInputTextState& last = ImGui::GetCurrentContext()->InputTextState;
+        const ImGuiID edit = ImGui::GetID(memo ? "##memo" : "##edit");
+        if (m_edited != control.Id && last.ID == edit)
+            last.ID = 0;
         bool changed = false;
         if (memo)
         {
@@ -934,6 +942,8 @@ namespace Manifold::UI
             changed = control.Hint.empty() ? InputText("##edit", state.Text, flags) : InputTextWithHint("##edit", control.Hint.c_str(), state.Text, flags);
         }
         state.Editing = ImGui::IsItemActive();
+        if (last.ID == edit)
+            m_edited = control.Id;
         ImGui::PopStyleColor(colors);
         ImGui::PopStyleVar(3);
         ImGui::PopFont();
