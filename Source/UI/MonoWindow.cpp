@@ -171,8 +171,12 @@ namespace Manifold::UI
             return;
         m_unityGeneration = unity.Generation();
         m_status = unity.State();
+        const std::pair<std::uint64_t, std::uint64_t> last(m_tree.Generation, m_search.Generation);
         m_tree = unity.Tree();
         m_search = unity.SearchResult();
+        // A new search drops what waits to be read, so that is asked for again.
+        if (last != std::pair<std::uint64_t, std::uint64_t>(m_tree.Generation, m_search.Generation))
+            m_asked.clear();
         std::map<int, Target::UnityInspection> snapshots;
         for (const InspectorTab& tab : m_tabs)
         {
@@ -589,10 +593,15 @@ namespace Manifold::UI
             if (scene.DontDestroy)
                 ItemTooltip("Objects kept across scene loads. Unity does not list this scene; the first look moves an empty GameObject there, "
                             "reads its scene and destroys it again in the same frame.");
+            if (!open)
+                m_asked.erase(-1 - s);
             if (open)
             {
-                if (!scene.RootsLoaded && !scene.Loading)
+                if (AskFor(-1 - s, scene.RootsLoaded, scene.Loading))
+                {
                     unity.ExpandScene(s);
+                    m_tree.Scenes[static_cast<std::size_t>(s)].Loading = true;
+                }
                 if (scene.Loading && scene.Roots.empty())
                 {
                     Spinner(ImGui::GetTextLineHeight(), ManifoldTheme::Accent);
@@ -608,6 +617,15 @@ namespace Manifold::UI
             ImGui::PopID();
         }
         ImGui::EndChild();
+    }
+
+    // An open entry is asked for once by itself. When that failed, or the user stopped it, it waits for the user: a paused game
+    // would fail again on every frame.
+    bool MonoWindow::AskFor(int entry, bool read, bool loading)
+    {
+        if (read || loading)
+            return false;
+        return m_asked.insert(entry).second || ImGui::TextLink("Not read. Read Again");
     }
 
     void MonoWindow::SceneNode(Target::UnityExplorer& unity, int index)
@@ -651,10 +669,15 @@ namespace Manifold::UI
             AddressMenuItems(m_workspace, node.Object, ShowHex | DissectHere | CopyAddress, 8);
             ImGui::EndPopup();
         }
+        if (!open)
+            m_asked.erase(index);
         if (open && node.ChildCount > 0)
         {
-            if (!node.ChildrenLoaded && !node.Loading)
+            if (AskFor(index, node.ChildrenLoaded, node.Loading))
+            {
                 unity.ExpandNode(index);
+                m_tree.Nodes[static_cast<std::size_t>(index)].Loading = true;
+            }
             if (node.Loading && node.Children.empty())
             {
                 Spinner(ImGui::GetTextLineHeight(), ManifoldTheme::Accent);

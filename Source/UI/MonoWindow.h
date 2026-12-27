@@ -56,6 +56,7 @@ namespace Manifold::UI
         void StatusLine();
         void ScenesTab(Target::UnityExplorer& unity);
         void SceneNode(Target::UnityExplorer& unity, int node);
+        bool AskFor(int entry, bool read, bool loading);
         void ObjectsTab(Target::UnityExplorer& unity);
         void ClassesTab();
         void ClassPane();
@@ -115,6 +116,7 @@ namespace Manifold::UI
         Target::UnityTree m_tree;
         Target::UnitySearchResult m_search;
         std::map<int, Target::UnityInspection> m_inspections;
+        std::set<int> m_asked;             // open nodes, and scenes as -1 - index, that were asked for by themselves
         std::string m_treeFilter;
         std::uint64_t m_selectedObject = 0;
         std::string m_searchClass;

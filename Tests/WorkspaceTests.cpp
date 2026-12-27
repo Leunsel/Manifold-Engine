@@ -2036,22 +2036,36 @@ namespace Manifold::Tests
 
             Target::UnityExplorer& Unity() { return App.Mono().Unity(); }
 
+            // Until everything asked of the explorer so far is done, however late its thread starts.
+            void Settle()
+            {
+                CHECK(Unity().RunForScript("Waiting", [] { return Status::Success(); })->Wait(std::chrono::seconds(20)).Ok());
+            }
+
+            // One frame as text. While ImGui logs, the scenes and their first objects are drawn open.
+            std::string Shot(const std::function<void()>& first = {})
+            {
+                std::string text;
+                Frames.Frame([&] {
+                    ImGui::SetNextWindowSize(ImVec2(1500.0f, 950.0f));
+                    if (first)
+                        first();
+                    ImGui::LogToBuffer();
+                    Window->Draw();
+                    text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                    ImGui::LogFinish();
+                });
+                ::Sleep(20);
+                return text;
+            }
+
             // Draws until the explorer has nothing left to do; what the last frame shows as text.
             std::string Draw(const std::function<void()>& first = {})
             {
                 std::string text;
                 for (int i = 0, idle = 0; i < 400 && idle < 3; ++i)
                 {
-                    Frames.Frame([&] {
-                        ImGui::SetNextWindowSize(ImVec2(1500.0f, 950.0f));
-                        if (first && i == 0)
-                            first();
-                        ImGui::LogToBuffer();
-                        Window->Draw();
-                        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-                        ImGui::LogFinish();
-                    });
-                    ::Sleep(20);
+                    text = Shot(i == 0 ? first : std::function<void()>());
                     idle = Unity().State().Busy ? 0 : idle + 1;
                 }
                 return text;
@@ -2088,7 +2102,7 @@ namespace Manifold::Tests
             if (!game.Window)
                 return;
             Target::UnityExplorer& unity = game.Unity();
-            const auto settle = [&](const std::function<void()>& act) { act(); ::Sleep(50); game.Draw(); };
+            const auto settle = [&](const std::function<void()>& act) { act(); game.Settle(); game.Draw(); };
             settle([&] { unity.ReadScenes(); });
             settle([&] { unity.ExpandScene(0); });
             std::uint64_t player = 0;
@@ -2165,7 +2179,7 @@ namespace Manifold::Tests
                     io.AddInputCharacter('!');
                     game.Draw();
                     key(ImGuiKey_Enter);
-                    ::Sleep(50);
+                    game.Settle();
                     game.Draw();
                     const std::string after = inGame();
                     CHECK_MSG(after == before + (refused ? "" : "!"), std::string(what) + ": '!' behind a text of " + std::to_string(before.size()) + " characters left " +
@@ -2185,6 +2199,93 @@ namespace Manifold::Tests
             edit(dots + "...", "a property");
             // the target hands out 1,024 characters of a getter's text, so there is no whole text to start from
             edit("A" + std::string(1500, 'x') + "END", "a property", true);
+        }
+
+        // What a paused game does not answer fails once and then waits for the user, instead of failing again on every frame.
+        void SceneListWaitsAfterAFailure(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--il2cpp --il2cpp-scene");
+            if (!game.Window)
+                return;
+            Target::UnityExplorer& unity = game.Unity();
+            const std::uint64_t paused = game.App.Evaluate(target.stem().string() + ".g_il2cppPaused").value_or(0);
+            const auto pause = [&](std::int32_t on)
+                {
+                    CHECK(game.App.Process()->Write(paused, &on, sizeof(on)).Ok());
+                    ::Sleep(100);
+                };
+            const auto shots = [&](int count)
+                {
+                    std::string text;
+                    for (int i = 0; i < count; ++i)
+                        text = game.Shot();
+                    return text;
+                };
+            const auto failures = []
+                {
+                    int count = 0;
+                    for (const LogEntry& entry : RuntimeLog::Entries())
+                        count += entry.Level == LogLevel::Warning && entry.Message.find("Could not read the") != std::string::npos;
+                    return count;
+                };
+            // the scenes, and the objects of the first one, that are drawn open and not read
+            const auto unread = [&]
+                {
+                    std::string names;
+                    const Target::UnityTree tree = unity.Tree();
+                    for (const Target::UnityScene& scene : tree.Scenes)
+                        names += scene.RootsLoaded ? "" : " " + scene.Name;
+                    for (const Target::UnityNode& node : tree.Nodes)
+                        names += node.Parent >= 0 || node.ChildCount == 0 || node.ChildrenLoaded ? "" : " " + node.Name;
+                    return names;
+                };
+            // Read without the window, then the game stops answering and the window asks for what is open.
+            const auto stall = [&]
+                {
+                    unity.ReadScenes();
+                    game.Settle();
+                    unity.ExpandScene(0);
+                    game.Settle();
+                    pause(1);
+                    shots(20);
+                    CHECK(unity.State().Busy && !unread().empty());
+                };
+
+            stall();
+            unity.Cancel();
+            shots(50);
+            const int before = failures();
+            std::string text = shots(50);
+            CHECK_MSG(failures() == before, "50 frames of a paused game asked and failed " + std::to_string(failures() - before) + " times");
+            CHECK_MSG(text.find("Read Again") != std::string::npos, "nothing offers to read it again");
+            pause(0);
+            // the links are the only items here that show a hand; from below, as what a click reads moves the rest down
+            ImGuiIO& io = ImGui::GetIO();
+            const ImGuiWindow* window = ImGui::FindWindowByName(ICON_FA_DICE_D6 "  Mono / .NET###mono");
+            CHECK(window);
+            for (float y = 940.0f; window && y > 60.0f && !unread().empty(); y -= 6.0f)
+            {
+                io.AddMousePosEvent(window->Pos.x + 90.0f, window->Pos.y + y);
+                shots(2);
+                if (ImGui::GetMouseCursor() != ImGuiMouseCursor_Hand)
+                    continue;
+                for (const bool down : { true, false })
+                {
+                    io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                    game.Shot();
+                }
+                game.Draw();
+            }
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            CHECK_MSG(unread().empty(), "not read after a click on every Read Again:" + unread());
+
+            // A new search drops what waits as Stop does, but the user did not stop it: it is read without a click.
+            stall();
+            unity.Search({ "Game.Health", "", false });
+            pause(0);
+            game.Draw();
+            text = game.Draw();
+            CHECK_MSG(unread().empty() && text.find("Read Again") == std::string::npos, "not read after a search:" + unread());
         }
 
         int RunWorkspaceTests(const std::filesystem::path& target)
@@ -2210,6 +2311,7 @@ namespace Manifold::Tests
             ClosedWindowsLeaveNoneBehind(target);
             InspectorCountsArrayElements(target);
             InspectorEditsTheWholeText(target);
+            SceneListWaitsAfterAFailure(target);
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             return Totals().Failures - before;
         }
