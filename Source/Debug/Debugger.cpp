@@ -1638,11 +1638,6 @@ namespace Manifold::Debug
                 breakpointAddress = at;
                 return DBG_CONTINUE;
             }
-            if (!m_initialBreakSeen)
-            {
-                m_initialBreakSeen = true;
-                return DBG_CONTINUE;
-            }
             std::uint8_t current = 0xCC;
             if (m_process->ReadRaw(at, &current, 1) && current != 0xCC)
             {
@@ -1653,6 +1648,11 @@ namespace Manifold::Debug
                     context.Write();
                 }
                 LOG_DEBUG("Debugger", "Breakpoint at " + Hex(at) + " was already removed; the thread runs on");
+                return DBG_CONTINUE;
+            }
+            if (!m_initialBreakSeen)
+            {
+                m_initialBreakSeen = true;
                 return DBG_CONTINUE;
             }
             if (m_foreignBreakpoints && m_foreignBreakpoints(at))

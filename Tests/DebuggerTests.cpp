@@ -1050,6 +1050,12 @@ namespace Manifold::Tests
                     CHECK(process->CreateThread(code, 0, false).Ok());
                 for (int round = 1; round <= 6; ++round)
                 {
+                    // the last two in a process that lets no debugger break in, so the first break never comes
+                    if (round == 5 && process->Is64Bit())
+                    {
+                        const std::uint8_t ret = 0xC3;
+                        CHECK(process->Write(reinterpret_cast<std::uintptr_t>(::GetProcAddress(::GetModuleHandleW(L"ntdll.dll"), "DbgUiRemoteBreakin")), &ret, 1).Ok());
+                    }
                     const Status attached = engine.EnsureDebugger();
                     CHECK_MSG(attached.Ok(), attached.Text);
                     if (attached && round % 2 == 0)
