@@ -1030,6 +1030,14 @@ namespace Manifold::Tests
             return stopped;
         }
 
+        Debug::BreakInfo Resumed(Engine& engine, Debug::ResumeMode mode)
+        {
+            const std::uint64_t serial = engine.Debugger().Break().Serial;
+            engine.Debugger().Resume(mode);
+            CHECK_MSG(WaitForBreak(engine, serial, 3000), "no stop after a step");
+            return engine.Debugger().Break();
+        }
+
         // Exports of the target, whose name depends on its bitness.
         std::uint64_t InTarget(Engine& engine, const std::string& name)
         {
@@ -1114,6 +1122,69 @@ namespace Manifold::Tests
                 CHECK_MSG(after > before, "the program's own single steps do not arrive after a new attach: " + std::to_string(before) + " -> " + std::to_string(after));
                 engine.Debugger().Detach();
             }, L" --trap-flag");
+    }
+
+    // The trap flag of a step over pushf stays out of the flags it pushes; popf would switch it on in the program.
+    void CheckStepOverPushedFlags(const std::filesystem::path& targetPath)
+    {
+        const auto pushed = [](Engine& engine, const Debug::BreakInfo& at, std::uint64_t expected, const char* what)
+            {
+                const auto flags = engine.Process()->ReadValue<std::uint32_t>(at.Registers.Rsp);
+                CHECK_MSG(at.Address == expected && flags && (*flags & 0x100) == 0, std::string(what) + " ended " + std::to_string(static_cast<std::int64_t>(at.Address - expected)) +
+                    " bytes from where it should, pushed flags " + Hex(flags.value_or(0)));
+            };
+        WithLoop(targetPath, { 0x9C, 0x90, 0x9D, 0xF3, 0x90, 0xEB, 0xF9 }, [&](Engine& engine, std::uint64_t code) // pushf, nop, popf, pause, jmp to the pushf
+            {
+                const std::shared_ptr<Target::Process> process = engine.Process();
+                Debug::Debugger& debugger = engine.Debugger();
+                for (const bool fromBefore : { false, true })
+                {
+                    const std::uint64_t start = fromBefore ? code + 5 : code;
+                    if (!StopAt(engine, start))
+                        return;
+                    CHECK(debugger.RemoveBreakpoint(start).Ok());
+                    if (fromBefore)
+                        CHECK_EQ(Resumed(engine, Debug::ResumeMode::StepInto).Address, code);
+                    pushed(engine, Resumed(engine, Debug::ResumeMode::StepInto), code + 1, fromBefore ? "a second step, over pushf," : "a step over pushf");
+                    debugger.Resume(Debug::ResumeMode::Continue);
+                    Wait(engine, 200);
+                    CHECK_MSG(process->Alive(), "the target ended after a step over pushf");
+                    if (!process->Alive())
+                        return;
+                }
+                // a breakpoint whose condition never holds steps over the pushf by itself
+                CHECK(debugger.SetBreakpoint(code, Debug::BreakpointType::Execute, 1, false, Action(engine, "1 == 2", {}, true)).Ok());
+                Wait(engine, 300);
+                CHECK_MSG(process->Alive(), "the target ended with a breakpoint on pushf that never stops");
+                debugger.RemoveBreakpoint(code);
+                Wait(engine, 100);
+            });
+        // A trap flag the program set itself is its own, and stays in what it pushes.
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC, 0x9C, 0x81, 0x0C, 0x24, 0x00, 0x01, 0x00, 0x00, 0x9D, 0x9C, 0xEB, 0xFE }, [](Engine& engine, std::uint64_t code) // pause, jmp to the pause; pushf, or dword [sp],100, popf, pushf, jmp to itself
+            {
+                const std::uint8_t nops[2] = { 0x90, 0x90 };
+                CHECK(engine.Debugger().SetBreakpoint(code + 0xD, Debug::BreakpointType::Execute, 1, false).Ok() && engine.Process()->Write(code + 2, nops, sizeof(nops)).Ok());
+                CHECK_MSG(WaitForBreak(engine, 0, 3000) && engine.Debugger().Break().Address == code + 0xD, "no stop at the second pushf");
+                const Debug::BreakInfo after = Resumed(engine, Debug::ResumeMode::StepInto);
+                const auto flags = engine.Process()->ReadValue<std::uint32_t>(after.Registers.Rsp);
+                CHECK_MSG(after.Address == code + 0xE && flags && (*flags & 0x100), "the program's own trap flag is gone from what it pushed: " + Hex(flags.value_or(0)));
+                Disasm::RegisterValues registers = after.Registers;
+                registers.Flags &= ~0x100ull; // nobody in the target handles its step
+                engine.Debugger().SetRegisters(registers);
+                engine.Debugger().Resume(Debug::ResumeMode::Continue);
+                Wait(engine, 200);
+            });
+        // Run to Return steps over the pushf of a function, as a breakpoint is at the return address already.
+        WithLoop(targetPath, { 0xE8, 0x04, 0, 0, 0, 0xF3, 0x90, 0xEB, 0xF7, 0x90, 0x9C, 0xE8, 0x02, 0, 0, 0, 0x9D, 0xC3, 0xC3 }, [&](Engine& engine, std::uint64_t code) // call, pause, jmp to the call; nop, pushf, call, popf, ret; ret
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                if (!StopAt(engine, code + 9) || !debugger.SetBreakpoint(code + 5, Debug::BreakpointType::Execute, 1, false).Ok())
+                    return;
+                pushed(engine, Resumed(engine, Debug::ResumeMode::RunToReturn), code + 0x10, "Run to Return over pushf");
+                CHECK(debugger.RemoveBreakpoint(code + 5).Ok() && debugger.RemoveBreakpoint(code + 9).Ok());
+                debugger.Resume(Debug::ResumeMode::Continue);
+                Wait(engine, 200);
+            });
     }
 
     int RunVehHost(const std::vector<std::string>& arguments)

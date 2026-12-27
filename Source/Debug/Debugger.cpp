@@ -401,6 +401,7 @@ namespace Manifold::Debug
         std::uint64_t StepFirst = 0;
         std::uint64_t StepLast = 0;
         bool StepWrites = false;
+        std::uint64_t AfterPushFlags = 0;
         bool Stepping = false;
         bool UntilReturn = false;
         bool ReturnPending = false;
@@ -745,6 +746,8 @@ namespace Manifold::Debug
     void Debugger::PlanStepAccess(ThreadState& thread, const Disasm::RegisterValues& registers)
     {
         thread.StepInstruction = 0;
+        const Disasm::Instruction stepped = DecodeUnpatched(registers.Rip);
+        thread.AfterPushFlags = stepped.Mnemonic.starts_with("pushf") && !(registers.Flags & kTrapFlag) ? stepped.Next() : 0;
         if (!thread.Armed || thread.Hidden)
             return;
         if (std::none_of(m_breakpoints.begin(), m_breakpoints.end(), [](const auto& item) { return item.second.Hardware && item.second.Type != BreakpointType::Execute; }))
@@ -1691,6 +1694,17 @@ namespace Manifold::Debug
                     SystemErrorText(::GetLastError()).c_str()));
                 return DBG_CONTINUE;
             }
+            // ∑ pushf pushed the trap flag of this step too, and popf would switch it on in the process.
+            if (thread.AfterPushFlags && context.Ip() == thread.AfterPushFlags)
+            {
+                std::uint16_t pushed = 0;
+                if (m_process->ReadExact(context.Sp(), &pushed, sizeof(pushed)) && (pushed & kTrapFlag))
+                {
+                    pushed &= static_cast<std::uint16_t>(~kTrapFlag);
+                    m_process->Write(context.Sp(), &pushed, sizeof(pushed));
+                }
+            }
+            thread.AfterPushFlags = 0;
             const std::uint64_t dr6 = thread.Reinsert && m_simulateMissingStepBits ? context.Dr6() & ~0xFull : context.Dr6();
             bool handled = false;
             bool write = false;
@@ -1794,6 +1808,7 @@ namespace Manifold::Debug
                     {
                         const Disasm::Instruction next = m_disassembler->Read(*m_process, context.Ip(), nullptr);
                         thread.ReturnPending = next.Kind == Disasm::Flow::Return;
+                        thread.AfterPushFlags = next.Mnemonic.starts_with("pushf") ? next.Next() : 0;
                         context.SetFlags(context.Flags() | kTrapFlag);
                         write = true;
                     }
@@ -2093,10 +2108,9 @@ namespace Manifold::Debug
                             flags |= kTrapFlag;
                         }
                         if (thread.Reinsert)
-                        {
                             flags |= kTrapFlag;
+                        if (thread.Reinsert || thread.Stepping)
                             PlanStepAccess(thread, context.Values());
-                        }
                         context.SetFlags(flags);
                         context.Write();
                     }

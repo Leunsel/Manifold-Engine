@@ -797,6 +797,7 @@ namespace Manifold::Tests
     }
 
     void CheckDetachAtBreakpoint(const std::filesystem::path& targetPath);
+    void CheckStepOverPushedFlags(const std::filesystem::path& targetPath);
     void CheckMono(Engine& engine);
     void CheckIl2CppTarget(const std::filesystem::path& targetPath);
     void CheckManagedDumperTarget(const std::filesystem::path& targetPath);
@@ -873,6 +874,7 @@ namespace Manifold::Tests
         ::GetExitCodeProcess(target.Info.hProcess, &code);
         CHECK_MSG(code == STILL_ACTIVE, "the 32-bit target ended with " + Hex(code, 8));
         CheckDetachAtBreakpoint(targetPath);
+        CheckStepOverPushedFlags(targetPath);
         CheckManaged32(targetPath);
         return Totals().Failures - before;
     }
