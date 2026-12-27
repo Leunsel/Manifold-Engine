@@ -40,7 +40,7 @@ foreach ($file in $programs)
 
 # autorun\modules as the repository has it; the program creates its other folders on first start
 Copy-Item -Recurse (Join-Path $root 'Autorun') (Join-Path $stage 'autorun')
-# Help > About says the licenses are in the Licenses folder next to the program
+# the same texts as Help > About > Licenses, as files
 Copy-Item -Recurse (Join-Path $root 'Licenses') (Join-Path $stage 'Licenses')
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 

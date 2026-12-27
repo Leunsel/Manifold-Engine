@@ -2590,6 +2590,38 @@ hostileRan = true
             CHECK_MSG(!entry.Name.empty() && !entry.For.empty(), std::string(entry.Name));
     }
 
+    // About > Licenses: every file in Licenses, and the program's own LICENSE, is built in (App.rc) under an id that
+    // Resource.h defines (rc takes an unknown one as a name, without an error) and the list in About shows
+    void LicensesBuiltIn()
+    {
+        std::filesystem::path at = std::filesystem::current_path();
+        for (int i = 0; i < 8 && !std::filesystem::exists(at / "Source" / "Resources" / "App.rc"); ++i)
+            at = at.parent_path();
+        if (!std::filesystem::exists(at / "Source" / "Resources" / "App.rc"))
+        {
+            Skip("Source/Resources/App.rc not found above " + std::filesystem::current_path().string());
+            return;
+        }
+        const std::string resources = Ini::ReadText(at / "Source" / "Resources" / "App.rc").value_or("");
+        const std::string ids = Ini::ReadText(at / "Source" / "Resource.h").value_or("");
+        const std::string about = Ini::ReadText(at / "Source" / "UI" / "Workspace.cpp").value_or("");
+        std::vector<std::string> files = { "LICENSE" };
+        for (const auto& entry : std::filesystem::directory_iterator(at / "Licenses"))
+            files.push_back("Licenses\\\\" + entry.path().filename().string());
+        CHECK(files.size() > 1);
+        for (const std::string& file : files)
+        {
+            const std::size_t found = resources.find("\"..\\\\..\\\\" + file + "\"");
+            CHECK_MSG(found != std::string::npos, file + " is not in App.rc");
+            if (found == std::string::npos)
+                continue;
+            const std::size_t line = resources.rfind('\n', found) + 1;
+            const std::string id = resources.substr(line, resources.find(' ', line) - line);
+            CHECK_MSG(ids.find("#define " + id + " ") != std::string::npos, id + " is not in Resource.h");
+            CHECK_MSG(about.find(", " + id + " }") != std::string::npos, id + " is not in the list of About > Licenses");
+        }
+    }
+
     int RunCoreTests()
     {
         const int before = Totals().Failures;
@@ -2633,6 +2665,7 @@ hostileRan = true
         ChildStructStartLikeCheatEngine();
         DiagnosticsInfo();
         CreditsList();
+        LicensesBuiltIn();
         return Totals().Failures - before;
     }
 }

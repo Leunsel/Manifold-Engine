@@ -9,6 +9,7 @@
 #include "Generated/IconsFontAwesome5.h"
 #include "Layout/Layout.h"
 #include "Lua/LuaEngine.h"
+#include "Resource.h"
 #include "Table/CheatTable.h"
 #include "Target/Process.h"
 #include "UI/Loading.h"
@@ -194,7 +195,7 @@ namespace Manifold::UI
         else if (window == "about")
             OpenAbout();
         else if (window == "credits")
-            OpenAbout(true);
+            OpenAbout(CreditsTab);
         else if (window == "profiler")
             OpenProfiler(UI::ProfilerWindow::OverviewTab);
         else if (window == "breakdown")
@@ -1061,10 +1062,10 @@ namespace Manifold::UI
         m_regions->Show();
     }
 
-    void Workspace::OpenAbout(bool credits)
+    void Workspace::OpenAbout(AboutTab tab)
     {
         m_aboutOpen = true;
-        m_aboutCredits = credits;
+        m_aboutRequest = tab;
     }
 
     void Workspace::OpenRecordEditor(int recordId, RecordField field)
@@ -1878,21 +1879,34 @@ namespace Manifold::UI
         if (!ImGui::IsPopupOpen(id))
             ImGui::OpenPopup(id);
         ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
-        if (BeginModal(id, m_aboutCredits ? ICON_FA_USERS : ICON_FA_MICROCHIP, m_aboutCredits ? "Credits" : "About Manifold Engine", ImVec2(460.0f, 0.0f), &m_aboutOpen))
+        if (BeginModal(id, ICON_FA_MICROCHIP, "About Manifold Engine", ImVec2(660.0f, 0.0f), &m_aboutOpen))
         {
-            if (m_aboutCredits)
+            if (ImGui::BeginTabBar("##abouttabs"))
+            {
+                const char* const tabs[] = { ICON_FA_INFO_CIRCLE "  Program", ICON_FA_USERS "  Credits", ICON_FA_BALANCE_SCALE "  Licenses" };
+                for (int tab = 0; tab < static_cast<int>(std::size(tabs)); ++tab)
+                {
+                    if (!ImGui::BeginTabItem(tabs[tab], nullptr, m_aboutRequest == tab ? ImGuiTabItemFlags_SetSelected : 0))
+                        continue;
+                    if (m_aboutTab != tab)
+                        ImGui::SetWindowSize(ImVec2(ImGui::GetWindowWidth(), 0.0f));    // fits the height to the new tab
+                    m_aboutTab = tab;
+                    ImGui::EndTabItem();
+                }
+                m_aboutRequest = -1;
+                ImGui::EndTabBar();
+            }
+            if (m_aboutTab == CreditsTab)
                 DrawCredits();
+            else if (m_aboutTab == LicensesTab)
+                DrawLicenses();
             else
                 DrawAboutProgram();
             ImGui::Spacing();
             bool close = false;
             {
-                Layout::Row buttons("##aboutbuttons", { Layout::Size::Fit(), Layout::Size::Fit(), Layout::Size::Fit() });
+                Layout::Row buttons("##aboutbuttons", { Layout::Size::Fit(), Layout::Size::Fit() });
                 buttons.Cell([&] { close = Layout::Button("Close", { .Width = Layout::Size::Fixed(100.0f) }); });
-                buttons.Cell([&] {
-                    if (Layout::Button(m_aboutCredits ? ICON_FA_ARROW_LEFT "  Back##aboutpage" : ICON_FA_HEART "  Credits##aboutpage"))
-                        m_aboutCredits = !m_aboutCredits;
-                });
                 buttons.Cell([&] {
                     if (Layout::Button(ICON_FA_CODE_BRANCH "  GitHub##aboutgithub"))
                         ::ShellExecuteW(nullptr, L"open", Utf8ToWide(Updates::kRepositoryPage).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -1931,7 +1945,6 @@ namespace Manifold::UI
         Muted("Memory scanner, debugger, assembler and Lua scripting for Windows processes.");
         ImGui::Spacing();
         ImGui::TextUnformatted("Built with Dear ImGui (docking), Zydis 5 and Lua 5.4.");
-        Muted("Licenses are in the Licenses folder next to the program.");
         ImGui::Spacing();
         ImGui::TextWrapped("Use only on software you own or are allowed to study, and keep a backup of your save. Debugging and memory edits can crash a "
                            "program or trip its anti-cheat; some games forbid it in their terms, and online use can get an account banned. The in-process "
@@ -1965,5 +1978,41 @@ namespace Manifold::UI
             Layout::Muted(entry.For);
         }
         ImGui::EndTable();
+    }
+
+    void Workspace::DrawLicenses()
+    {
+        struct License
+        {
+            const char* Name;
+            int Resource;
+        };
+        static constexpr License kLicenses[] = {
+            { "Manifold Engine", IDR_LICENSE_MANIFOLD },
+            { "Dear ImGui", IDR_LICENSE_IMGUI },
+            { "Zydis", IDR_LICENSE_ZYDIS },
+            { "Zycore", IDR_LICENSE_ZYCORE },
+            { "Lua", IDR_LICENSE_LUA },
+            { "stb", IDR_LICENSE_STB },
+            { "Font Awesome", IDR_LICENSE_FONT_AWESOME },
+        };
+        Layout::Row row("##licenses", { Layout::Size::Fixed(130.0f), Layout::Size::Fill() });
+        row.Cell([&] {
+            for (int i = 0; i < static_cast<int>(std::size(kLicenses)); ++i)
+            {
+                if (ImGui::Selectable(kLicenses[i].Name, m_license == i, ImGuiSelectableFlags_NoAutoClosePopups))
+                    m_license = i;
+            }
+        });
+        row.Cell([&] {
+            const License& license = kLicenses[m_license];
+            HMODULE module = ::GetModuleHandleW(nullptr);
+            HRSRC resource = ::FindResourceW(module, MAKEINTRESOURCEW(license.Resource), RT_RCDATA);
+            HGLOBAL handle = resource ? ::LoadResource(module, resource) : nullptr;
+            const auto* data = handle ? static_cast<const char*>(::LockResource(handle)) : nullptr;
+            std::string text = data ? std::string(data, ::SizeofResource(module, resource)) : "This build does not contain the license text.";
+            InputMultiline((std::string("##license ") + license.Name).c_str(), text, ImVec2(-FLT_MIN, Px(300.0f)),
+                ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
+        });
     }
 }

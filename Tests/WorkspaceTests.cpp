@@ -209,6 +209,31 @@ namespace Manifold::Tests
                 frames.Frames(workspace, 3);
                 const ImGuiWindow* about = ImGui::FindWindowByName("About##workspace");
                 CHECK_MSG(about && about->Active, "the About dialog did not open");
+
+                const auto shown = [](const char* part)
+                    {
+                        for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                        {
+                            if (window->Active && std::strstr(window->Name, part))
+                                return true;
+                        }
+                        return false;
+                    };
+                CHECK_MSG(!shown("##license "), "About does not start on the program");
+                workspace.OpenAbout(Workspace::LicensesTab);
+                frames.Frames(workspace, 3);
+                CHECK_MSG(shown("##license Manifold Engine"), "About > Licenses does not show a license");
+                if (about)
+                {
+                    const int cell = 0;
+                    ImGui::ActivateItemByID(ImHashStr("Lua", 0, ImHashData(&cell, sizeof(cell), about->ID)));
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        frames.Frames(workspace, 1);
+                        CHECK_MSG(about->Active && !about->Appearing, "picking a license closed About and opened it again");
+                    }
+                    CHECK_MSG(shown("##license Lua"), "picking a license did not show it");
+                }
             }
             CHECK_EQ(shell.Closes, 0);
         }

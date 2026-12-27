@@ -8,6 +8,13 @@ IDR_FONT_FA_SOLID        RCDATA "..\..\Dependencies\Fonts\fa-solid-900.ttf"
 IDR_SOUND_SUCCESS        RCDATA "..\\..\\Assets\\Sounds\\Success.mp3"
 IDR_SOUND_ERROR          RCDATA "..\\..\\Assets\\Sounds\\Error.mp3"
 IDR_SOUND_WARNING        RCDATA "..\\..\\Assets\\Sounds\\Warning.mp3"
+IDR_LICENSE_MANIFOLD     RCDATA "..\\..\\LICENSE"
+IDR_LICENSE_IMGUI        RCDATA "..\\..\\Licenses\\Dear-ImGui.txt"
+IDR_LICENSE_ZYDIS        RCDATA "..\\..\\Licenses\\Zydis.txt"
+IDR_LICENSE_ZYCORE       RCDATA "..\\..\\Licenses\\Zycore.txt"
+IDR_LICENSE_LUA          RCDATA "..\\..\\Licenses\\Lua.txt"
+IDR_LICENSE_STB          RCDATA "..\\..\\Licenses\\stb.txt"
+IDR_LICENSE_FONT_AWESOME RCDATA "..\\..\\Licenses\\Font-Awesome-Free.txt"
 
 IDI_APPICON ICON "icon.ico"
 

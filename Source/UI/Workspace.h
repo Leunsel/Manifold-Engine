@@ -158,7 +158,13 @@ namespace Manifold::UI
         void OpenLog();
         void OpenSettings(int page = -1);
         void OpenProcessPicker();
-        void OpenAbout(bool credits = false);
+        enum AboutTab
+        {
+            ProgramTab,
+            CreditsTab,
+            LicensesTab
+        };
+        void OpenAbout(AboutTab tab = ProgramTab);
         void OpenSymbols();
         void OpenRegions();
         void OpenTableFiles();
@@ -265,6 +271,7 @@ namespace Manifold::UI
         void DrawAbout();
         void DrawAboutProgram();
         void DrawCredits();
+        void DrawLicenses();
         void DrawWindows();
 
         Engine& m_engine;
@@ -347,7 +354,9 @@ namespace Manifold::UI
         void FinishQuit();
         void DrawQuitPrompt();
         bool m_aboutOpen = false;
-        bool m_aboutCredits = false;    // About shows the credits instead of the program
+        int m_aboutTab = ProgramTab;
+        int m_aboutRequest = -1;    // the tab About opens on
+        int m_license = 0;
         bool m_quitConfirmed = false;
         bool m_restyle = false;
         void SecretKeys();

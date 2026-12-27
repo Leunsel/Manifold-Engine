@@ -331,6 +331,6 @@ Manifold Engine is free and stays free. If it saves you time, you can support it
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Third-party code (Dear ImGui, Zydis, Lua, stb, Font Awesome) keeps its own license, see [Licenses](Licenses).
+MIT, see [LICENSE](LICENSE). Third-party code (Dear ImGui, Zydis, Lua, stb, Font Awesome) keeps its own license, see [Licenses](Licenses) or Help → About → Licenses in the program.
 
 Manifold Engine is an independent project. It is not affiliated with or endorsed by Cheat Engine or its author; the name Cheat Engine is used only to describe compatibility.
