@@ -77,6 +77,18 @@ namespace Manifold::Tests
             }
         };
 
+        // ∑ An explicit instantiation may name private members: the job of the window's request, run once more than it asks for.
+        template <typename Tag, auto Member> struct Reach
+        {
+            friend constexpr auto Private(Tag) { return Member; }
+        };
+        struct ExpandNodeTag {};
+        struct ExpandSceneTag {};
+        constexpr auto Private(ExpandNodeTag);
+        constexpr auto Private(ExpandSceneTag);
+        template struct Reach<ExpandNodeTag, &Target::UnityExplorer::DoExpandNode>;
+        template struct Reach<ExpandSceneTag, &Target::UnityExplorer::DoExpandScene>;
+
         std::uint64_t ReadValue(const Target::Process& process, std::uint64_t address)
         {
             return process.ReadPointer(address).value_or(0);
@@ -829,6 +841,70 @@ namespace Manifold::Tests
         CHECK(Act(unity, [&] { unity.ExpandNode(camera); }));
         CHECK(unity.Tree().Nodes[static_cast<std::size_t>(camera)].ChildrenLoaded);
         CHECK(counter("g_il2cppInvokes") > invokesPaused);
+
+        // Stop and a new search drop what waits in the queue. Nothing of it may stay "loading": it is read when it is asked for again.
+        CHECK(Act(unity, [&] { unity.ReadScenes(); }));
+        CHECK(Act(unity, [&] { unity.ExpandScene(0); }));
+        {
+            const std::size_t node = static_cast<std::size_t>(std::max(0, NodeNamed(unity.Tree(), "Hero")));
+            const auto details = bridge.ClassDetails("UnityEngine.FindObjectsInactive");
+            const std::uint64_t unread = details ? details->Handle : 0;
+            const std::uint64_t unnamed = ReadValue(process, engine.Evaluate(stem + ".g_il2cppVecs").value_or(0));
+            CHECK(unread && unnamed && unity.Tree().Scenes.size() == 3);
+            std::atomic<bool> running = false;
+            std::atomic<bool> release = false;
+            auto blocker = unity.RunForScript("A slow job", [&]
+                {
+                    running = true;
+                    Until([&] { return release.load(); }, 5000);
+                    return Status::Success();
+                });
+            CHECK(Until([&] { return running.load(); }, 5000));
+            const auto ask = [&]
+                {
+                    unity.Refresh(id, true);
+                    unity.ExpandNode(static_cast<int>(node));
+                    unity.ExpandScene(1);
+                };
+            const bool layoutWaits = unity.CachedLayout(unread) == nullptr;
+            const bool nameWaits = unity.ClassName(unnamed).empty();
+            CHECK_MSG(layoutWaits && nameWaits, "the class was read before, so this shows nothing");
+            ask();
+            const int other = NodeNamed(unity.Tree(), "UI");
+            CHECK(other >= 0);
+            const int opened = unity.Inspect(unity.Tree().Nodes[static_cast<std::size_t>(std::max(0, other))].Object);
+            unity.Search({ "Game.Health", "", false });
+            unity.Cancel();
+            CHECK_MSG(!unity.SearchResult().Running, "a search that Stop took out of the queue runs for good");
+            const std::uint64_t before = unity.Inspection(id)->Generation;
+            release = true;
+            CHECK(blocker->Wait(std::chrono::seconds(15)).Ok());
+            ask();
+            unity.Refresh(opened, true);
+            CHECK_MSG(Until([&] { const auto got = unity.Inspection(id); return !got->Loading && got->Generation > before; }, 5000), "an inspector never refreshes again after Stop");
+            CHECK_MSG(Until([&] { return unity.Tree().Nodes[node].ChildrenLoaded; }, 3000), "a GameObject never opens again after Stop");
+            CHECK_MSG(Until([&] { return unity.Tree().Scenes[1].RootsLoaded; }, 3000), "a scene never opens again after Stop");
+            CHECK_MSG(Until([&] { return unity.CachedLayout(unread) != nullptr; }, 3000), "a class is never read again after Stop");
+            CHECK_MSG(Until([&] { return !unity.ClassName(unnamed).empty(); }, 3000), "a class name is never read again after Stop");
+
+            // A read that Stop did not end in time is still there when the window asks for the same one again.
+            const std::size_t nodes = unity.Tree().Nodes.size();
+            const auto twice = unity.RunForScript("Reading twice", [&]
+                {
+                    (unity.*Private(ExpandNodeTag{}))(static_cast<int>(node));
+                    (unity.*Private(ExpandSceneTag{}))(1);
+                    return Status::Success();
+                });
+            CHECK(twice->Wait(std::chrono::seconds(15)).Ok());
+            CHECK_MSG(unity.Tree().Nodes.size() == nodes, "a scene and a GameObject that were read already list " + std::to_string(unity.Tree().Nodes.size() - nodes) + " objects twice");
+
+            // An inspector whose first read Stop dropped holds its object like any other, also once the tree lets go of it.
+            CHECK(Until([&] { return !unity.Inspection(opened)->Loading; }, 5000) && unity.Inspection(opened)->RoundTrips > 0);
+            CHECK(Act(unity, [&] { unity.ReadScenes(); }));
+            unity.Refresh(opened, true);
+            CHECK_MSG(Until([&] { return !unity.Inspection(opened)->Loading; }, 5000) && unity.Inspection(opened)->RoundTrips > 0,
+                "an inspector opened before Stop no longer reads its object once the scenes are read again");
+        }
 
         // manifold.unity, after the window let go of its tree and search, so
         // that the script holds objects of its own.

@@ -529,6 +529,20 @@ namespace Manifold::Target
             m_jobs.clear();
         }
         ++m_abort;
+        {
+            // What the dropped jobs were to read can be asked for again.
+            std::lock_guard state(m_stateLock);
+            for (UnityScene& scene : m_tree.Scenes)
+                scene.Loading = false;
+            for (UnityNode& node : m_tree.Nodes)
+                node.Loading = false;
+            for (auto& [id, inspection] : m_inspections)
+                inspection.Loading = false;
+            m_search.Running = false;
+            m_layoutQueued.clear();
+            std::erase_if(m_classNames, [](const auto& name) { return name.second.empty(); });
+        }
+        Publish();
     }
 
     void UnityExplorer::Shutdown()
@@ -1807,7 +1821,7 @@ namespace Manifold::Target
         std::uint64_t generation = 0;
         {
             std::lock_guard state(m_stateLock);
-            if (sceneIndex < 0 || sceneIndex >= static_cast<int>(m_tree.Scenes.size()))
+            if (sceneIndex < 0 || sceneIndex >= static_cast<int>(m_tree.Scenes.size()) || m_tree.Scenes[static_cast<std::size_t>(sceneIndex)].RootsLoaded)
                 return;
             scene = m_tree.Scenes[static_cast<std::size_t>(sceneIndex)];
             generation = m_tree.Generation;
@@ -1858,7 +1872,7 @@ namespace Manifold::Target
         std::uint64_t generation = 0;
         {
             std::lock_guard state(m_stateLock);
-            if (nodeIndex < 0 || nodeIndex >= static_cast<int>(m_tree.Nodes.size()))
+            if (nodeIndex < 0 || nodeIndex >= static_cast<int>(m_tree.Nodes.size()) || m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].ChildrenLoaded)
                 return;
             parent = m_tree.Nodes[static_cast<std::size_t>(nodeIndex)];
             generation = m_tree.Generation;
@@ -2114,12 +2128,7 @@ namespace Manifold::Target
             inspection.Title = Hex(object);
         }
         Publish();
-        Post("Inspecting an object", [this, id, slot]
-            {
-                if (slot)
-                    HoldSlots(InspectionGroup(id), { slot });
-                DoInspect(id, true);
-            });
+        Post("Inspecting an object", [this, id] { DoInspect(id, true); });
         return id;
     }
 
@@ -2320,6 +2329,9 @@ namespace Manifold::Target
         std::optional<UnityInspection> copy = Inspection(id);
         if (!copy)
             return;
+        // The first read holds the object; that may be a refresh, when Stop dropped the job of the opened inspector.
+        if (const int slot = copy->Object && !copy->Layout ? SlotOf(copy->Object) : 0)
+            HoldSlots(InspectionGroup(id), { slot });
         UnityInspection inspection = *copy;
         inspection.Error.clear();
         const auto started = std::chrono::steady_clock::now();

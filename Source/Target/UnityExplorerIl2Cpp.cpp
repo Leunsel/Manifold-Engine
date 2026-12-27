@@ -1495,7 +1495,7 @@ namespace Manifold::Target
         std::uint64_t generation = 0;
         {
             std::lock_guard state(m_stateLock);
-            if (sceneIndex < 0 || sceneIndex >= static_cast<int>(m_tree.Scenes.size()))
+            if (sceneIndex < 0 || sceneIndex >= static_cast<int>(m_tree.Scenes.size()) || m_tree.Scenes[static_cast<std::size_t>(sceneIndex)].RootsLoaded)
                 return;
             scene = m_tree.Scenes[static_cast<std::size_t>(sceneIndex)];
             generation = m_tree.Generation;
@@ -1587,7 +1587,7 @@ namespace Manifold::Target
         std::uint64_t generation = 0;
         {
             std::lock_guard state(m_stateLock);
-            if (nodeIndex < 0 || nodeIndex >= static_cast<int>(m_tree.Nodes.size()))
+            if (nodeIndex < 0 || nodeIndex >= static_cast<int>(m_tree.Nodes.size()) || m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].ChildrenLoaded)
                 return;
             parent = m_tree.Nodes[static_cast<std::size_t>(nodeIndex)];
             generation = m_tree.Generation;
