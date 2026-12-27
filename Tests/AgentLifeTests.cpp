@@ -2,6 +2,7 @@
 
 #include "App/Engine.h"
 #include "App/Settings.h"
+#include "Core/RuntimeLog.h"
 #include "Core/Text.h"
 #include "Target/AgentLife.h"
 #include "Target/AgentLifeProtocol.h"
@@ -12,6 +13,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <windows.h>
@@ -303,6 +305,56 @@ namespace Manifold::Tests
             std::filesystem::remove(folder, error);
         }
 
+        // A process opened before kernel32.dll is in its module list, as an automatic attach can do: a library loads as soon as
+        // the process is up, also when it is asked for while the process still starts.
+        void CheckLoadAtStart(const std::filesystem::path& path, const char* label)
+        {
+            for (const bool starting : { false, true })
+            {
+                const std::string what = std::string(label) + (starting ? " library during the start" : " library after the start");
+                Child target;
+                STARTUPINFOW startup{ sizeof(startup) };
+                std::wstring command = L"\"" + path.wstring() + L"\" --crash";
+                if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &target.Info))
+                {
+                    Skip("the test target " + path.string() + " could not be started");
+                    return;
+                }
+                Result<std::shared_ptr<Target::Process>> opened = Target::Process::Open(MakeProcessId(target.Info.dwProcessId));
+                CHECK_MSG(opened.Ok() && !(*opened)->FindModule("kernel32.dll"), what + ": the process was not opened before its start");
+                std::thread start([&] { ::Sleep(starting ? 50 : 0); ::ResumeThread(target.Info.hThread); });
+                if (!starting)
+                {
+                    start.join();
+                    CHECK(WaitFor(5000, [&] { const auto fresh = Target::Process::Open(MakeProcessId(target.Info.dwProcessId)); return fresh.Ok() && (*fresh)->FindExport("kernel32.dll", "LoadLibraryW") != 0; }));
+                }
+                const Status loaded = opened ? (*opened)->InjectLibrary(L"version.dll") : Status::Fail(ErrorCode::InjectFailed);
+                CHECK_MSG(loaded.Ok() && target.Alive(), what + ": " + loaded.Text);
+                if (start.joinable())
+                    start.join();
+            }
+        }
+
+        // One that is held at its start cannot take a library; the log says once that its module list cannot be read.
+        void CheckLoadIntoHeld(const std::filesystem::path& path, const char* label)
+        {
+            Child target;
+            STARTUPINFOW startup{ sizeof(startup) };
+            std::wstring command = L"\"" + path.wstring() + L"\"";
+            if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &target.Info))
+            {
+                Skip("the test target " + path.string() + " could not be started");
+                return;
+            }
+            const auto last = RuntimeLog::Last();
+            const Result<std::shared_ptr<Target::Process>> opened = Target::Process::Open(MakeProcessId(target.Info.dwProcessId));
+            CHECK(opened.Ok() && !(*opened)->InjectLibrary(L"version.dll").Ok());
+            int warnings = 0;
+            for (const LogEntry& entry : RuntimeLog::Entries())
+                warnings += entry.Serial > (last ? last->Serial : 0) && entry.Level == LogLevel::Warning && entry.Area == "Process";
+            CHECK_MSG(warnings == 1, std::string(label) + " library into a held process: " + std::to_string(warnings) + " warnings in the log");
+        }
+
         int RunAgentHost(const std::vector<std::string>& arguments)
         {
             if (arguments.size() < 3)
@@ -332,6 +384,8 @@ namespace Manifold::Tests
             {
                 CheckCountedLoad(path, label);
                 CheckOtherCopy(path, label);
+                CheckLoadAtStart(path, label);
+                CheckLoadIntoHeld(path, label);
                 for (const Part part : { Part::Crash, Part::Speed, Part::Cover })
                 {
                     CheckNormalEnd(path, label, part);

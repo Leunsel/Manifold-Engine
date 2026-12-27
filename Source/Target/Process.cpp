@@ -1098,7 +1098,7 @@ namespace Manifold::Target
                 }
                 ::CloseHandle(snapshot);
             }
-            else if (Alive())
+            else if (Alive() && [&] { std::lock_guard lock(m_moduleLock); return !m_modules || !m_modules->empty(); }())
             {
                 LOG_WARN("Process", ErrorMessage(ErrorCode::ModulesUnreadable));
             }
@@ -1325,7 +1325,17 @@ namespace Manifold::Target
             ++m_dryActivity.Libraries;
             return Status::Success();
         }
-        const std::uint64_t loadLibrary = FindExport("kernel32.dll", "LoadLibraryW");
+        std::uint64_t loadLibrary = FindExport("kernel32.dll", "LoadLibraryW");
+        // ∑ A process opened right at its start, as an automatic attach can do, has no kernel32.dll yet, and its module
+        //   list stays as it was then. It is up within milliseconds; one that is held at its start is given up.
+        constexpr int kStartTries = 10;
+        for (int i = 0; loadLibrary == 0 && i <= kStartTries && Alive(); ++i)
+        {
+            if (i > 0)
+                ::Sleep(50);
+            const_cast<Process*>(this)->RefreshModules();
+            loadLibrary = FindExport("kernel32.dll", "LoadLibraryW");
+        }
         if (loadLibrary == 0)
             return Status::Fail(ErrorCode::InjectFailed, "LoadLibraryW not found in the target");
         const std::size_t bytes = (path.size() + 1) * sizeof(wchar_t);
