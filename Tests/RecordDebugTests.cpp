@@ -643,6 +643,29 @@ local s = getAddressList().getMemoryRecordByID(99)
         }
     }
 
+    namespace
+    {
+        // Increase and decrease go through the custom type of a record, and write only its bytes.
+        void IncreaseThroughCustomType()
+        {
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.Lua().Run("registerCustomTypeLua('BigEndian', 2, function(a, b) return a * 256 + b end, function(v) return (v >> 8) & 255, v & 255 end) "
+                                   "registerCustomTypeLua('Tenths', 1, function(a) return a / 10 end, function(v) return math.floor(v * 10 + 0.5) end, true)", "custom types").Ok());
+            std::uint8_t bytes[] = { 0, 255, 0xAA, 0xBB, 15, 0xCC };
+            const auto at = [&](std::size_t index) { return Hex(reinterpret_cast<std::uintptr_t>(bytes + index)); };
+            Table::MemoryRecord& whole = engine.Table().AddValue("whole", at(0), Scan::ValueType::FourBytes);
+            whole.CustomTypeName = "BigEndian";
+            CHECK(engine.AddToRecord(whole, 2).Ok());
+            CHECK_MSG(bytes[0] == 1 && bytes[1] == 1 && bytes[2] == 0xAA && bytes[3] == 0xBB, "255 increased by 2 as a big-endian number of 2 bytes: " + HexBytes(bytes));
+            Table::MemoryRecord& tenths = engine.Table().AddValue("tenths", at(4), Scan::ValueType::FourBytes);
+            tenths.CustomTypeName = "Tenths";
+            CHECK(engine.AddToRecord(tenths, -0.3).Ok());
+            CHECK_MSG(bytes[4] == 12 && bytes[5] == 0xCC, "1.5 decreased by 0.3 in tenths: " + HexBytes(bytes));
+        }
+    }
+
     int RunRecordDebugTests()
     {
         const int before = Totals().Failures;
@@ -657,6 +680,7 @@ local s = getAddressList().getMemoryRecordByID(99)
         FindRejectsOddIds();
         CheckOnlyRunsNoLua();
         RemoveSwitchesOffBelow();
+        IncreaseThroughCustomType();
         return Totals().Failures - before;
     }
 }

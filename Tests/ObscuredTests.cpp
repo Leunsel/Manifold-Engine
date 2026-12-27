@@ -381,6 +381,21 @@ namespace Manifold::Tests
             CHECK(vectorType && engine.Lua().CustomToText(*vectorType, std::span<const std::uint8_t>(page + 0x8900, 0x24), base + 0x8900, vectorText) && vectorText == "1, 2, 4");
             const Lua::CustomType* floatType = engine.Lua().FindCustomType("ACTk ObscuredFloat");
             CHECK(floatType && floatType->ByteCount() == 0x20);
+            // Increase adds to the number itself: its text is rounded, so a small step on a large number would get stuck.
+            place(0x8A00, Make(ObscuredKind::Float, Plain(100000.0f), 0x1357, false));
+            Table::MemoryRecord& speed = engine.Table().AddValue("speed", Hex(base + 0x8A00), ValueType::FourBytes);
+            speed.CustomTypeName = "ACTk ObscuredFloat";
+            for (int i = 0; i < 10; ++i)
+                CHECK(engine.AddToRecord(speed, 0.25).Ok());
+            float increased = 0.0f;
+            ObscuredDecode(TypeOf(ObscuredKind::Float), ObscuredLayoutOf(ObscuredKind::Float, 8), page + 0x8A00, reinterpret_cast<std::uint8_t*>(&increased), false);
+            CHECK_MSG(increased == 100002.5f, Format("100000 increased ten times by 0.25 is %.4f", increased));
+            // a script's own type of this name is read by the script's function
+            CHECK(engine.Lua().Run("registerCustomTypeLua('ACTk ObscuredFloat', 1, function(a) return a / 2 end, function(v) return math.floor(v * 2) end, true)", "own type").Ok());
+            page[0x8B00] = 20;
+            speed.Address = Hex(base + 0x8B00);
+            CHECK(engine.AddToRecord(speed, 1.0).Ok());
+            CHECK_MSG(page[0x8B00] == 22, "10 increased by 1 through a script's type named like an obscured one is " + std::to_string(page[0x8B00] / 2.0));
             ::VirtualFree(page, 0, MEM_RELEASE);
         }
 

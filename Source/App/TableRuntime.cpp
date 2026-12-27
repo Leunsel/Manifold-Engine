@@ -6,6 +6,7 @@
 #include "Core/Profiler.h"
 #include "Core/Text.h"
 #include "Lua/LuaEngine.h"
+#include "Scan/Obscured.h"
 
 #include <algorithm>
 #include <chrono>
@@ -339,6 +340,25 @@ namespace Manifold
         const std::vector<std::uint8_t> bytes = ReadRecord(record);
         if (bytes.empty())
             return Status::Fail(ErrorCode::ReadFailed, Hex(record.ResolvedAddress));
+        if (const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName))
+        {
+            std::string text;
+            auto number = m_engine.Lua().CustomToText(*custom, bytes, record.ResolvedAddress, text) ? ParseDouble(text) : std::nullopt;
+            // ∑ The text of an obscured float is rounded, so a small step on a large number would get stuck.
+            if (const Scan::ObscuredType* obscured = Scan::FindObscured(custom->Name); number && obscured && custom->NativeUpdate && custom->Float)
+            {
+                std::uint8_t plain[16]{};
+                Scan::ObscuredDecode(*obscured, Scan::ObscuredLayoutOf(obscured->Kind, m_engine.Session().Process()->PointerSize()), bytes.data(), plain, false);
+                number = Scan::AsDouble(obscured->Plain, plain, true);
+            }
+            std::vector<std::uint8_t> converted;
+            if (!number || !m_engine.Lua().CustomFromText(*custom, Format("%.17g", *number + delta), record.ResolvedAddress, converted))
+                return Status::Fail(ErrorCode::ScanBadValue, record.Description);
+            const Status written = m_engine.Session().Process()->Write(record.ResolvedAddress, converted);
+            if (written && record.Active)
+                record.FrozenBytes = converted;
+            return written;
+        }
         const auto value = Scan::AsDouble(record.Type, bytes, record.ShowSigned);
         if (!value)
             return Status::Fail(ErrorCode::ScanBadValue, record.Description);
