@@ -1027,6 +1027,7 @@ namespace Manifold::Tests
                 { { 0xF0, 0xFF, 0x00 }, "lock inc dword ptr [rax]" },
                 { { 0x80, 0xB8, 0x5C, 0x01, 0x00, 0x00, 0x00 }, "cmp byte ptr [rax+15C],0" },
                 { { 0x48, 0x8B, 0x8F, 0x40, 0x02, 0x00, 0x00 }, "mov rcx,[rdi+240]" },
+                { { 0xF2, 0x48, 0x0F, 0x2A, 0x44, 0x24, 0x30 }, "cvtsi2sd xmm0,qword ptr [rsp+30]" },
             };
             for (const Case& item : cases)
             {

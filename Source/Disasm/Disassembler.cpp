@@ -126,6 +126,9 @@ namespace Manifold::Disasm
 
         bool NeedsWrittenSize(const ZydisDecodedInstruction& instruction, const ZydisDecodedOperand* operands)
         {
+            // ∑ Zydis leaves this size out, as it is the register's; the assembler reads 4 bytes without it.
+            if (instruction.mnemonic == ZYDIS_MNEMONIC_CVTSI2SD && operands[1].type == ZYDIS_OPERAND_TYPE_MEMORY && operands[1].size == 64)
+                return true;
             if (instruction.operand_count_visible != 1 || operands[0].type != ZYDIS_OPERAND_TYPE_MEMORY || operands[0].mem.type != ZYDIS_MEMOP_TYPE_MEM)
                 return false;
             if (instruction.meta.category == ZYDIS_CATEGORY_PREFETCH)
