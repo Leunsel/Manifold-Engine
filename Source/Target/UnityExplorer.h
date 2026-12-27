@@ -307,6 +307,7 @@ namespace Manifold::Target
         MonoShown ReadField(const MonoMember& field, std::uint64_t object);
         MonoShown Format(const MonoTypeInfo& type, const std::uint8_t* bytes, std::size_t size, int depth = 0);
         MonoShown Shown(const MonoMember& member, const MonoReadValue& value);
+        std::string ReadString(std::uint64_t monoString, std::size_t limit = 4096) const;
         // The class of the object at this address, read from the game's memory
         // and vetted (IsClass): 0 when the memory does not hold a live object,
         // e.g. one the game destroyed and collected after a scene change.
@@ -379,7 +380,6 @@ namespace Manifold::Target
         PendingValue ReadValue(AgentCursor& in, const MonoTypeInfo& type);
         void Resolve(PendingValue& pending);
 
-        std::string ReadString(std::uint64_t monoString, std::size_t limit = 4096) const;
         std::vector<std::uint64_t> ReadArray(std::uint64_t monoArray, std::size_t limit, std::size_t* total = nullptr) const;
         template <typename T> std::optional<T> Unbox(std::uint64_t boxed) const;
 

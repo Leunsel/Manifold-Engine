@@ -623,6 +623,16 @@ namespace Manifold::UI
             }
             return;
         }
+        const std::uint64_t address = info.Static ? info.StaticData + static_cast<std::uint64_t>(std::max(0, info.Offset))
+                                                  : inspection.Object + static_cast<std::uint64_t>(info.Offset);
+        // The cell shows the start of a text; an edit has to start from all of it, as it writes the whole text.
+        const auto editText = [&]
+            {
+                const std::shared_ptr<Target::Process> process = m_engine.Process();
+                if (process && info.Kind == Target::MonoMemberKind::Field && code == Target::MonoTypeCode::String && !shown.Null)
+                    return unity.ReadString(process->ReadPointer(address).value_or(0), 0x1000000);
+                return EditText(shown, info.Type);
+            };
         ImGui::PushStyleColor(ImGuiCol_Text, shown.Null || shown.Pending ? ManifoldTheme::Muted : (code == Target::MonoTypeCode::String ? ManifoldTheme::CodeString : ManifoldTheme::Text));
         const bool clicked = ImGui::Selectable(shown.Text.empty() ? " " : shown.Text.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
         ImGui::PopStyleColor();
@@ -630,7 +640,7 @@ namespace Manifold::UI
         {
             m_editInspection = inspection.Id;
             m_editMember = member;
-            m_editText = EditText(shown, info.Type);
+            m_editText = editText();
             m_editFocus = true;
         }
         if (editable)
@@ -643,13 +653,11 @@ namespace Manifold::UI
             {
                 m_editInspection = inspection.Id;
                 m_editMember = member;
-                m_editText = EditText(shown, info.Type);
+                m_editText = editText();
                 m_editFocus = true;
             }
             if (info.Kind == Target::MonoMemberKind::Field && !info.Literal && (info.Static || inspection.Object))
             {
-                const std::uint64_t address = info.Static ? info.StaticData + static_cast<std::uint64_t>(std::max(0, info.Offset))
-                                                          : inspection.Object + static_cast<std::uint64_t>(info.Offset);
                 if (address && (!info.Static || info.StaticData))
                 {
                     ImGui::Separator();
@@ -783,7 +791,12 @@ namespace Manifold::UI
                 case Target::MonoMemberKind::Property:
                 {
                     if (value != inspection.Values.end() && value->second.Read)
-                        ValueCell(unity, inspection, index, unity.Shown(member, value->second), member.Setter != 0 && !inspection.FromScan);
+                    {
+                        // A getter's text ends after 1,024 characters on IL2CPP, and an edit would write only those back.
+                        const std::string& text = value->second.Text;
+                        const bool cut = text.ends_with("...") && Utf8ToWide(text).size() == 1024 + 3;
+                        ValueCell(unity, inspection, index, unity.Shown(member, value->second), member.Setter != 0 && !inspection.FromScan && !cut);
+                    }
                     else if (value != inspection.Values.end() && !value->second.Error.empty())
                     {
                         TextFitted(ICON_FA_EXCLAMATION_TRIANGLE "  " + value->second.Error, ImGui::GetContentRegionAvail().x, ManifoldTheme::Warning);

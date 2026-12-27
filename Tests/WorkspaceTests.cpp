@@ -1982,8 +1982,17 @@ namespace Manifold::Tests
             friend constexpr auto Private(Tag) { return Member; }
         };
         struct OpenObjectTag {};
+        struct FilterTag {};
+        struct FieldsTag {};
+        struct PropertiesTag {};
         constexpr auto Private(OpenObjectTag);
+        constexpr auto Private(FilterTag);
+        constexpr auto Private(FieldsTag);
+        constexpr auto Private(PropertiesTag);
         template struct Reach<OpenObjectTag, &UI::MonoWindow::OpenObject>;
+        template struct Reach<FilterTag, &UI::MonoWindow::m_memberFilter>;
+        template struct Reach<FieldsTag, &UI::MonoWindow::m_showFields>;
+        template struct Reach<PropertiesTag, &UI::MonoWindow::m_showProperties>;
 
         // The test target as a Unity game, opened with its classes read, and the Mono window over it.
         struct UnityGame
@@ -2072,6 +2081,112 @@ namespace Manifold::Tests
             }
         }
 
+        // The cell of a text shows its start only; what an edit writes back is all of it.
+        void InspectorEditsTheWholeText(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--il2cpp --il2cpp-scene");
+            if (!game.Window)
+                return;
+            Target::UnityExplorer& unity = game.Unity();
+            const auto settle = [&](const std::function<void()>& act) { act(); ::Sleep(50); game.Draw(); };
+            settle([&] { unity.ReadScenes(); });
+            settle([&] { unity.ExpandScene(0); });
+            std::uint64_t player = 0;
+            for (const Target::UnityNode& node : unity.Tree().Nodes)
+                player = node.Name == "Player" ? node.Object : player;
+            int id = 0;
+            settle([&] { id = unity.Inspect(player); });
+            auto shown = unity.Inspection(id);
+            CHECK(shown && shown->GameObject && shown->GameObject->Components.size() == 2);
+            if (!shown || !shown->GameObject || shown->GameObject->Components.size() != 2)
+                return;
+            const std::uint64_t health = shown->GameObject->Components[1].Object;
+            settle([&] { id = unity.Inspect(health); });
+            shown = unity.Inspection(id);
+            int label = -1;
+            for (std::size_t i = 0; shown && shown->Layout && i < shown->Layout->Members.size(); ++i)
+                label = shown->Layout->Members[i].Name == "label" ? static_cast<int>(i) : label;
+            CHECK(label >= 0);
+            if (label < 0)
+                return;
+            const std::uint64_t field = health + static_cast<std::uint64_t>(shown->Layout->Members[static_cast<std::size_t>(label)].Offset);
+            const auto inGame = [&]
+                {
+                    const Target::Process& process = *game.App.Process();
+                    const std::uint64_t text = process.ReadPointer(field).value_or(0);
+                    std::wstring wide(static_cast<std::size_t>(process.ReadValue<std::int32_t>(text + 0x10).value_or(0)), L'\0');
+                    process.ReadExact(text + 0x14, wide.data(), wide.size() * 2);
+                    // ∑ The target's il2cpp_string_new makes one character of each byte.
+                    std::string bytes;
+                    for (const wchar_t unit : wide)
+                        bytes.push_back(static_cast<char>(unit));
+                    return std::any_of(wide.begin(), wide.end(), [](wchar_t unit) { return unit > 0xFF; }) ? WideToUtf8(wide) : bytes;
+                };
+            game.Open(health, false);
+            (*game.Window).*Private(FilterTag{}) = "label";
+            ImGuiIO& io = ImGui::GetIO();
+            const auto edit = [&](const std::string& before, const char* what, bool refused = false)
+                {
+                    settle([&] { unity.SetMember(id, label, before); });
+                    const std::wstring wide = Utf8ToWide(before);
+                    const std::int32_t length = static_cast<std::int32_t>(wide.size());
+                    const std::uint64_t text = game.App.Process()->ReadPointer(field).value_or(0);
+                    CHECK(game.App.Process()->Write(text + 0x10, &length, sizeof(length)).Ok() && game.App.Process()->Write(text + 0x14, wide.data(), wide.size() * 2).Ok());
+                    CHECK_MSG(inGame() == before, std::string(what) + ": the text did not get into the game: " + unity.State().Error);
+                    game.Draw([&] { unity.Refresh(id + 1, true); }); // the window's own inspection of it
+                    const ImGuiTable* table = nullptr;
+                    ImGuiContext& context = *ImGui::GetCurrentContext();
+                    for (int i = 0; i < context.Tables.GetMapSize(); ++i)
+                    {
+                        const ImGuiTable* candidate = context.Tables.TryGetMapData(i);
+                        if (candidate && candidate->ColumnsCount == 3 && candidate->LastFrameActive >= context.FrameCount - 1)
+                            table = candidate;
+                    }
+                    CHECK_MSG(table, "no member table");
+                    if (!table)
+                        return;
+                    // the filter leaves one row, the last one drawn
+                    io.AddMousePosEvent(table->Columns[2].WorkMinX + 20.0f, (table->RowPosY1 + table->RowPosY2) * 0.5f);
+                    for (const bool down : { false, true, false, true, false })
+                    {
+                        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                        game.Frames.Frame([&] { ImGui::SetNextWindowSize(ImVec2(1500.0f, 950.0f)); game.Window->Draw(); });
+                    }
+                    game.Draw();
+                    const auto key = [&](ImGuiKey pressed)
+                        {
+                            for (const bool down : { true, false })
+                            {
+                                io.AddKeyEvent(pressed, down);
+                                game.Frames.Frame([&] { game.Window->Draw(); });
+                            }
+                        };
+                    key(ImGuiKey_End);
+                    io.AddInputCharacter('!');
+                    game.Draw();
+                    key(ImGuiKey_Enter);
+                    ::Sleep(50);
+                    game.Draw();
+                    const std::string after = inGame();
+                    CHECK_MSG(after == before + (refused ? "" : "!"), std::string(what) + ": '!' behind a text of " + std::to_string(before.size()) + " characters left " +
+                        std::to_string(after.size()) + " in the game, ending in " + after.substr(after.size() - std::min<std::size_t>(after.size(), 8)));
+                };
+            (*game.Window).*Private(PropertiesTag{}) = false;
+            edit("A short text", "a field");
+            edit("A" + std::string(300, 'x') + "END", "a field");
+            edit("A line\nand " + std::string(5000, 'x') + "END", "a field");
+            (*game.Window).*Private(FieldsTag{}) = false;
+            (*game.Window).*Private(PropertiesTag{}) = true;
+            edit("A short text", "a property");
+            edit("A" + std::string(300, 'x') + "END", "a property");
+            std::string dots;
+            for (int i = 0; i < 400; ++i)
+                dots += "\xE6\xBC\xA2";
+            edit(dots + "...", "a property");
+            // the target hands out 1,024 characters of a getter's text, so there is no whole text to start from
+            edit("A" + std::string(1500, 'x') + "END", "a property", true);
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -2094,6 +2209,7 @@ namespace Manifold::Tests
             ReopenedWindowsKeepTheirIds();
             ClosedWindowsLeaveNoneBehind(target);
             InspectorCountsArrayElements(target);
+            InspectorEditsTheWholeText(target);
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             return Totals().Failures - before;
         }
