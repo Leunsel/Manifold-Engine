@@ -13,6 +13,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
+#include <initializer_list>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -988,6 +991,123 @@ namespace Manifold::Tests
         Wait(engine, 1500);
         CHECK_MSG(engine.Process()->Alive(), "second attach: the target died after detaching");
         CHECK_MSG(!AgentLoaded(pid), "second attach: the agent is still loaded after the first debugger detached");
+    }
+
+    namespace
+    {
+        // The Windows debugger on a target of its own with a thread that runs this code round and round; the bytes have to
+        // mean the same in 32 and 64 bit. The target has to outlive it.
+        void WithLoop(const std::filesystem::path& targetPath, std::initializer_list<std::uint8_t> code, const std::function<void(Engine&, std::uint64_t)>& body, const std::wstring& arguments = {})
+        {
+            PROCESS_INFORMATION target{};
+            if (!StartTestTarget(target, targetPath, arguments))
+            {
+                CHECK_MSG(false, "could not start the test target for a loop under the Windows debugger");
+                return;
+            }
+            {
+                Settings settings;
+                Engine engine(settings);
+                const Status opened = engine.OpenProcess(MakeProcessId(target.dwProcessId));
+                CHECK_MSG(opened.Ok(), opened.Text);
+                const std::uint64_t page = opened ? engine.Process()->Allocate(0x1000, PAGE_EXECUTE_READWRITE).ValueOr(0) : 0;
+                CHECK(page && engine.Process()->Write(page, code.begin(), code.size()).Ok() && engine.Process()->CreateThread(page, 0, false).Ok());
+                const Status attached = page ? engine.EnsureDebugger() : opened;
+                CHECK_MSG(attached.Ok() && !engine.Debugger().UsingVeh(), attached.Text);
+                if (page && attached)
+                    body(engine, page);
+            }
+            DWORD exit = 0;
+            EndTestTarget(target, exit);
+            CHECK_MSG(exit == STILL_ACTIVE, targetPath.filename().string() + " ended with " + Hex(exit, 8) + " under the Windows debugger");
+        }
+
+        bool StopAt(Engine& engine, std::uint64_t address)
+        {
+            const std::uint64_t serial = engine.Debugger().Break().Serial;
+            const bool stopped = engine.Debugger().SetBreakpoint(address, Debug::BreakpointType::Execute, 1, false).Ok() && WaitForBreak(engine, serial, 3000);
+            CHECK_MSG(stopped, "no stop at " + Hex(address));
+            return stopped;
+        }
+
+        // Exports of the target, whose name depends on its bitness.
+        std::uint64_t InTarget(Engine& engine, const std::string& name)
+        {
+            const std::uint64_t address = engine.Evaluate((engine.Process()->Is64Bit() ? "TestTarget." : "TestTarget32.") + name).value_or(0);
+            CHECK_MSG(address, "no " + name + " in the target");
+            return address;
+        }
+    }
+
+    // Detaching at a breakpoint hands nothing to the process: not the step of the thread that is stopped at the int3, and not
+    // the int3 the other threads ran into meanwhile. One that goes on behind the int3 runs into the hlt bytes of the push.
+    void CheckDetachAtBreakpoint(const std::filesystem::path& targetPath)
+    {
+        WithLoop(targetPath, { 0x68, 0xF4, 0xF4, 0xF4, 0xF4, 0x58, 0xF3, 0x90, 0xEB, 0xF6 }, [](Engine& engine, std::uint64_t code) // push, pop, pause, jmp to the push
+            {
+                const std::shared_ptr<Target::Process> process = engine.Process(); // the engine closes one that ended
+                for (int i = 0; i < 3; ++i)
+                    CHECK(process->CreateThread(code, 0, false).Ok());
+                for (int round = 1; round <= 6; ++round)
+                {
+                    const Status attached = engine.EnsureDebugger();
+                    CHECK_MSG(attached.Ok(), attached.Text);
+                    if (attached && round % 2 == 0)
+                    {
+                        // one that never stops, so all threads run while it is taken out
+                        CHECK(engine.Debugger().SetBreakpoint(code, Debug::BreakpointType::Execute, 1, false, Action(engine, "1 == 2", {}, true)).Ok());
+                        Wait(engine, 50);
+                    }
+                    else if (attached)
+                        StopAt(engine, code);
+                    engine.Debugger().Detach();
+                    Wait(engine, 200);
+                    CHECK_MSG(process->Alive(), "the target ended after detach " + std::to_string(round) + " at a breakpoint");
+                    if (!process->Alive())
+                        return;
+                }
+            });
+        // Run to Return steps through a long function, as a breakpoint is at the return address already.
+        WithLoop(targetPath, { 0xE8, 0x04, 0, 0, 0, 0xF3, 0x90, 0xEB, 0xF7, 0xB9, 0xFF, 0xFF, 0xFF, 0x7F, 0xFF, 0xC9, 0x75, 0xFC, 0xC3 }, [](Engine& engine, std::uint64_t code) // call, pause, jmp to the call; mov ecx, dec ecx, jnz to the dec, ret
+            {
+                if (!StopAt(engine, code + 9) || !engine.Debugger().SetBreakpoint(code + 5, Debug::BreakpointType::Execute, 1, false).Ok())
+                    return;
+                engine.Debugger().Resume(Debug::ResumeMode::RunToReturn);
+                Wait(engine, 100);
+                CHECK(!engine.Debugger().Broken());
+                engine.Debugger().Detach();
+                Wait(engine, 200);
+            });
+        // An exception that arrives during the detach is not the reason of a stop in the next session.
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t code) // pause, jmp to the pause
+            {
+                std::int32_t faults = 1;
+                const std::uint64_t switched = InTarget(engine, "g_faultsOn");
+                engine.Debugger().SetExceptionBreak(Debug::ExceptionBreak::Always, 0, 0);
+                CHECK(engine.Process()->Write(switched, &faults, sizeof(faults)).Ok() && WaitForBreak(engine, 0, 3000));
+                engine.Debugger().Detach();
+                faults = 0;
+                CHECK(engine.Process()->Write(switched, &faults, sizeof(faults)).Ok());
+                Wait(engine, 200);
+                engine.Debugger().SetExceptionBreak(Debug::ExceptionBreak::Never, 0, 0);
+                CHECK(engine.EnsureDebugger().Ok());
+                if (StopAt(engine, code))
+                    CHECK_MSG(!engine.Debugger().Break().Exception.Raised, "a breakpoint after a new attach shows the exception " + Hex(engine.Debugger().Break().Exception.Code, 8) + " of the last session");
+                engine.Debugger().Detach();
+            });
+        // Without a hardware breakpoint no single step of the program is taken for a late hit, also right after a detach.
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t)
+            {
+                const std::uint64_t steps = InTarget(engine, "g_trapSteps");
+                engine.Debugger().Detach();
+                CHECK(engine.EnsureDebugger().Ok());
+                Wait(engine, 100);
+                const long before = engine.Process()->ReadValue<long>(steps).value_or(0);
+                Wait(engine, 400);
+                const long after = engine.Process()->ReadValue<long>(steps).value_or(0);
+                CHECK_MSG(after > before, "the program's own single steps do not arrive after a new attach: " + std::to_string(before) + " -> " + std::to_string(after));
+                engine.Debugger().Detach();
+            }, L" --trap-flag");
     }
 
     int RunVehHost(const std::vector<std::string>& arguments)

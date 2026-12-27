@@ -31,6 +31,7 @@ namespace Manifold::Debug
         constexpr std::uint64_t kMaxReturnSteps = 2000000;
         constexpr std::uint64_t kStaleHardwareMilliseconds = 5000;
         constexpr std::uint64_t kAttachSettleMilliseconds = 2000;
+        constexpr std::uint64_t kDetachDrainMilliseconds = 500;
         constexpr std::uint64_t kHiddenCheckMilliseconds = 15;
         constexpr int kThreadHideFromDebugger = 0x11;
 
@@ -2117,7 +2118,34 @@ namespace Manifold::Debug
         std::unique_lock lock(m_lock);
         RunTasks();
         if (!exited)
+        {
+            // CleanUp counts as a use of the hardware breakpoints; without any, a single step is the program's own.
+            const std::uint64_t hardwareTick = AnyHardware() ? ::GetTickCount64() : m_lastHardwareTick;
             CleanUp();
+            m_lastHardwareTick = hardwareTick;
+            // ∑ What the threads ran into before the clean-up is still queued, the step a resume from an int3
+            //   just asked for as well: DebugActiveProcessStop hands these exceptions to the process, which ends
+            //   it. Without breakpoints HandleException takes each as a late one and lets the thread run on.
+            m_breakpoints.clear();
+            const std::uint64_t until = ::GetTickCount64() + kDetachDrainMilliseconds;
+            while (!exited && ::GetTickCount64() < until && ::WaitForDebugEventEx(&event, 20))
+            {
+                DWORD status = DBG_CONTINUE;
+                bool enterBreak = false;
+                std::string reason;
+                std::uint64_t breakpointAddress = 0;
+                std::uint32_t breakThread = 0;
+                if (event.dwDebugEventCode == EXCEPTION_DEBUG_EVENT)
+                    status = HandleException(&event, enterBreak, reason, breakpointAddress, breakThread);
+                else if (event.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT && event.u.LoadDll.hFile)
+                    ::CloseHandle(event.u.LoadDll.hFile);
+                else if (event.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT && event.u.CreateProcessInfo.hFile)
+                    ::CloseHandle(event.u.CreateProcessInfo.hFile);
+                exited = event.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT;
+                ::ContinueDebugEvent(event.dwProcessId, event.dwThreadId, status);
+            }
+            m_cause = {};
+        }
         for (auto& [address, breakpoint] : m_breakpoints)
             breakpoint.Inserted = false;
         m_attached = false;
@@ -2141,6 +2169,7 @@ namespace Manifold::Debug
         m_breakpoints.swap(kept);
         for (auto& [id, thread] : m_threads)
         {
+            thread->UntilReturn = false;
             if (thread->Reinsert || thread->Stepping)
             {
                 ContextHolder context(m_is64Bit);
