@@ -506,6 +506,64 @@ namespace Manifold::Tests
             engine.NewTable();
         }
 
+        volatile std::int32_t g_choice = 0;
+        volatile std::int32_t g_weapon = 0;
+
+        // Change Value on Enter starts at the record's own value, not at the row the last dialog was left on.
+        void ValueDialogStartsAtTheValue()
+        {
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            Table::MemoryRecord& record = engine.Table().AddValue("choice", Format("%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(&g_choice))), Scan::ValueType::FourBytes);
+            record.DropDown = { { "0", "Off" }, { "1", "Slow" }, { "2", "Fast" } };
+            engine.Table().Select(record.Id, false);
+            for (const std::int32_t value : { 0, 1 })
+            {
+                g_choice = value;
+                engine.RefreshValues(true);
+                frames.Frames(workspace, 3);
+                frames.Key(workspace, ImGuiKey_Enter, "##addresslist");
+                frames.Frames(workspace, 2);
+                CHECK_MSG(ShowsWindow("Change value##main"), "Enter opened no Change Value dialog");
+                frames.Key(workspace, ImGuiKey_DownArrow);
+                frames.Key(workspace, ImGuiKey_Enter);
+                frames.Frames(workspace, 3);
+                CHECK_MSG(g_choice == value + 1, Format("one row down from the value %d is %d", value, g_choice));
+            }
+            const auto oneRowDown = [&]
+                {
+                    g_choice = 0;
+                    engine.RefreshValues(true);
+                    frames.Frames(workspace, 3);
+                    frames.Key(workspace, ImGuiKey_Enter, "##addresslist");
+                    frames.Frames(workspace, 2);
+                    frames.Key(workspace, ImGuiKey_DownArrow);
+                    frames.Key(workspace, ImGuiKey_Enter);
+                    frames.Frames(workspace, 3);
+                    return g_choice;
+                };
+            record.DropDown = { { "0", "Slot : Axe" }, { "1", "Slot : Bow" } };
+            record.DropDownDescriptionOnly = true;
+            const std::int32_t described = oneRowDown();
+            CHECK_MSG(described == 1, Format("one row down from the description \"Slot : Axe\" is %d", described));
+            // with several records selected, the list and the row are those of the record Enter is pressed on
+            record.DropDown = { { "0", "Off" }, { "1", "On" } };
+            record.DropDownDescriptionOnly = false;
+            Table::MemoryRecord& weapon = engine.Table().AddValue("weapon", Format("%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(&g_weapon))), Scan::ValueType::FourBytes);
+            weapon.DropDown = { { "10", "Sword" }, { "20", "Axe" }, { "30", "Bow" } };
+            frames.Frames(workspace, 3);
+            frames.Key(workspace, ImGuiKey_Home, "##addresslist");
+            engine.Table().Select(weapon.Id, false);
+            engine.Table().Select(record.Id, true);
+            const std::int32_t several = oneRowDown();
+            CHECK_MSG(several == 1, Format("one row down from the value 0 with another record selected before it is %d", several));
+            engine.NewTable();
+        }
+
         // The record editor opened on record 5 of one table, then another table loaded: Apply must not write into record 5 of
         // the new table.
         void RecordEditorAfterTableReplaced()
@@ -1780,6 +1838,7 @@ namespace Manifold::Tests
             RestartElevatedAsksFirst();
             UpdateDialogShownTwice();
             ValueUndoAfterTableReplaced();
+            ValueDialogStartsAtTheValue();
             RecordEditorAfterTableReplaced();
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();

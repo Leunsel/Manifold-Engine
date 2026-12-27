@@ -2662,11 +2662,7 @@ namespace Manifold::UI
             break;
         case Command::ChangeRecordValue:
             if (value && !engine.Lua().AddressListEvent("onvaluechange", record))
-            {
-                m_valueTargets = list.Selected(record->Id) ? list.Selection() : std::vector<int>{ record->Id };
-                m_valueText = record->ValueText == "??" ? "" : record->ValueText;
-                m_valueDialog = true;
-            }
+                OpenValueDialog(*record);
             break;
         case Command::EditValueInline:
             if (value)
@@ -4014,6 +4010,7 @@ namespace Manifold::UI
         if (!list.Selected(record.Id))
             list.Select(record.Id, false);
         m_valueTargets = list.Selection();
+        std::iter_swap(m_valueTargets.begin(), std::find(m_valueTargets.begin(), m_valueTargets.end(), record.Id)); // the dialog shows the list of the first one
         m_valueText = record.ValueText == "??" ? "" : record.ValueText;
         m_valueSearch.clear();
         m_valueEntries = static_cast<std::size_t>(-1);
@@ -4022,7 +4019,7 @@ namespace Manifold::UI
         const std::vector<Table::DropDownEntry>& entries = m_engine.DropDownOf(record);
         if (!entries.empty())
         {
-            const std::size_t colon = m_valueText.find(" : ");
+            const std::size_t colon = record.DropDownDescriptionOnly ? std::string::npos : m_valueText.find(" : ");
             if (colon != std::string::npos)
                 m_valueText.resize(colon);
             m_valueCursor = FindEntry(entries, m_valueText);
