@@ -658,7 +658,7 @@ namespace Manifold::UI
             }
             if (info.Kind == Target::MonoMemberKind::Field && !info.Literal && (info.Static || inspection.Object))
             {
-                if (address && (!info.Static || info.StaticData))
+                if (address && (!info.Static || (info.StaticData && info.Offset >= 0)))
                 {
                     ImGui::Separator();
                     AddressMenuItems(m_workspace, address, ShowHex | WatchAccesses | WatchWrites | AddToList | CopyAddress,

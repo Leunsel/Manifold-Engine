@@ -358,12 +358,14 @@ namespace Manifold::Target
                 const std::uint32_t flags = static_cast<std::uint32_t>(Call("mono_field_get_flags", *field).value_or(0) & 0xFFFFFFFFu);
                 member.Static = (flags & kFieldStatic) != 0;
                 member.Literal = (flags & kFieldLiteral) != 0;
+                // ∑ Only making the vtable marks a thread static, by setting its offset to -1.
+                if (member.Static)
+                    statics();
                 member.Offset = static_cast<int>(Call("mono_field_get_offset", *field).value_or(0) & 0xFFFFFFFFu);
                 if (const auto type = Call("mono_field_get_type", *field); type && *type)
                     member.Type = TypeInfo(*type);
                 if (member.Static)
                 {
-                    statics();
                     member.VTable = vtable;
                     member.StaticData = staticData;
                     if (member.Literal && vtable && literal && member.Type.Size <= 64)

@@ -706,6 +706,9 @@ namespace Manifold::Tests
                 eq(m.address(H, "stats.armor"), H + m.fieldOffset("Game.Hero", "stats") + 4, "address in a struct")
                 eq(readInteger(m.staticAddress("Game.Hero", "s_count")), 2, "static address")
                 eq(m.staticAddress("Game.Hero", "MaxLevel"), nil, "a constant's address")
+                eq(m.staticAddress("Game.Session", "s_perThread"), nil, "a thread static's address in the shared storage")
+                _, e = m.value("Game.Session:s_perThread"); eq(e and e.code, "ME-4105", "a thread static's value")
+                eq(readInteger(m.staticAddress("Game.Session", "s_shared")), 222, "the static behind a thread static")
                 local c = assert(m.class("Game.Hero"))
                 local fields, statics, methods = {}, {}, {}
                 for _, f in ipairs(c.fields) do fields[f.name] = f end

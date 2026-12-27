@@ -1986,16 +1986,19 @@ namespace Manifold::Tests
         struct FieldsTag {};
         struct PropertiesTag {};
         struct TreeTag {};
+        struct OpenStaticsTag {};
         constexpr auto Private(OpenObjectTag);
         constexpr auto Private(FilterTag);
         constexpr auto Private(FieldsTag);
         constexpr auto Private(PropertiesTag);
         constexpr auto Private(TreeTag);
+        constexpr auto Private(OpenStaticsTag);
         template struct Reach<OpenObjectTag, &UI::MonoWindow::OpenObject>;
         template struct Reach<FilterTag, &UI::MonoWindow::m_memberFilter>;
         template struct Reach<FieldsTag, &UI::MonoWindow::m_showFields>;
         template struct Reach<PropertiesTag, &UI::MonoWindow::m_showProperties>;
         template struct Reach<TreeTag, &Target::UnityExplorer::m_tree>;
+        template struct Reach<OpenStaticsTag, &UI::MonoWindow::OpenStatics>;
 
         // The test target as a Unity game, opened with its classes read, and the Mono window over it.
         struct UnityGame
@@ -2072,6 +2075,23 @@ namespace Manifold::Tests
                     idle = Unity().State().Busy ? 0 : idle + 1;
                 }
                 return text;
+            }
+
+            // Moves the mouse over the value of the only member that the filter leaves, the last row drawn.
+            bool PointAtValue()
+            {
+                const ImGuiTable* table = nullptr;
+                ImGuiContext& context = *ImGui::GetCurrentContext();
+                for (int i = 0; i < context.Tables.GetMapSize(); ++i)
+                {
+                    const ImGuiTable* candidate = context.Tables.TryGetMapData(i);
+                    if (candidate && candidate->ColumnsCount == 3 && candidate->LastFrameActive >= context.FrameCount - 1)
+                        table = candidate;
+                }
+                CHECK_MSG(table, "no member table");
+                if (table)
+                    ImGui::GetIO().AddMousePosEvent(table->Columns[2].WorkMinX + 20.0f, (table->RowPosY1 + table->RowPosY2) * 0.5f);
+                return table != nullptr;
             }
 
             void Open(std::uint64_t object, bool fromScan)
@@ -2151,19 +2171,8 @@ namespace Manifold::Tests
                     CHECK(game.App.Process()->Write(text + 0x10, &length, sizeof(length)).Ok() && game.App.Process()->Write(text + 0x14, wide.data(), wide.size() * 2).Ok());
                     CHECK_MSG(inGame() == before, std::string(what) + ": the text did not get into the game: " + unity.State().Error);
                     game.Draw([&] { unity.Refresh(id + 1, true); }); // the window's own inspection of it
-                    const ImGuiTable* table = nullptr;
-                    ImGuiContext& context = *ImGui::GetCurrentContext();
-                    for (int i = 0; i < context.Tables.GetMapSize(); ++i)
-                    {
-                        const ImGuiTable* candidate = context.Tables.TryGetMapData(i);
-                        if (candidate && candidate->ColumnsCount == 3 && candidate->LastFrameActive >= context.FrameCount - 1)
-                            table = candidate;
-                    }
-                    CHECK_MSG(table, "no member table");
-                    if (!table)
+                    if (!game.PointAtValue())
                         return;
-                    // the filter leaves one row, the last one drawn
-                    io.AddMousePosEvent(table->Columns[2].WorkMinX + 20.0f, (table->RowPosY1 + table->RowPosY2) * 0.5f);
                     for (const bool down : { false, true, false, true, false })
                     {
                         io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
@@ -2322,6 +2331,45 @@ namespace Manifold::Tests
                 "a GameObject whose three children could not be read shows " + (at == std::string::npos ? "nothing" : ReplaceAll(text.substr(at, 60), "\n", " | ")));
         }
 
+        // A thread static has no address in the storage that all threads share, so its menu may not offer one.
+        void ThreadStaticHasNoAddress(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            const auto session = game.App.Mono().ClassDetails("Game.Session");
+            CHECK(session);
+            if (!session)
+                return;
+            game.Draw();
+            game.Draw([&] { (*game.Window.*Private(OpenStaticsTag{}))(session->Handle); });
+            game.Settle();
+            const auto menu = [&](const char* field)
+                {
+                    (*game.Window).*Private(FilterTag{}) = field;
+                    game.Draw();
+                    game.PointAtValue();
+                    for (const bool down : { false, true, false })
+                    {
+                        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, down);
+                        game.Shot();
+                    }
+                    const std::string text = game.Shot();
+                    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+                    game.Shot();
+                    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+                    game.Draw();
+                    return text;
+                };
+            const std::string shared = menu("s_shared");
+            const std::string perThread = menu("s_perThread");
+            CHECK_MSG(shared.find("222") != std::string::npos && shared.find("Copy the Value") != std::string::npos && shared.find("Add to the Address List") != std::string::npos,
+                "no menu with an address for a static field: " + shared.substr(0, 400));
+            CHECK_MSG(perThread.find("(thread static)") != std::string::npos, "a thread static does not say so");
+            CHECK_MSG(perThread.find("Copy the Value") != std::string::npos && perThread.find("Add to the Address List") == std::string::npos,
+                "the menu of a thread static offers an address in the shared storage");
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -2347,6 +2395,7 @@ namespace Manifold::Tests
             InspectorEditsTheWholeText(target);
             SceneListWaitsAfterAFailure(target);
             UnreadableChildrenKeepTheirCount(target);
+            ThreadStaticHasNoAddress(target);
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             return Totals().Failures - before;
         }

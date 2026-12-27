@@ -241,16 +241,21 @@ namespace
     ApiHeroArray g_apiWeapons = { &g_apiHeroArrayVT, nullptr, nullptr, 2, { &g_apiHeroB, nullptr } };
     ApiHero g_apiHeroA = { &g_apiHeroVT, nullptr, 250, &g_apiAyla, { 1.5f, 7 }, &g_apiWeapons, 1, &g_apiHeroB, -1 };
     ApiHeroStatics g_apiHeroStatics = { &g_apiHeroA, 2 };
+    // A [ThreadStatic] field first: as in Mono, its offset is one in the shared storage until the class gets its vtable, then -1.
+    std::int32_t g_apiSessionStatics[] = { 111, 222 };
+    FakeField g_apiSessionFields[] = { { "s_perThread", 0, 0x08, 0x10 }, { "s_shared", 4, 0x08, 0x10 } };
+    FakeVTable g_apiSessionVT = { &kApiClasses[5] };
     const FakeClass kApiClasses[] = {
         { "System", "String", nullptr, 0, nullptr, 0, &kApiImage, false, 0, 0, 0, nullptr, nullptr, nullptr, &g_apiStringVT },
         { "Game", "Stats", nullptr, 0, kApiStatsFields, 2, &kApiImage, true, 8, 0 },
         { "Game", "Side", nullptr, 0, kApiSideFields, 3, &kApiImage, true, 4, 0x08, 0, nullptr, nullptr, nullptr, &g_apiSideVT },
-        { "Game", "Hero", kApiHeroMethods, 3, kApiHeroFields, 10, &kApiImage, false, 0, 0, 0, nullptr, &g_apiHeroStatics, &kApiHeroType, &g_apiHeroVT, &kApiClasses[5] },
+        { "Game", "Hero", kApiHeroMethods, 3, kApiHeroFields, 10, &kApiImage, false, 0, 0, 0, nullptr, &g_apiHeroStatics, &kApiHeroType, &g_apiHeroVT, &kApiClasses[6] },
         { "Game", "Hero[]", nullptr, 0, nullptr, 0, &kApiImage, false, 0, 0, 1, &kApiClasses[3], nullptr, nullptr, &g_apiHeroArrayVT },
+        { "Game", "Session", nullptr, 0, g_apiSessionFields, 2, &kApiImage, false, 0, 0, 0, nullptr, g_apiSessionStatics, nullptr, &g_apiSessionVT },
         // Hero's parent, reached only through mono_class_get_parent, like a class of an assembly that was not enumerated.
         { "Game", "Unit", nullptr, 0, nullptr, 0, &kApiImage },
     };
-    const FakeImage kApiImage = { "Assembly-Api", kApiClasses, 5 };
+    const FakeImage kApiImage = { "Assembly-Api", kApiClasses, 6 };
     bool g_monoApi = false;
 
     // A tiny JIT-info table so MethodNameAt (reverse resolution) has something to
@@ -546,7 +551,12 @@ extern "C"
         }
         return nullptr;
     }
-    __declspec(dllexport) void* mono_class_vtable(void*, void* klass) { return klass == &kAgentClass ? &g_agentVT : static_cast<FakeClass*>(klass)->VTable; }
+    __declspec(dllexport) void* mono_class_vtable(void*, void* klass)
+    {
+        if (klass == &kApiClasses[5])
+            g_apiSessionFields[0].Offset = -1;
+        return klass == &kAgentClass ? &g_agentVT : static_cast<FakeClass*>(klass)->VTable;
+    }
     __declspec(dllexport) void* mono_runtime_invoke(void* method, void*, void**, void** exception)
     {
         if (exception)
@@ -630,7 +640,7 @@ extern "C"
     }
     __declspec(dllexport) const char* mono_class_get_name(void* klass)
     {
-        if (klass == &kApiClasses[5] && ::InterlockedExchange(&g_apiSlowName, 0))
+        if (klass == &kApiClasses[6] && ::InterlockedExchange(&g_apiSlowName, 0))
             ::Sleep(5600);
         return static_cast<FakeClass*>(klass)->Name;
     }
