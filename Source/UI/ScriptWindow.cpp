@@ -233,7 +233,37 @@ namespace Manifold::UI
             return;
         }
         const Asm::AaSection section = Asm::HasSections(m_text) ? (disable ? Asm::AaSection::Disable : Asm::AaSection::Enable) : Asm::AaSection::Whole;
+        // ∑ All windows run in one memory, where a name means its newest block. For the run the blocks of this window go
+        //   last, so its script does not free the code of another one that uses the same name.
+        std::vector<Asm::AaAllocation>& blocks = m_engine.ScratchMemory().Allocations;
+        const std::vector<Asm::AaAllocation> before = blocks;
+        std::stable_partition(blocks.begin(), blocks.end(), [&](const Asm::AaAllocation& block) { return block.Owner.lock() != m_alive; });
         const Asm::AaResult result = m_engine.AutoAssemble(m_text, section, m_engine.ScratchMemory(), false, "window");
+        const auto place = [](const std::vector<Asm::AaAllocation>& list, const Asm::AaAllocation& block)
+            {
+                return std::find_if(list.begin(), list.end(), [&](const Asm::AaAllocation& other) { return other.Address == block.Address; }) - list.begin();
+            };
+        std::stable_sort(blocks.begin(), blocks.end(), [&](const Asm::AaAllocation& a, const Asm::AaAllocation& b) { return place(before, a) < place(before, b); });
+        std::string shared;
+        const auto warn = [&](std::string text)
+            {
+                shared += "  Warning: " + text;
+                m_engine.Notify(LogLevel::Warning, std::move(text));
+            };
+        for (Asm::AaAllocation& block : blocks)
+        {
+            if (place(before, block) < std::ssize(before))
+                continue;
+            block.Owner = m_alive;
+            if (std::any_of(before.begin(), before.end(), [&](const Asm::AaAllocation& other) { return other.Owner.lock() != m_alive && EqualsNoCase(other.Name, block.Name); }))
+                warn("\"" + block.Name + "\" is also the name of memory that another script holds in the game. Give it another name in one of the two: "
+                     "a window that was closed and opened again cannot tell them apart and switches off the newest.");
+        }
+        for (const Asm::AaAllocation& block : before)
+        {
+            if (!block.Global && !block.Owner.expired() && block.Owner.lock() != m_alive && std::none_of(blocks.begin(), blocks.end(), [&](const Asm::AaAllocation& other) { return other.Block == block.Block; }))
+                warn("This freed \"" + block.Name + "\", which the script of another window allocated. If that script is still on, the game can crash: give the memory another name in one of the two.");
+        }
         m_resultOk = result.Ok();
         if (!result.Ok())
             Sounds::Play(Sounds::Cue::Error);
@@ -247,6 +277,7 @@ namespace Manifold::UI
                 m_result += "  " + note + ".";
             for (const auto& [name, address] : result.Symbols)
                 m_result += "  " + name + " = " + Hex(address) + ".";
+            m_result += shared;
             LOG_SUCCESS("Auto Assembler", m_result);
             AddWarnings(result);
         }

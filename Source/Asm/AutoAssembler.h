@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +26,7 @@ namespace Manifold::Asm
         std::uint64_t Size = 0;
         std::uint64_t Block = 0;
         bool Global = false;
+        std::weak_ptr<int> Owner; // the open script window that allocated it
     };
 
     struct AaMemory

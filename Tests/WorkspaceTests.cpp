@@ -4,6 +4,7 @@
 #include "App/Settings.h"
 #include "App/Updates.h"
 #include "Core/Paths.h"
+#include "Core/RuntimeLog.h"
 #include "Core/Text.h"
 #include "Layout/Layout.h"
 #include "Lua/LuaEngine.h"
@@ -368,6 +369,87 @@ namespace Manifold::Tests
             ::TerminateProcess(target.hProcess, 0);
             ::CloseHandle(target.hProcess);
             ::CloseHandle(target.hThread);
+        }
+
+        // Two Auto Assemble windows whose scripts use one name for their memory: the second one switched on warns, each switches
+        // off its own, in either order, and one that frees the memory of the other says so.
+        void ScriptWindowsWithOneName(const std::filesystem::path& targetPath)
+        {
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            std::vector<std::string> windows;
+            for (const char* script : { "[ENABLE]\nalloc(newmem,$100)\nnewmem:\nret\n[DISABLE]\ndealloc(newmem)\n", "[ENABLE]\nglobalalloc(everyones,$100)\n[DISABLE]\ndealloc(everyones)\n" })
+            {
+                for (int copy = 0; copy < 2; ++copy)
+                {
+                    workspace.OpenScript(script, UI::kNoRecord);
+                    frames.Frames(workspace, 3);
+                    for (const ImGuiWindow* shown : ImGui::GetCurrentContext()->Windows)
+                    {
+                        const std::string name = shown->Name;
+                        const std::size_t at = name.find("###script");
+                        if (at != std::string::npos && name.find('/') == std::string::npos && std::find(windows.begin(), windows.end(), name.substr(at)) == windows.end())
+                            windows.push_back(name.substr(at));
+                    }
+                }
+            }
+            CHECK_MSG(windows.size() == 4, "no four script windows");
+            if (windows.size() != 4)
+                return;
+            // runs one part in a window; true when that warned
+            const auto run = [&](int window, bool on)
+                {
+                    const auto last = RuntimeLog::Last();
+                    CHECK(frames.Activate(workspace, windows[window], on ? ICON_FA_PLAY "  Execute [ENABLE]" : ICON_FA_STOP "  Execute [DISABLE]"));
+                    bool warned = false;
+                    for (const LogEntry& entry : RuntimeLog::Entries())
+                        warned = warned || (entry.Serial > (last ? last->Serial : 0) && entry.Level == LogLevel::Warning && entry.Message.find("another ") != std::string::npos);
+                    return warned;
+                };
+            const std::vector<Asm::AaAllocation>& blocks = engine.ScratchMemory().Allocations;
+            for (const int firstOff : { 0, 1 })
+            {
+                CHECK(!run(0, true) && blocks.size() == 1);
+                const std::uint64_t first = blocks.empty() ? 0 : blocks.back().Address;
+                CHECK_MSG(run(1, true) && blocks.size() == 2, "no warning about a name that another window's script uses");
+                const std::uint64_t second = blocks.empty() ? 0 : blocks.back().Address;
+                CHECK(!run(firstOff, false));
+                CHECK_MSG(blocks.size() == 1 && blocks.front().Address == (firstOff == 0 ? second : first), Format("window %d switched off the script of the other one", firstOff + 1));
+                CHECK(!run(1 - firstOff, false) && blocks.empty());
+            }
+            // the same window again without switching off is no other script; the blocks stay in the order of their age
+            CHECK(!run(0, true) && run(1, true) && blocks.size() == 2);
+            const std::vector<Asm::AaAllocation> aged = blocks;
+            CHECK(run(0, true) && blocks.size() == 3);
+            CHECK_MSG(blocks.size() == 3 && aged.size() == 2 && blocks[0].Address == aged[0].Address && blocks[1].Address == aged[1].Address, "a run moved the blocks of earlier ones");
+            CHECK(!run(1, false) && blocks.size() == 2);
+            CHECK_MSG(run(1, false) && blocks.size() == 1, "no warning although a window freed the memory of the other one");
+            CHECK(!run(0, false) && blocks.empty());
+            // what globalalloc takes is meant for all scripts, and dealloc leaves it in the game
+            CHECK(!run(2, true) && !run(3, true) && blocks.size() == 1);
+            CHECK_MSG(!run(3, false) && blocks.empty(), "a warning about memory that all scripts share");
+            // another process: nothing is held there, and an address means nothing any more
+            CHECK(!run(0, true) && blocks.size() == 1);
+            const std::uint64_t left = blocks.empty() ? 0 : blocks.back().Block;
+            std::wstring command = L"\"" + targetPath.wstring() + L"\"";
+            STARTUPINFOW startup{ sizeof(startup) };
+            PROCESS_INFORMATION target{};
+            CHECK(::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &target));
+            ::Sleep(300);
+            CHECK(engine.OpenProcess(MakeProcessId(target.dwProcessId)).Ok());
+            CHECK_MSG(!run(1, true) && blocks.size() == 1, "a warning about memory in another process");
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            ::TerminateProcess(target.hProcess, 0);
+            ::CloseHandle(target.hProcess);
+            ::CloseHandle(target.hThread);
+            CHECK(blocks.empty() && engine.Process()->Free(left).Ok()); // so the next block can get this address
+            CHECK(!run(1, true));
+            CHECK_MSG(run(0, true), "no warning about the block of the other window at an address this one had before");
+            CHECK(!run(1, false) && !run(0, false) && blocks.empty());
         }
 
         bool ShowsSaveError()
@@ -1886,6 +1968,7 @@ namespace Manifold::Tests
             QuitResumesPausedProcess(target);
             ReopenedWindowsKeepTheirIds();
             ClosedWindowsLeaveNoneBehind(target);
+            ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             return Totals().Failures - before;
         }
     }
