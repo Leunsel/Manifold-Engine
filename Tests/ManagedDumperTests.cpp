@@ -259,6 +259,10 @@ namespace Manifold::Tests
             // ∑ Mono ends the process (g_error) when Type.GetTypeCode is asked about a function pointer type, and Unity
             //   modules have fields of that type.
             CHECK_MSG(text.find("GetTypeCode") == std::string_view::npos, "the managed assembly calls Type.GetTypeCode");
+            // ∑ Unity's older mono.dll ends the process at the second function pointer type that reflection meets, so the
+            //   runtime itself is asked about the fields first. Only a real mono.dll shows the rest.
+            CHECK_MSG(text.find("mono_class_get_fields") != std::string_view::npos, "the managed assembly reflects fields of the older Mono without a look at their types");
+            CHECK_MSG(text.find("get_IsConstructor") == std::string_view::npos, "the managed assembly asks reflection for the flags of every method");
         }
 
         int RunChild(const std::wstring& arguments, DWORD waitMs)

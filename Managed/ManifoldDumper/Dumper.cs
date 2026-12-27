@@ -241,7 +241,9 @@ namespace Manifold.Managed
                 try
                 {
                     methodName = method.Name;
-                    methodFlags = (method.IsStatic ? 1u : 0u) | (method.IsVirtual ? 2u : 0u) | (method.IsAbstract ? 4u : 0u) | (method.IsConstructor ? 8u : 0u);
+                    MethodAttributes attributes = OldMono.Runs ? OldMono.Attributes(method) : method.Attributes;
+                    methodFlags = ((attributes & MethodAttributes.Static) != 0 ? 1u : 0u) | ((attributes & MethodAttributes.Virtual) != 0 ? 2u : 0u) |
+                        ((attributes & MethodAttributes.Abstract) != 0 ? 4u : 0u) | (method is ConstructorInfo && (attributes & MethodAttributes.Static) == 0 ? 8u : 0u);
                     if (m_mono)
                         handle = NativeAddress.From(method.MethodHandle.Value);
                 }
@@ -259,7 +261,13 @@ namespace Manifold.Managed
         {
             try
             {
-                return type.GetFields(Members);
+                List<IntPtr> safe = OldMono.Runs ? OldMono.SafeFields(type) : null;
+                if (safe == null)
+                    return type.GetFields(Members);
+                List<FieldInfo> fields = new List<FieldInfo>();
+                foreach (IntPtr field in safe)
+                    fields.Add(FieldInfo.GetFieldFromHandle((RuntimeFieldHandle)Activator.CreateInstance(typeof(RuntimeFieldHandle), BindingFlags.NonPublic | BindingFlags.Instance, null, new object[] { field }, null)));
+                return fields.ToArray();
             }
             catch (Exception)
             {
@@ -370,6 +378,55 @@ namespace Manifold.Managed
             if (type.BaseType == null && !type.IsInterface)
                 return 0x1B;
             return type.IsValueType ? 0x11u : 0x12u;
+        }
+    }
+
+    // ∑ The Mono before .NET 4 (Unity's mono.dll) cannot compare function pointer types: the second one that reflection
+    //   meets ends the process, and no catch block sees that. A field object brings its type along and the flags of a
+    //   method its return type, so the runtime itself is asked for both.
+    static class OldMono
+    {
+        public static readonly bool Runs = Environment.Version.Major < 4 && Type.GetType("Mono.Runtime") != null && Answers();
+
+        [DllImport("kernel32")] static extern IntPtr GetModuleHandle(string name);
+        [DllImport("mono", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr mono_class_get_fields(IntPtr klass, ref IntPtr next);
+        [DllImport("mono", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr mono_field_get_type(IntPtr field);
+        [DllImport("mono", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr mono_type_get_name(IntPtr type);
+        [DllImport("mono", CallingConvention = CallingConvention.Cdecl)] static extern void g_free(IntPtr text);
+
+        // A runtime under another name would bring a second one in from the folder of the game.
+        static bool Answers()
+        {
+            try
+            {
+                return GetModuleHandle("mono.dll") != IntPtr.Zero && SafeFields(typeof(Dumper)) == null;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        // The fields without a function pointer, or null when no field has one.
+        public static List<IntPtr> SafeFields(Type type)
+        {
+            List<IntPtr> safe = new List<IntPtr>();
+            int all = 0;
+            IntPtr klass = Marshal.ReadIntPtr(type.TypeHandle.Value);
+            IntPtr next = IntPtr.Zero;
+            for (IntPtr field; (field = mono_class_get_fields(klass, ref next)) != IntPtr.Zero; ++all)
+            {
+                IntPtr text = mono_type_get_name(mono_field_get_type(field));
+                if (!(Marshal.PtrToStringAnsi(text) ?? "").Contains("MonoFNPtrFakeClass"))
+                    safe.Add(field);
+                g_free(text);
+            }
+            return safe.Count == all ? null : safe;
+        }
+
+        public static MethodAttributes Attributes(MethodBase method)
+        {
+            return (MethodAttributes)(ushort)Marshal.ReadInt16(method.MethodHandle.Value);
         }
     }
 
