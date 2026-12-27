@@ -664,6 +664,36 @@ local s = getAddressList().getMemoryRecordByID(99)
             CHECK(engine.AddToRecord(tenths, -0.3).Ok());
             CHECK_MSG(bytes[4] == 12 && bytes[5] == 0xCC, "1.5 decreased by 0.3 in tenths: " + HexBytes(bytes));
         }
+
+        // A text that is a value of the drop-down list is that value, also when another entry is described by it.
+        void DropDownValueBeforeDescription()
+        {
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            std::int32_t value = -1;
+            Table::MemoryRecord& level = engine.Table().AddValue("level", Hex(reinterpret_cast<std::uintptr_t>(&value)), Scan::ValueType::FourBytes);
+            const auto writes = [&](const char* text, std::int32_t wanted)
+                {
+                    value = -1;
+                    CHECK(engine.WriteRecord(level, text).Ok());
+                    CHECK_MSG(*const_cast<volatile std::int32_t*>(&value) == wanted, std::string(text) + " wrote " + std::to_string(value) + ", wanted " + std::to_string(wanted));
+                };
+            level.DropDown = { { "0", "1" }, { "1", "2" }, { "2", "3" } };
+            writes("1", 1);
+            writes("2", 2);
+            writes("3", 2);
+            level.DropDown = { { "5", "Low" }, { "7", "5" } };
+            writes("low", 5);
+            writes("9", 9);
+            // what a list that shows descriptions only shows is one: written back, it keeps the value
+            level.DropDown = { { "0", "1" }, { "1", "2" }, { "2", "3" } };
+            level.DropDownDescriptionOnly = true;
+            value = 1;
+            const std::string shown = engine.FormatRecord(level, engine.ReadRecord(level));
+            CHECK_EQ(shown, std::string("2"));
+            writes(shown.c_str(), 1);
+        }
     }
 
     int RunRecordDebugTests()
@@ -681,6 +711,7 @@ local s = getAddressList().getMemoryRecordByID(99)
         CheckOnlyRunsNoLua();
         RemoveSwitchesOffBelow();
         IncreaseThroughCustomType();
+        DropDownValueBeforeDescription();
         return Totals().Failures - before;
     }
 }

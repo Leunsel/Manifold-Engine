@@ -268,10 +268,13 @@ namespace Manifold
             if (!record.AddressOk)
                 return Status::Fail(ErrorCode::ExprSyntax, record.AddressError.empty() ? record.Address : record.AddressError);
             std::string valueText(TrimView(text));
-            for (const Table::DropDownEntry& entry : DropDownOf(record))
+            const std::vector<Table::DropDownEntry>& entries = DropDownOf(record);
+            // a value of the list is meant as one, unless the list shows descriptions only
+            if (record.DropDownDescriptionOnly || std::none_of(entries.begin(), entries.end(), [&](const Table::DropDownEntry& entry) { return EqualsNoCase(entry.Value, valueText); }))
             {
-                if (EqualsNoCase(entry.Text, valueText))
-                    valueText = entry.Value;
+                const auto named = std::find_if(entries.begin(), entries.end(), [&](const Table::DropDownEntry& entry) { return EqualsNoCase(entry.Text, valueText); });
+                if (named != entries.end())
+                    valueText = named->Value;
             }
             Scan::ValueFormat format = record.Format(m_engine.Session().Process()->PointerSize());
             const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName);
