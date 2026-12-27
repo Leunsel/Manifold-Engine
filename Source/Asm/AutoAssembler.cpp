@@ -13,6 +13,7 @@
 #include <cctype>
 #include <fstream>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <sstream>
 
@@ -1527,7 +1528,8 @@ namespace Manifold::Asm
                     return found->second;
                 if (const auto found = m_placed.find(key); found != m_placed.end())
                     return found->second;
-                for (const AaAllocation& allocation : m_memory.Allocations)
+                // the newest first: a script without dealloc keeps the block of every run
+                for (const AaAllocation& allocation : m_memory.Allocations | std::views::reverse)
                 {
                     if (EqualsNoCase(allocation.Name, name))
                         return allocation.Address;
@@ -2656,12 +2658,13 @@ namespace Manifold::Asm
                 }
                 for (const auto& [name, line] : deallocs)
                 {
-                    auto found = std::find_if(m_memory.Allocations.begin(), m_memory.Allocations.end(), [&](const AaAllocation& allocation) { return EqualsNoCase(allocation.Name, name); });
-                    if (found == m_memory.Allocations.end())
+                    const auto newest = std::find_if(m_memory.Allocations.rbegin(), m_memory.Allocations.rend(), [&](const AaAllocation& allocation) { return EqualsNoCase(allocation.Name, name); });
+                    if (newest == m_memory.Allocations.rend())
                     {
                         Step(line, "dealloc(" + name + ")", "nothing allocated under this name; nothing freed");
                         continue;
                     }
+                    const auto found = std::prev(newest.base());
                     if (found->Global)
                     {
                         Step(line, "dealloc(" + name + ")", "globalalloc memory at " + Hex(found->Address) + " stays, as it is shared");

@@ -1279,6 +1279,25 @@ namespace Manifold::Tests
                 release(memory);
             }
             {
+                // a script without dealloc keeps the block of every run: its [DISABLE] part means the newest one
+                Asm::AaMemory memory;
+                const char* script = "[ENABLE]\nalloc(aaStop,8)\naaStop:\ndd 0\n[DISABLE]\naaStop:\ndd 1\n";
+                Asm::AaOptions disable = options;
+                options.Section = Asm::AaSection::Enable;
+                disable.Section = Asm::AaSection::Disable;
+                Expect(report, Asm::RunAutoAssembler(script, host, memory, options).Ok() && Asm::RunAutoAssembler(script, host, memory, disable).Ok(), "switched on and off once");
+                const std::uint64_t old = cave(memory, "aaStop");
+                Expect(report, Asm::RunAutoAssembler(script, host, memory, options).Ok(), "switched on again");
+                const std::uint64_t now = cave(memory, "aaStop");
+                const Asm::AaResult off = Asm::RunAutoAssembler(script, host, memory, disable);
+                Expect(report, off.Ok() && now != old && HexBytes(written(off, now, 4)) == "01 00 00 00", "the second [DISABLE] writes into the second block",
+                    AaOutcome(off) + (off.Writes.empty() ? std::string(", no write") : ", wrote at " + Hex(off.Writes.front().Address) + ", first block " + Hex(old) + ", second " + Hex(now)));
+                options.Section = Asm::AaSection::Whole;
+                Expect(report, Asm::RunAutoAssembler("dealloc(aaStop)\n", host, memory, options).Ok() && memory.Allocations.size() == 1 && memory.Allocations.front().Address == old,
+                    "dealloc frees the newest block of a name");
+                release(memory);
+            }
+            {
                 // registersymbol(flag) with flag: and no label() is a label on the real pass too, as in
                 // the syntax check
                 Asm::AaMemory memory;
