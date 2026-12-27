@@ -1894,7 +1894,8 @@ namespace Manifold::Target
                     m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].Children.push_back(static_cast<int>(m_tree.Nodes.size()));
                     m_tree.Nodes.push_back(std::move(node));
                 }
-                m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].ChildCount = static_cast<int>(m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].Children.size());
+                if (error.empty())
+                    m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].ChildCount = static_cast<int>(m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].Children.size());
             }
         }
         if (!error.empty())

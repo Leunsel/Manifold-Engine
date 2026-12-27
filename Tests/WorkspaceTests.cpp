@@ -1985,14 +1985,17 @@ namespace Manifold::Tests
         struct FilterTag {};
         struct FieldsTag {};
         struct PropertiesTag {};
+        struct TreeTag {};
         constexpr auto Private(OpenObjectTag);
         constexpr auto Private(FilterTag);
         constexpr auto Private(FieldsTag);
         constexpr auto Private(PropertiesTag);
+        constexpr auto Private(TreeTag);
         template struct Reach<OpenObjectTag, &UI::MonoWindow::OpenObject>;
         template struct Reach<FilterTag, &UI::MonoWindow::m_memberFilter>;
         template struct Reach<FieldsTag, &UI::MonoWindow::m_showFields>;
         template struct Reach<PropertiesTag, &UI::MonoWindow::m_showProperties>;
+        template struct Reach<TreeTag, &Target::UnityExplorer::m_tree>;
 
         // The test target as a Unity game, opened with its classes read, and the Mono window over it.
         struct UnityGame
@@ -2288,6 +2291,37 @@ namespace Manifold::Tests
             CHECK_MSG(unread().empty() && text.find("Read Again") == std::string::npos, "not read after a search:" + unread());
         }
 
+        // The Mono test game has no agent, so its scene list is made here and reading the children of an object fails.
+        void UnreadableChildrenKeepTheirCount(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::UnityExplorer& unity = game.Unity();
+            const auto made = unity.RunForScript("A scene", [&]
+                {
+                    Target::UnityTree& tree = unity.*Private(TreeTag{});
+                    tree.Scenes.resize(1);
+                    tree.Scenes[0].Name = "Main";
+                    tree.Scenes[0].RootsLoaded = true;
+                    tree.Scenes[0].Roots = { 0 };
+                    tree.Nodes.resize(1);
+                    tree.Nodes[0].Name = "Player";
+                    tree.Nodes[0].ChildCount = 3;
+                    tree.Read = true;
+                    ++tree.Generation;
+                    return Status::Success();
+                });
+            CHECK(made->Wait(std::chrono::seconds(20)).Ok());
+            game.Draw();
+            game.Settle();
+            const std::string text = game.Draw();
+            CHECK_MSG(!unity.State().Error.empty() && !unity.Tree().Nodes[0].ChildrenLoaded, "the children were read, so this shows nothing");
+            const std::size_t at = text.find("Player");
+            CHECK_MSG(text.find("Player  (3)") != std::string::npos && text.find("Read Again") != std::string::npos,
+                "a GameObject whose three children could not be read shows " + (at == std::string::npos ? "nothing" : ReplaceAll(text.substr(at, 60), "\n", " | ")));
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -2312,6 +2346,7 @@ namespace Manifold::Tests
             InspectorCountsArrayElements(target);
             InspectorEditsTheWholeText(target);
             SceneListWaitsAfterAFailure(target);
+            UnreadableChildrenKeepTheirCount(target);
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             return Totals().Failures - before;
         }
