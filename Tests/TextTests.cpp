@@ -767,6 +767,12 @@ namespace Manifold::Tests
             buffer.MoveLines(1);
             CHECK_EQ(buffer.Text(), std::string("two\ntwo\none\nthree"));
             CHECK_EQ(buffer.SelectedText(), std::string("one\n"));
+            Text::TextBuffer last("one\ntwo");
+            last.Select(0, 4);
+            last.MoveLines(1);
+            CHECK_EQ(last.Text(), std::string("two\none"));
+            CHECK_MSG(last.Caret() <= last.Size() && last.SelectedText() == "one", "a line moved to the end selects \"" + std::string(last.Caret() <= last.Size() ? last.SelectedText() : "") +
+                "\", the caret is at " + std::to_string(last.Caret()) + " of " + std::to_string(last.Size()));
             buffer.DeleteLines();
             CHECK_EQ(buffer.Text(), std::string("two\ntwo\nthree"));
             buffer.SetCaret(buffer.Size(), false);

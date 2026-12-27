@@ -935,8 +935,9 @@ namespace Manifold::Text
             const std::size_t otherEnd = LineEnd(last + 1);
             const std::string other = m_text.substr(end + 1, otherEnd - end - 1);
             Apply(group, start, otherEnd - start, other + "\n" + block);
-            m_caret += other.size() + 1;
-            m_anchor += other.size() + 1;
+            // A selection that ends behind its line break has none to end behind in the last line.
+            m_caret = std::min(m_caret + other.size() + 1, m_text.size());
+            m_anchor = std::min(m_anchor + other.size() + 1, m_text.size());
         }
         End(group);
     }
