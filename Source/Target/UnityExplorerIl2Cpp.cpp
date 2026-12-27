@@ -1577,7 +1577,8 @@ namespace Manifold::Target
                     error = "Could not read the child objects: " + listed.Text;
             }
         }
-        nodes = Il2UnityNodes(read);
+        if (error.empty())
+            nodes = Il2UnityNodes(read);
         return error;
     }
 

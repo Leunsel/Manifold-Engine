@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -841,6 +842,26 @@ namespace Manifold::Tests
         CHECK(Act(unity, [&] { unity.ExpandNode(camera); }));
         CHECK(unity.Tree().Nodes[static_cast<std::size_t>(camera)].ChildrenLoaded);
         CHECK(counter("g_il2cppInvokes") > invokesPaused);
+
+        // A long list that Stop ends half way is read from its start the next time, and nothing of it is listed twice.
+        CHECK(Act(unity, [&] { unity.ReadScenes(); }));
+        CHECK(Act(unity, [&] { unity.ExpandScene(1); }));
+        {
+            const std::size_t list = static_cast<std::size_t>(std::max(0, NodeNamed(unity.Tree(), "Crowd")));
+            const std::int32_t invokes = counter("g_il2cppInvokes");
+            unity.ExpandNode(static_cast<int>(list));
+            CHECK(Until([&] { return counter("g_il2cppInvokes") > invokes + 6000; }, 10000));
+            unity.Cancel();
+            CHECK(Until([&] { return !unity.State().Busy; }, 5000));
+            CHECK_MSG(!unity.Tree().Nodes[list].ChildrenLoaded, "the list was complete before Stop, so this shows nothing");
+            CHECK(Act(unity, [&] { unity.ExpandNode(static_cast<int>(list)); }));
+            const Target::UnityTree now = unity.Tree();
+            std::set<std::uint64_t> objects;
+            for (const int child : now.Nodes[list].Children)
+                objects.insert(now.Nodes[static_cast<std::size_t>(child)].Object);
+            CHECK_MSG(objects.size() == 3000 && now.Nodes[list].Children.size() == objects.size(),
+                std::to_string(now.Nodes[list].Children.size()) + " children listed after Stop, " + std::to_string(objects.size()) + " different objects");
+        }
 
         // Stop and a new search drop what waits in the queue. Nothing of it may stay "loading": it is read when it is asked for again.
         CHECK(Act(unity, [&] { unity.ReadScenes(); }));
