@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstring>
 #include <future>
+#include <utility>
 
 #include <windows.h>
 
@@ -235,6 +236,9 @@ namespace Manifold
         }
         if (m_target.Process())
             CloseProcess();
+        // The blocks are addresses in the last process; opened again, it still holds them.
+        if (std::exchange(m_scratchProcess, id) != id)
+            m_scratchMemory = {};
         m_target.Attach(std::move(process).Value());
         for (const Table::TableSymbol& symbol : m_tables.TableSymbols())
         {

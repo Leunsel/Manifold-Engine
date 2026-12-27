@@ -252,6 +252,7 @@ namespace Manifold
         TableRuntime m_tables{ *this };
         std::unique_ptr<Lua::LuaEngine> m_lua;
         Asm::AaMemory m_scratchMemory;
+        ProcessId m_scratchProcess{};
         std::shared_ptr<const Disasm::DissectResult> m_codeDissect;
 
         NotificationCenter m_notifications;

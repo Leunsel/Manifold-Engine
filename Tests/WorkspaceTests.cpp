@@ -333,6 +333,43 @@ namespace Manifold::Tests
             CHECK_MSG(editors == 2, "opening record 3 of table b gave " + std::to_string(editors) + " script editors: the one of table a came back instead of a new one");
         }
 
+        // What a script without a record allocated belongs to the process it ran in: the same one opened again still has it, for
+        // another one these addresses mean nothing.
+        void ScratchMemoryOfAnotherProcess(const std::filesystem::path& targetPath)
+        {
+            const auto used = [](std::uint64_t address)
+                {
+                    MEMORY_BASIC_INFORMATION region{};
+                    return ::VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) && region.State == MEM_COMMIT;
+                };
+            Settings settings;
+            Engine engine(settings);
+            const std::vector<Asm::AaAllocation>& blocks = engine.ScratchMemory().Allocations;
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.AutoAssemble("alloc(newmem,$100)\nnewmem:\nret\n", false).Ok() && blocks.size() == 1);
+            const std::uint64_t first = blocks.empty() ? 0 : blocks.back().Address;
+            engine.CloseProcess();
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(used(first) && engine.AutoAssemble("dealloc(newmem)\n", false).Ok());
+            CHECK_MSG(!used(first), "the block of a script stayed after its process was opened again");
+            CHECK(engine.AutoAssemble("alloc(newmem,$100)\nnewmem:\nret\n", false).Ok() && blocks.size() == 1);
+            const std::uint64_t left = blocks.empty() ? 0 : blocks.back().Block;
+            std::wstring command = L"\"" + targetPath.wstring() + L"\"";
+            STARTUPINFOW startup{ sizeof(startup) };
+            PROCESS_INFORMATION target{};
+            CHECK(::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &target));
+            ::Sleep(300);
+            CHECK(engine.OpenProcess(MakeProcessId(target.dwProcessId)).Ok());
+            // what another script of this process has at that address
+            const bool placed = ::VirtualAllocEx(target.hProcess, reinterpret_cast<void*>(left), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) != nullptr;
+            const bool ran = engine.AutoAssemble("newmem:\nret\n", false).Ok();
+            CHECK_MSG(!ran && blocks.empty(), std::string(ran ? "a script wrote into" : "a script still knows") + " the newmem of the last process at " + Hex(left) + (placed ? "" : ", nothing is there"));
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok() && engine.Process()->Free(left).Ok());
+            ::TerminateProcess(target.hProcess, 0);
+            ::CloseHandle(target.hProcess);
+            ::CloseHandle(target.hThread);
+        }
+
         bool ShowsSaveError()
         {
             for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
@@ -1835,6 +1872,7 @@ namespace Manifold::Tests
             DeleteConfirmAfterDrop();
             EditorAfterTableReplaced();
             AddToTableAfterNewTable();
+            ScratchMemoryOfAnotherProcess(target);
             RestartElevatedAsksFirst();
             UpdateDialogShownTwice();
             ValueUndoAfterTableReplaced();
