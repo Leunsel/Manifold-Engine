@@ -8,8 +8,11 @@
 #include "Core/Text.h"
 #include "Layout/Layout.h"
 #include "Lua/LuaEngine.h"
+#include "Target/Mono.h"
+#include "Target/UnityExplorer.h"
 #include "Generated/IconsFontAwesome5.h"
 #include "Target/Process.h"
+#include "UI/MonoWindow.h"
 #include "UI/UpdateDialog.h"
 
 #include <windows.h>
@@ -1972,6 +1975,103 @@ namespace Manifold::Tests
             ::CloseHandle(target.hThread);
         }
 
+        // ∑ The window opens an object only from its own lists. An explicit instantiation may name private members, so a test
+        //   reaches the inspector without clicking through them.
+        template <typename Tag, auto Member> struct Reach
+        {
+            friend constexpr auto Private(Tag) { return Member; }
+        };
+        struct OpenObjectTag {};
+        constexpr auto Private(OpenObjectTag);
+        template struct Reach<OpenObjectTag, &UI::MonoWindow::OpenObject>;
+
+        // The test target as a Unity game, opened with its classes read, and the Mono window over it.
+        struct UnityGame
+        {
+            Settings Config;
+            Engine App{ Config };
+            FakeShell Shell;
+            UiFrames Frames;
+            PROCESS_INFORMATION Info{};
+            std::unique_ptr<Workspace> Space;
+            std::unique_ptr<UI::MonoWindow> Window;
+
+            UnityGame(const std::filesystem::path& path, const wchar_t* arguments)
+            {
+                std::wstring command = L"\"" + path.wstring() + L"\" " + arguments;
+                STARTUPINFOW startup{ sizeof(startup) };
+                ::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &Info);
+                for (int i = 0; i < 50 && !Window; ++i)
+                {
+                    ::Sleep(100);
+                    if (App.OpenProcess(MakeProcessId(Info.dwProcessId)) && App.Managed().Ensure())
+                    {
+                        Space = std::make_unique<Workspace>(App, Shell);
+                        Window = std::make_unique<UI::MonoWindow>(*Space);
+                    }
+                }
+                CHECK_MSG(Window, "could not open " + path.filename().string());
+                Unity().SetEnabled(true);
+            }
+
+            ~UnityGame()
+            {
+                Window.reset();
+                Space.reset();
+                App.CloseProcess();
+                ::TerminateProcess(Info.hProcess, 0);
+                ::WaitForSingleObject(Info.hProcess, 3000);
+                ::CloseHandle(Info.hProcess);
+                ::CloseHandle(Info.hThread);
+            }
+
+            Target::UnityExplorer& Unity() { return App.Mono().Unity(); }
+
+            // Draws until the explorer has nothing left to do; what the last frame shows as text.
+            std::string Draw(const std::function<void()>& first = {})
+            {
+                std::string text;
+                for (int i = 0, idle = 0; i < 400 && idle < 3; ++i)
+                {
+                    Frames.Frame([&] {
+                        ImGui::SetNextWindowSize(ImVec2(1500.0f, 950.0f));
+                        if (first && i == 0)
+                            first();
+                        ImGui::LogToBuffer();
+                        Window->Draw();
+                        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                        ImGui::LogFinish();
+                    });
+                    ::Sleep(20);
+                    idle = Unity().State().Busy ? 0 : idle + 1;
+                }
+                return text;
+            }
+
+            void Open(std::uint64_t object, bool fromScan)
+            {
+                Draw();
+                Draw([&] { (*Window.*Private(OpenObjectTag{}))(object, true, fromScan); });
+            }
+        };
+
+        void InspectorCountsArrayElements(const std::filesystem::path& target)
+        {
+            for (const wchar_t* name : { L"TestTarget.exe", L"TestTarget32.exe" })
+            {
+                UnityGame game(target.parent_path() / name, L"--mono-api");
+                if (!game.Window)
+                    continue;
+                std::string array;
+                CHECK(game.App.Lua().RunWithResult("return tostring(readPointer(manifold.mono.address('Game.Hero:s_main', 'weapons')))", "array", array).Ok());
+                game.Open(ParseDecimal(array).value_or(0), true);
+                const std::string text = game.Draw();
+                const std::size_t at = text.find("Elements (");
+                CHECK_MSG(text.find("Elements (2)") != std::string::npos && text.find("Hero", at) != std::string::npos,
+                    WideToUtf8(name) + ": an array of two shows " + (at == std::string::npos ? "no elements" : ReplaceAll(text.substr(at, 160), "\n", " | ")));
+            }
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1993,6 +2093,7 @@ namespace Manifold::Tests
             QuitResumesPausedProcess(target);
             ReopenedWindowsKeepTheirIds();
             ClosedWindowsLeaveNoneBehind(target);
+            InspectorCountsArrayElements(target);
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             return Totals().Failures - before;
         }

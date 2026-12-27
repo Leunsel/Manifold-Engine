@@ -524,8 +524,9 @@ namespace Manifold::UI
         const std::shared_ptr<Target::Process> process = m_engine.Process();
         if (!process)
             return;
-        std::uint64_t length = 0;
-        process->ReadExact(inspection.Object + 0x18, &length, sizeof(length));
+        const Target::MonoObjectLayout objects = Target::MonoLayoutFor(process->PointerSize());
+        std::uint32_t length = 0;
+        process->ReadExact(inspection.Object + objects.ArrayLength, &length, sizeof(length));
         const int count = static_cast<int>(std::min<std::uint64_t>(length, 1000000));
         const int size = std::max(1, layout.ElementSize);
         const std::string header = ICON_FA_LIST "  Elements (" + std::to_string(length) + ")###elements";
@@ -554,7 +555,7 @@ namespace Manifold::UI
                 ImGui::TextColored(ManifoldTheme::Label, "%d", i);
                 PopMono();
                 ImGui::TableNextColumn();
-                const std::uint64_t at = inspection.Object + 0x20 + static_cast<std::uint64_t>(i) * static_cast<std::uint64_t>(size);
+                const std::uint64_t at = inspection.Object + objects.ArrayData + static_cast<std::uint64_t>(i) * static_cast<std::uint64_t>(size);
                 Target::MonoShown shown;
                 if (process->ReadExact(at, bytes.data(), bytes.size()))
                     shown = unity.Format(layout.Element, bytes.data(), bytes.size());
