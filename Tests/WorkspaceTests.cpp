@@ -874,6 +874,86 @@ namespace Manifold::Tests
             }
         }
 
+        // A handler that deletes its record and returns false: there is nothing left to edit.
+        void HandlerDeletesItsRecord()
+        {
+            const auto check = [](const std::string& what, TwoRecords& list, const char* window)
+                {
+                    CHECK_MSG(list.App.Table().Count() == 1, what + ": the handler did not delete the record");
+                    CHECK_MSG(!ShowsWindow(window), what + " opened an editor for a record that its handler had deleted");
+                    CHECK_MSG(list.App.Table().Selection().empty(), what + " selected a record that its handler had deleted");
+                };
+            for (const ImGuiKey key : { ImGuiKey_Enter, ImGuiKey_F2 })
+            {
+                TwoRecords list;
+                list.Handle("OnValueChange", "false");
+                list.Press(key);
+                check(std::string("Change Value with ") + ImGui::GetKeyName(key), list, "Change value##main");
+            }
+            {
+                TwoRecords list;
+                list.Handle("OnDescriptionChange", "false");
+                list.Press(ImGuiKey_Enter, true);
+                check("Change Description", list, "Description##main");
+            }
+            {
+                TwoRecords list;
+                list.App.Table().FindById(list.Goes)->Kind = Table::RecordKind::Script;
+                list.Handle("OnAutoAssemblerEdit", "false");
+                list.Press(ImGuiKey_E, true);
+                check("Edit Script", list, "###script");
+            }
+            {
+                TwoRecords list;
+                list.App.Table().FindById(list.Goes)->Kind = Table::RecordKind::Script;
+                list.App.Table().FindById(list.Goes)->Description = "a script with a long name";
+                list.Handle("OnAutoAssemblerEdit", "true");
+                list.Press(ImGuiKey_E, true);
+                const auto last = RuntimeLog::Last();
+                CHECK_MSG(last && last->Message.find("\"a script with a long name\"") != std::string::npos, "the log names a script that its handler had deleted as: " + (last ? last->Message : std::string()));
+            }
+            const std::pair<const char*, const char*> items[] = { { "OnValueChange", ICON_FA_EDIT "  Change Value" }, { "OnDescriptionChange", ICON_FA_I_CURSOR "  Change Description" },
+                { "OnTypeChange", ICON_FA_EXCHANGE_ALT "  Change Type" } };
+            for (const auto& [event, item] : items)
+            {
+                TwoRecords list;
+                list.App.Options().TypeSubmenus = false;
+                list.Handle(event, "false");
+                list.ClickLast(ImGuiMouseButton_Right, 1);
+                list.Choose(item);
+                if (const int kind = static_cast<int>(Scan::ScanKind::Single); std::string(event) == "OnTypeChange")
+                    list.Choose("Float", "##Menu_", &kind);
+                check(std::string("the menu item of ") + event, list, std::string(event) == "OnValueChange" ? "Change value##main" : "Description##main");
+                CHECK_MSG(list.During.find("Browse This Memory Region") == std::string::npos, std::string("the menu went on with a record that ") + event + " had deleted");
+            }
+        }
+
+        // OnTypeChange deletes another selected record: Change Type in the menu goes on with those that are left.
+        void HandlerDeletesASelectedRecord()
+        {
+            TwoRecords list;
+            list.App.Options().TypeSubmenus = false;
+            list.App.Table().Select(list.Stays, true);
+            // of 300 new records one gets the place of the deleted one
+            const Status set = list.App.Lua().Run("getAddressList().OnTypeChange = function(list, record) list.getMemoryRecordByDescription('stays').destroy() "
+                "for i = 1, 300 do list.createMemoryRecord().Description = 'new' end return false end", "test");
+            CHECK_MSG(set.Ok(), set.Text);
+            const int kind = static_cast<int>(Scan::ScanKind::Single);
+            list.ClickLast(ImGuiMouseButton_Right, 1);
+            list.Choose(ICON_FA_EXCHANGE_ALT "  Change Type");
+            list.Choose("Float", "##Menu_", &kind);
+            int added = 0;
+            int changed = 0;
+            list.App.Table().ForEach([&](const Table::MemoryRecord& record)
+                {
+                    added += record.Description == "new";
+                    changed += record.Description == "new" && record.Type != Scan::ValueType::FourBytes;
+                });
+            CHECK_EQ(added, 300);
+            CHECK_MSG(list.App.Table().FindById(list.Goes)->Type == Scan::ValueType::Float, "Change Type did not reach the record that is left");
+            CHECK_MSG(changed == 0, "Change Type wrote into the place of a selected record that OnTypeChange had deleted, new records changed: " + std::to_string(changed));
+        }
+
         // O7: a structure renamed in Structure Dissect is still the structure a field's ChildStructStart points into, so the
         // field keeps that offset when the table is saved.
         void RenamedStructureKeepsChildStart()
@@ -3086,6 +3166,8 @@ namespace Manifold::Tests
             ValueDialogStartsAtTheValue();
             RecordEditorAfterTableReplaced();
             RowOfADeletedRecord();
+            HandlerDeletesItsRecord();
+            HandlerDeletesASelectedRecord();
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();
             DissectChildStartEdges();

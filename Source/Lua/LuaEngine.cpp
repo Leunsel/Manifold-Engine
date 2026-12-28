@@ -647,17 +647,19 @@ namespace Manifold::Lua
             lua_pop(m_state, 1);
             return false;
         }
+        // ∑ a record that the handler deleted counts as handled: there is nothing left to go on with
+        const auto gone = [&, id = record->Id]() { return m_engine.Table().FindById(id) != record; };
         PushAddressList(m_state);
         PushRecord(m_state, record);
         std::string error;
         if (!CallStack(2, 1, error))
         {
             m_engine.Notify(Status::Fail(ErrorCode::LuaRuntime, FirstLine(error)));
-            return false;
+            return gone();
         }
         const bool handled = lua_toboolean(m_state, -1) != 0;
         lua_pop(m_state, 1);
-        return handled;
+        return handled || gone();
     }
 
     void LuaEngine::RecordDestroyed(int id)

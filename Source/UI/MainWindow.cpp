@@ -132,9 +132,10 @@ namespace Manifold::UI
 
         bool TableHandlesScriptEdit(Lua::LuaEngine& lua, Table::MemoryRecord& record)
         {
+            const std::string description = record.Description;
             if (!lua.AddressListEvent("onautoassembleredit", &record))
                 return false;
-            LOG_INFO("Table", "The table's Lua script handles editing of \"" + record.Description + "\", so the editor stays closed.");
+            LOG_INFO("Table", "The table's Lua script handles editing of \"" + description + "\", so the editor stays closed.");
             return true;
         }
 
@@ -3569,6 +3570,7 @@ namespace Manifold::UI
     {
         Engine& engine = m_engine;
         auto selected = SelectedRecords();
+        const auto gone = [&, id = record.Id]() { return engine.Table().FindById(id) != &record; };
         ImGui::TextDisabled("%s", record.Description.c_str());
         ImGui::Separator();
         if (CommandItem(record.Active ? ICON_FA_TOGGLE_ON "  Deactivate" : ICON_FA_TOGGLE_OFF "  Activate", Command::ToggleRecords))
@@ -3581,6 +3583,8 @@ namespace Manifold::UI
                 RunRecordCommand(Command::ChangeRecordValue, &record);
             if (CommandItem(ICON_FA_I_CURSOR "  Edit the Value in Place", Command::EditValueInline))
                 RunRecordCommand(Command::EditValueInline, &record);
+            if (gone())
+                return;
             if (!m_release && CommandItem(ICON_FA_UNDO_ALT "  Undo Last Value Change", Command::UndoRecordValue, false, !m_valueUndo.empty()))
                 RunRecordCommand(Command::UndoRecordValue, &record);
             if (ImGui::BeginMenu(ICON_FA_SNOWFLAKE "  Freeze Mode"))
@@ -3610,11 +3614,13 @@ namespace Manifold::UI
                     .PointerSize = engine.HasProcess() ? engine.Process()->PointerSize() : 8, .Customs = CustomTypes(engine.Lua()) });
                 if (const Scan::TypeEntry* picked = TypeMenuItems(sections, &current, {}, engine.Options().TypeSubmenus); picked && !engine.Lua().AddressListEvent("ontypechange", &record))
                 {
-                    for (auto* target : selected)
+                    for (auto* target : SelectedRecords())
                         SetRecordType(*target, picked->Choice);
                     engine.RefreshValues(true);
                 }
                 ImGui::EndMenu();
+                if (gone())
+                    return;
             }
         }
         if (record.Kind == Table::RecordKind::Script && CommandItem(ICON_FA_CODE "  Edit Script", Command::EditScript))
@@ -3625,6 +3631,8 @@ namespace Manifold::UI
             RunRecordCommand(Command::AssignHotkey, &record);
         if (CommandItem(ICON_FA_I_CURSOR "  Change Description", Command::ChangeDescription))
             RunRecordCommand(Command::ChangeDescription, &record);
+        if (gone())
+            return;
         if (ImGui::BeginMenu(ICON_FA_SITEMAP "  Group Options"))
         {
             ImGui::MenuItem("Hide Children When Deactivated", nullptr, &record.Options.HideChildren);
