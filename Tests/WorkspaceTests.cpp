@@ -3815,6 +3815,36 @@ namespace Manifold::Tests
             CHECK_MSG(stage.Read("sent") == "keepX|keepY|", "a memo whose OnChange puts its text back got \"" + stage.Read("sent") + "\", not \"keepX|keepY|\"");
         }
 
+        // The dialogs of manifold.ui with the keyboard: Enter presses the button it is on, and only once the dialog was seen.
+        void ScriptQuestions()
+        {
+            const auto answers = [](const char* what, const std::string& question, const std::vector<ImGuiKey>& keys, const std::string& expected)
+                {
+                    ScriptStage stage;
+                    stage.Run("answer = 'none' local function onClose(value) answer = tostring(value) end " + question);
+                    stage.Frames(3);
+                    for (const ImGuiKey key : keys)
+                    {
+                        for (const bool down : { true, false })
+                        {
+                            ImGui::GetIO().AddKeyEvent(key, down);
+                            stage.Frames(1);
+                        }
+                    }
+                    stage.Frames(3);
+                    CHECK_MSG(stage.Read("answer") == expected, std::string(what) + " answered " + stage.Read("answer") + ", not " + expected);
+                };
+            const std::string confirm = "manifold.ui.dialog.confirm('Really?', { onClose = onClose })";
+            answers("Enter", confirm, { ImGuiKey_Enter }, "true");
+            answers("Enter on Yes", confirm, { ImGuiKey_Tab, ImGuiKey_Enter }, "true");
+            answers("Enter on No", confirm, { ImGuiKey_Tab, ImGuiKey_Tab, ImGuiKey_Enter }, "false");
+            const std::string input = "manifold.ui.dialog.input('Name', { value = 'typed', onClose = onClose })";
+            answers("Enter in the box of an input", input, { ImGuiKey_Enter }, "typed");
+            answers("Enter on Cancel of an input", input, { ImGuiKey_Tab, ImGuiKey_Tab, ImGuiKey_Enter }, "nil");
+            const std::string raised = "local form = createForm(false) form.Caption = 'Raises' form.OnKeyDown = function(_, key) if key == 13 then " + confirm + " end end form.show()";
+            answers("the Enter that raised the question", raised, { ImGuiKey_Enter }, "none");
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -3870,6 +3900,7 @@ namespace Manifold::Tests
             ScriptTextWhileTyping();
             ScriptTextPutBack();
             ScriptFormats();
+            ScriptQuestions();
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             return Totals().Failures - before;
         }

@@ -1792,7 +1792,7 @@ namespace Manifold::UI
             Layout::Text(dialog.Text, text);
             ImGui::Spacing();
         }
-        bool accept = ImGui::IsKeyPressed(ImGuiKey_Enter, false);
+        bool accept = !ImGui::IsWindowAppearing() && ImGui::IsKeyPressed(ImGuiKey_Enter, false); // not the Enter that raised the dialog
         if (dialog.Kind == Lua::UiDialogKind::Input)
         {
             if (ImGui::IsWindowAppearing())
@@ -1838,7 +1838,11 @@ namespace Manifold::UI
             });
             buttons.Cell([&] {
                 wide.Kind = Layout::ButtonKind::Normal;
-                pressedNo = Layout::Button(no, wide) || pressedNo;
+                if (Layout::Button(no, wide))
+                {
+                    pressedNo = true;
+                    pressedYes = false; // Enter presses the button the keyboard is on
+                }
             });
         }
         if (pressedYes && !(dialog.Kind == Lua::UiDialogKind::Choose && m_dialogChoice == 0))
