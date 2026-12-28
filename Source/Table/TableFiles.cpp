@@ -523,15 +523,17 @@ namespace Manifold::Table
 
     bool IsXmlName(std::string_view name)
     {
-        if (name.empty())
-            return false;
-        const auto start = [](unsigned char c) { return std::isalpha(c) || c == '_' || c >= 0x80; };
-        if (!start(static_cast<unsigned char>(name.front())))
-            return false;
-        return std::all_of(name.begin(), name.end(), [&](char c)
-            {
-                const unsigned char u = static_cast<unsigned char>(c);
-                return start(u) || std::isdigit(u) || c == '.' || c == '-';
-            });
+        // ∑ XML readers disagree about the letters of a tag: the fifth edition of XML 1.0 allows many that the ones before refuse, and expat goes
+        //   by those. These are the letters of common scripts that expat takes, and what may follow them: digits, dot, dash, accents and marks
+        //   that lengthen or repeat a letter. A name with any other character goes into the attribute.
+        static constexpr wchar_t kLetters[][2] = { { L'A', L'Z' }, { L'_', L'_' }, { L'a', L'z' }, { 0xC0, 0xD6 }, { 0xD8, 0xF6 }, { 0xF8, 0x131 }, { 0x134, 0x13E },
+            { 0x141, 0x148 }, { 0x14A, 0x17E }, { 0x180, 0x1C3 }, { 0x386, 0x386 }, { 0x388, 0x38A }, { 0x38C, 0x38C }, { 0x38E, 0x3A1 }, { 0x3A3, 0x3CE }, { 0x401, 0x40C }, { 0x40E, 0x44F },
+            { 0x451, 0x45C }, { 0x45E, 0x481 }, { 0x490, 0x4C4 }, { 0x5D0, 0x5EA }, { 0x621, 0x63A }, { 0x641, 0x64A }, { 0xE01, 0xE2E }, { 0xE30, 0xE30 }, { 0xE32, 0xE33 },
+            { 0xE40, 0xE45 }, { 0x10A0, 0x10C5 }, { 0x10D0, 0x10F6 }, { 0x1EA0, 0x1EF9 }, { 0x3041, 0x3094 }, { 0x30A1, 0x30FA }, { 0x4E00, 0x9FA5 }, { 0xAC00, 0xD7A3 } };
+        static constexpr wchar_t kFollowing[][2] = { { L'-', L'.' }, { L'0', L'9' }, { 0x300, 0x345 }, { 0xE31, 0xE31 }, { 0xE34, 0xE3A }, { 0xE46, 0xE4E }, { 0xE50, 0xE59 },
+            { 0x3005, 0x3005 }, { 0x3099, 0x309A }, { 0x309D, 0x309E }, { 0x30FC, 0x30FE } };
+        const auto in = [](const auto& ranges, wchar_t c) { return std::any_of(std::begin(ranges), std::end(ranges), [c](const auto& range) { return c >= range[0] && c <= range[1]; }); };
+        const std::wstring wide = Utf8ToWide(name);
+        return !wide.empty() && in(kLetters, wide.front()) && std::all_of(wide.begin(), wide.end(), [&](wchar_t c) { return in(kLetters, c) || in(kFollowing, c); });
     }
 }

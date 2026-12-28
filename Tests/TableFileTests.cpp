@@ -291,6 +291,43 @@ namespace Manifold::Tests
             CHECK(Table::WriteTable(list, structures, {}, Table::FileNaming::Tag).find("<Manifold.Bootstrap.lua Encoding=\"Ascii85\">") != std::string::npos);
         }
 
+        // Only a letter every XML reader takes in a tag may stand in one: a dash, a sign or an emoji there makes the table invalid XML.
+        void NamesThatAreNoTag()
+        {
+            const Table::StructureStore structures;
+            for (const char* name : { "one\xE2\x80\x93two.lua", "a\xC3\x97" "b.txt", "map\xF0\x9F\x97\xBA.txt", "m\xC2\xB2.txt" })
+            {
+                Table::AddressList list;
+                Put(list, name, "x");
+                const std::string xml = Table::WriteTable(list, structures, {});
+                CHECK_MSG(xml.find("<File0 Name=\"" + std::string(name) + "\"") != std::string::npos, "a file name that no XML tag can have was written as the tag <" + std::string(name) + ">");
+            }
+            CHECK(!Table::IsXmlName("cut\xC3.txt"));
+            for (const char* name : { "Gr\xC3\xBC\xC3\x9F" "e.txt", "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82.lua", "\xE5\xAD\x98\xE6\xA1\xA3.txt" })
+                CHECK_MSG(Table::IsXmlName(name), "a file name that a tag can have is not written as one: " + std::string(name));
+        }
+
+        // The long vowel mark, the repeat mark and accents of their own may follow a letter in a tag: such a name stays readable for Cheat Engine 7.5.
+        void NamesThatAreATag()
+        {
+            const Table::StructureStore structures;
+            for (const char* name : { "\xE3\x83\x87\xE3\x83\xBC\xE3\x82\xBF.txt", "\xE4\xBA\xBA\xE3\x80\x85.txt", "Gro\xCC\x88\xC3\x9F" "e.txt",
+                "\xE0\xB9\x84\xE0\xB8\x9F\xE0\xB8\xA5\xE0\xB9\x8C.txt", "\xE1\x83\xA4\xE1\x83\x90\xE1\x83\x98\xE1\x83\x9A\xE1\x83\x98.txt", "\xC4\x91\xC6\xA1n.txt" })
+            {
+                Table::AddressList list;
+                Put(list, name, "x");
+                Put(list, "Main.lua", "y");
+                const std::string first = Table::WriteTable(list, structures, {});
+                CHECK_MSG(first.find("<" + std::string(name)) != std::string::npos, "a file name that a tag can have is not written as one: " + std::string(name));
+                Table::LoadedTable loaded;
+                CHECK(Table::ParseTable(first, loaded).Ok());
+                Table::AddressList again;
+                again.Files = loaded.Files;
+                again.LoadedFileNaming = loaded.Naming;
+                CHECK_MSG(Table::WriteTable(again, structures, {}).find("<Main.lua") != std::string::npos, "opened and saved again beside " + std::string(name) + ", Main.lua lost its tag");
+            }
+        }
+
         void ExportNames()
         {
             CHECK(Table::SafeExportName("Bootstrap.lua") && Table::SafeExportName("new file (2).txt") && Table::SafeExportName("Gr\xC3\xBC\xC3\x9F" "e.txt"));
@@ -563,6 +600,8 @@ namespace Manifold::Tests
         NamesAndEdits();
         Uses();
         RoundTrip();
+        NamesThatAreNoTag();
+        NamesThatAreATag();
         ExportNames();
         DuplicateNames();
         Content();
