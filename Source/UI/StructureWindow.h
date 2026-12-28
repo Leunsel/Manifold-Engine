@@ -198,6 +198,7 @@ namespace Manifold::UI
         std::string m_selectionStructure;
         EditCell m_editCell = EditCell::Value;
         Table::StructureHistory m_history;
+        std::uint64_t m_historyTable = 0;
         std::uint64_t m_editGroup = 0;
         std::optional<OffsetMove> m_offsetMove;
         bool m_offsetMoveOpen = false;

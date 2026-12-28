@@ -747,6 +747,11 @@ namespace Manifold::UI
             EndToolWindow();
             return;
         }
+        if (const std::uint64_t table = m_engine.Table().Identity(); m_historyTable != table)
+        {
+            m_history.Clear();
+            m_historyTable = table;
+        }
         MenuBar();
         if (!m_deferred.empty())
         {

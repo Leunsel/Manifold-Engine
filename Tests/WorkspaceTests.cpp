@@ -1235,6 +1235,39 @@ namespace Manifold::Tests
             CHECK_MSG(PlayerFields(engine) == "bit2 bit3 bit4 bit5 bit6 bit7", "two of eight bit fields of a byte deleted, left: \"" + PlayerFields(engine) + "\"");
         }
 
+        // An edit made in Structure Dissect belongs to the table it was made in: after another table is opened, Ctrl+Z leaves
+        // that one's structure of the same name alone.
+        void DissectUndoAfterTableReplaced()
+        {
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            const char* const element = "\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"";
+            CHECK(engine.LoadTable(WritePlayer("undo-a.CT", std::string("<Element Offset=\"0") + element + "a0\"/><Element Offset=\"4" + element + "a4\"/>"), false).Ok());
+            workspace.OpenStructure(0, "Player");
+            frames.Frames(workspace, 5);
+            const auto undo = [&] {
+                frames.Press(workspace, InnerWindow("Structure Dissect"), ImGuiKey_Z, ImGuiMod_Ctrl);
+                frames.Frames(workspace, 2);
+            };
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_Delete, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            CHECK_EQ(PlayerFields(engine), "a4");
+            undo();
+            CHECK_EQ(PlayerFields(engine), "a0 a4");
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_Delete, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            CHECK_EQ(PlayerFields(engine), "a4");
+            CHECK(engine.LoadTable(WritePlayer("undo-b.CT", std::string("<Element Offset=\"16") + element + "b10\"/>"), false).Ok());
+            frames.Frames(workspace, 2);
+            undo();
+            CHECK_MSG(PlayerFields(engine) == "b10", "Ctrl+Z after another table was opened gave its structure Player the fields \"" + PlayerFields(engine) + "\" instead of \"b10\"");
+        }
+
         // #6: the plain copy edited in the scan results and in Structure Dissect moves the hidden value along.
         void HoneypotEdits()
         {
@@ -2530,6 +2563,7 @@ namespace Manifold::Tests
             DissectEditsOffsetInto();
             DissectDeleteTwice();
             DissectDeletesTheSelectedFields();
+            DissectUndoAfterTableReplaced();
             HoneypotEdits();
             QuitResumesPausedProcess(target);
             ReopenedWindowsKeepTheirIds();
