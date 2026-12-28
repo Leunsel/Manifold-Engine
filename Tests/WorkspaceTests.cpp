@@ -1140,6 +1140,64 @@ namespace Manifold::Tests
             CHECK_MSG(!list.App.Table().FindById(list.Stays)->ShowSigned, "Show as Signed changed the clicked record and left the other selected one as it was");
         }
 
+        // "Scripts are still active" is not answered by the Enter that answered the question before it, nor by one on its checkbox.
+        void EnterInTheQuitPrompt()
+        {
+            const char* const prompt = "Active scripts##quit";
+            for (const char* before : { "nothing", "the question about the changes", "the question about the changes and Tab in it" })
+            {
+                const bool unsaved = before[0] != 'n';
+                const bool cursor = std::string(before).ends_with("Tab in it");
+                TwoRecords list;
+                list.App.Options().ActiveScriptsOnQuit = QuitPolicy::Ask;
+                CHECK(list.App.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                list.App.Table().AddScript("hook", "[ENABLE]\n[DISABLE]\n").Active = true;
+                if (!unsaved)
+                    list.App.Table().SetClean();
+                list.Space.RequestQuit();
+                list.Draw(4);
+                if (unsaved)
+                {
+                    CHECK_MSG(ShowsWindow("Confirm##workspace"), "no question about the changes");
+                    if (cursor)
+                        list.Frames.Key(list.Space, ImGuiKey_Tab);
+                    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+                    list.Draw(3);
+                    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+                    list.Draw(3);
+                }
+                CHECK_MSG(ShowsWindow(prompt) && list.Shell.Closes == 0, "the Enter that answered \"Quit anyway?\" also turned the scripts off and quit, and that question was never seen");
+                CHECK_EQ(ImGui::IsAnyItemFocused(), cursor);
+                list.Frames.Key(list.Space, ImGuiKey_Enter);
+                list.Draw(2);
+                CHECK_MSG(list.Shell.Closes == 1, std::string("Enter does not answer \"Scripts are still active\" after ") + before);
+            }
+            {
+                TwoRecords list;
+                list.App.Options().ActiveScriptsOnQuit = QuitPolicy::Ask;
+                CHECK(list.App.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                list.App.Table().AddScript("hook", "[ENABLE]\n[DISABLE]\n").Active = true;
+                list.App.Table().SetClean();
+                list.Space.RequestQuit();
+                list.Draw(4);
+                ImGuiID remember = 0;
+                for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (window->Active && std::string(window->Name).find(prompt) != std::string::npos)
+                        remember = ImHashStr("Remember this choice", 0, window->ID);
+                }
+                for (int i = 0; i < 6 && ImGui::GetCurrentContext()->NavId != remember; ++i)
+                    list.Frames.Key(list.Space, ImGuiKey_Tab);
+                list.Frames.Key(list.Space, ImGuiKey_Tab); // a first Tab only shows where the keyboard is
+                for (int i = 0; i < 6 && ImGui::GetCurrentContext()->NavId != remember; ++i)
+                    list.Frames.Key(list.Space, ImGuiKey_Tab);
+                CHECK_MSG(remember && ImGui::GetCurrentContext()->NavId == remember && ImGui::IsAnyItemFocused(), "Tab does not reach the checkbox");
+                list.Frames.Key(list.Space, ImGuiKey_Enter);
+                list.Draw(2);
+                CHECK_MSG(ShowsWindow(prompt) && list.Shell.Closes == 0 && list.App.Options().ActiveScriptsOnQuit == QuitPolicy::Ask, "Enter on \"Remember this choice\" turned the scripts off and quit");
+            }
+        }
+
         // O7: a structure renamed in Structure Dissect is still the structure a field's ChildStructStart points into, so the
         // field keeps that offset when the table is saved.
         void RenamedStructureKeepsChildStart()
@@ -3359,6 +3417,7 @@ namespace Manifold::Tests
             GroupingKeepsGroups();
             MenuChangesCount();
             SignedForEverySelected();
+            EnterInTheQuitPrompt();
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();
             DissectChildStartEdges();

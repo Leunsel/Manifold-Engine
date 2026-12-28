@@ -1608,8 +1608,11 @@ namespace Manifold::UI
             ItemTooltip("Can be changed later in Settings, under Scripts");
             ImGui::Spacing();
             int choice = 0;
-            if (AccentButton(ICON_FA_TOGGLE_OFF "  Turn Off and Quit") || ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+            // ∑ as in DrawConfirm; the keyboard starts on this button, so that Enter means it and not the checkbox above
+            const bool enter = !ImGui::IsWindowAppearing() && !ImGui::IsAnyItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter, false);
+            if (AccentButton(ICON_FA_TOGGLE_OFF "  Turn Off and Quit") || enter)
                 choice = 1;
+            ImGui::SetItemDefaultFocus();
             ImGui::SameLine();
             if (ImGui::Button("Quit and Leave Them"))
                 choice = 2;
