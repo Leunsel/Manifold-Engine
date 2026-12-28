@@ -2062,14 +2062,25 @@ namespace Manifold::Target
         if (Il2())
             vtables.push_back(klass);
         else
+        {
+            // ∑ A class begins with itself, and its types, fields and methods hold it too: taken for vtables, they made a hundred
+            //   objects of each class out of the runtime's own records. A vtable has its domain two words on (seen in 42 runtimes).
+            std::uint64_t domain = 0;
+            {
+                std::lock_guard bridge(m_mono.m_lock);
+                domain = m_mono.m_domain;
+            }
             sweep({ klass }, false, [&](std::uint64_t address)
                 {
-                    vtables.push_back(address);
+                    if (process->ReadPointer(address + 2 * pointer) == domain)
+                        vtables.push_back(address);
                     return vtables.size() < kMaxVTables;
                 });
+        }
         if (vtables.empty())
         {
-            result.Error = "Found no vtable for " + className + ", so its instances cannot be located in memory";
+            if (!Aborted())
+                result.Error = "Found no vtable for " + className + ", so its instances cannot be located in memory";
             return;
         }
         sweep(vtables, true, [&](std::uint64_t object)

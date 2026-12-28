@@ -9,6 +9,7 @@
 #include "Target/ManagedDumper.h"
 #include "Target/Mono.h"
 #include "Target/Process.h"
+#include "Target/UnityExplorer.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -660,6 +662,63 @@ namespace Manifold::Tests
             engine.CloseProcess();
         }
 
+        // The search for the objects of a class that is no Unity object. In Mono a class begins with itself, and its types, fields and methods
+        // hold it too, so most places that hold a class are no vtable, and what points at them is no object.
+        void CheckMonoHeapScan(Engine& engine)
+        {
+            const Target::Process& process = *engine.Process();
+            const auto hero = engine.Mono().ClassDetails("Game.Hero");
+            const auto layout = engine.Mono().LayoutOf(hero ? hero->Handle : 0);
+            std::uint64_t vtable = 0;
+            for (std::size_t i = 0; layout && i < layout->Members.size(); ++i)
+                vtable = layout->Members[i].VTable ? layout->Members[i].VTable : vtable;
+            const auto memory = process.Allocate(0x4000, PAGE_READWRITE);
+            CHECK(vtable && memory);
+            if (!vtable || !memory)
+                return;
+            const std::size_t pointer = static_cast<std::size_t>(process.PointerSize());
+            std::uint64_t at = *memory;
+            const auto put = [&](std::initializer_list<std::uint64_t> words)
+                {
+                    const std::uint64_t first = at;
+                    for (const std::uint64_t word : words)
+                    {
+                        CHECK(process.Write(at, &word, pointer).Ok());
+                        at += pointer;
+                    }
+                    return first;
+                };
+            const std::uint64_t type = put({ hero->Handle, 0x120000 });
+            for (std::uint64_t i = 0; i < 100; ++i)
+                put({ type, 0, hero->Handle, i });
+            const std::set<std::uint64_t> heroes = { put({ vtable, 0, 0, 0 }), put({ vtable, 0, 0, 0 }), put({ vtable, 0, 0, 0 }) };
+            Target::UnityExplorer& unity = engine.Mono().Unity();
+            unity.SetEnabled(true);
+            unity.Search({ "Game.Hero", "", false });
+            for (int i = 0; i < 1500 && !unity.SearchResult().Done; ++i)
+                ::Sleep(10);
+            const Target::UnitySearchResult found = unity.SearchResult();
+            std::set<std::uint64_t> objects;
+            std::size_t wrong = 0;
+            for (const Target::UnityHit& hit : found.Hits)
+                heroes.count(hit.Object) ? void(objects.insert(hit.Object)) : void(++wrong);
+            CHECK_MSG(found.Done && found.HeapScan && found.Error.empty() && objects == heroes && wrong == 0, Format("the search for three objects of a class with 100 fields found %zu of them and %zu places that are no object",
+                objects.size(), wrong) + (found.Error.empty() ? "" : ": " + found.Error));
+
+            // Stop before the search has come to the vtable is no error. In a 64-bit target this memory lies in front of it.
+            const auto more = process.Allocate(0x10000000, PAGE_READWRITE);
+            CHECK(more);
+            unity.Search({ "Game.Hero", "", false });
+            for (int i = 0; i < 1500 && !unity.State().Busy; ++i)
+                ::Sleep(1);
+            unity.Cancel();
+            for (int i = 0; i < 1500 && !unity.SearchResult().Done; ++i)
+                ::Sleep(10);
+            CHECK_MSG(unity.SearchResult().Error.empty(), "a stopped search ended with: " + unity.SearchResult().Error);
+            if (more)
+                process.Free(*more);
+        }
+
         // manifold.mono against the fake Mono's --mono-api game: the layout
         // reader's types, statics, signatures and enum values, and paths over
         // objects, structs, arrays and strings in Mono's object layout.
@@ -761,6 +820,8 @@ namespace Manifold::Tests
             )LUA", "manifold.mono after the helper ran again", result);
             CHECK_MSG(again.Ok() && result == "Game.Unit System.Int32",
                 "manifold.mono after the helper ran again, " + targetPath.filename().string() + ": " + (again.Ok() ? result : again.Text));
+
+            CheckMonoHeapScan(engine);
 
             // A class name whose call timed out is asked for again, not kept.
             engine.Lua().RunWithResult("manifold.mono.unload() return tostring(manifold.mono.load())", "manifold.mono.load", result);

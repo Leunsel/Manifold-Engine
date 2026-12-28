@@ -178,7 +178,8 @@ namespace
     int g_childDomain = 0xD1;
     bool g_monoChild = false;
 
-    struct FakeVTable { const FakeClass* Klass; };
+    // Like MonoVTable: the class, the collector's descriptor, the domain.
+    struct FakeVTable { const FakeClass* Klass; void* Descriptor = nullptr; void* Domain = &g_domain; };
     FakeVTable g_playerVT = { &kClasses[0] };
     FakeVTable g_listVT = { &kListClass };
     // What a collected object's memory can look like: a "class" pointer that
