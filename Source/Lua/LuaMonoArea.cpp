@@ -610,7 +610,9 @@ namespace Manifold::Lua
                     return Status::Fail(ErrorCode::ClrNoMember, ": no static field " + member + " in " + full);
                 if (field->Literal)
                     return Status::Fail(ErrorCode::ClrNoMember, ": " + full + ":" + member + " is a constant and has no storage");
-                if (!field->StaticData || field->Offset < 0)
+                if (field->Offset < 0)
+                    return Status::Fail(ErrorCode::ClrNoMember, ": " + full + ":" + member + " is a thread static, which has a value per thread and no address here");
+                if (!field->StaticData)
                     return Status::Fail(ErrorCode::ClrNoMember, ": " + full + ":" + member + " has no storage yet (the game has not used the class)");
                 at.Address = field->StaticData + static_cast<std::uint64_t>(field->Offset);
                 Take(at, field->Type);
