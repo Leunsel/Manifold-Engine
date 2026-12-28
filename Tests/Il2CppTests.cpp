@@ -442,6 +442,25 @@ namespace Manifold::Tests
             return unity.Inspection(id);
         }
 
+        // An int? property: the runtime hands out the number alone, or null.
+        void CheckNullable(Target::UnityExplorer& unity, std::uint64_t health, bool valueFirst)
+        {
+            for (const std::string text : { valueFirst ? "(7, true)" : "(true, 7)", valueFirst ? "(0, false)" : "(false, 0)", valueFirst ? "(0, true)" : "(true, 0)" })
+            {
+                std::optional<Target::UnityInspection> inspection = Inspected(unity, health);
+                const int lives = inspection && inspection->Layout ? MemberNamed(*inspection->Layout, Target::MonoMemberKind::Property, "Lives") : -1;
+                CHECK(lives >= 0);
+                if (lives < 0)
+                    return;
+                Act(unity, [&] { unity.SetMember(inspection->Id, lives, text); });
+                CHECK_MSG(unity.State().Error.empty(), unity.State().Error);
+                inspection = Inspected(unity, health);
+                const std::string field = FieldShown(unity, *inspection->Layout, "lives", health).Text;
+                const std::string property = ValueShown(unity, *inspection, Target::MonoMemberKind::Property, "Lives").Text;
+                CHECK_MSG(field == text && property == text, "an int? set to " + text + ": the field shows " + field + ", the property " + property);
+            }
+        }
+
         bool Near(const float* actual, float x, float y, float z)
         {
             return std::fabs(actual[0] - x) < 0.001f && std::fabs(actual[1] - y) < 0.001f && std::fabs(actual[2] - z) < 0.001f;
@@ -542,6 +561,8 @@ namespace Manifold::Tests
             {
                 CHECK_MSG(inspection->Error.empty(), inspection->Error);
                 CHECK(inspection->GameObject && inspection->GameObject->Components.size() == 2 && inspection->GameObject->Components[1].Class == "Game.Health");
+                if (inspection->GameObject && inspection->GameObject->Components.size() == 2)
+                    CheckNullable(unity, inspection->GameObject->Components[1].Object, true);
             }
             // The walk serves the other scenes too, DontDestroyOnLoad by the
             // handle of its probe object.
@@ -741,6 +762,7 @@ namespace Manifold::Tests
                 }
                 return index >= 0 ? std::make_pair(unity.Shown(layout->Members[static_cast<std::size_t>(index)], value), value) : std::make_pair(Target::MonoShown{}, value);
             };
+        CheckNullable(unity, health, false);
         setMember(Target::MonoMemberKind::Field, "hp", "250");
         CHECK_EQ(FieldShown(unity, *layout, "hp", health).Text, std::string("250"));
         setMember(Target::MonoMemberKind::Property, "Hp", "300");

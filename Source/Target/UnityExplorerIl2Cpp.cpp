@@ -177,6 +177,9 @@ namespace Manifold::Target
         {
             Invoked Call;
             std::uint64_t Cell = 0;
+            std::size_t Size = 0;       // the bytes of the box, and where they go in the value
+            std::size_t At = 0;
+            std::size_t HasValue = 0;   // of a Nullable, one behind its place
             int Kept = -1;
             std::string Error;
         };
@@ -331,7 +334,27 @@ namespace Manifold::Target
             if (type.Code == MonoTypeCode::Void)
                 return out;
             if (type.ValueType)
-                out.Cell = Unbox(out.Call.Call, size);
+            {
+                out.Size = size;
+                // ∑ The box of a Nullable is its value alone, or null (seen in 18 runtimes); older ones keep the value first, newer ones hasValue.
+                if (type.Name.starts_with("System.Nullable<"))
+                {
+                    for (const MonoMember& field : Owner.LoadLayout(type.Class)->Members)
+                    {
+                        const std::size_t at = static_cast<std::size_t>(field.Offset) - static_cast<std::size_t>(Layout.ObjectHeader);
+                        if (field.Kind != MonoMemberKind::Field || field.Static || at >= size)
+                            continue;
+                        if (field.Name != "value")
+                            out.HasValue = at + 1;
+                        else
+                        {
+                            out.At = at;
+                            out.Size = std::min(size - at, static_cast<std::size_t>(field.Type.Size));
+                        }
+                    }
+                }
+                out.Cell = Unbox(out.Call.Call, out.Size);
+            }
             else if (type.Code == MonoTypeCode::String)
                 out.Cell = Chars(out.Call.Call, kTextChars);
             else
@@ -437,7 +460,9 @@ namespace Manifold::Target
             {
                 value.Raw.assign(static_cast<std::size_t>(std::max(1, type.Size)), 0);
                 if (result && outcome.Cell)
-                    Batch.Read(outcome.Cell, value.Raw.data(), value.Raw.size());
+                    Batch.Read(outcome.Cell, value.Raw.data() + outcome.At, outcome.Size);
+                if (result && outcome.HasValue)
+                    value.Raw[outcome.HasValue - 1] = 1;
                 return value;
             }
             value.Raw.resize(Pointer);

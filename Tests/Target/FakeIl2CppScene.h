@@ -38,7 +38,7 @@ namespace
     struct SceneVector { float X, Y, Z; };
     struct NativeObject;
     struct UnityObject { SceneObject Header; NativeObject* CachedPtr; };
-    struct HealthComponent { UnityObject Base; int Hp; float Regen; SceneString* Label; UnityObject* Target; SceneVector Spawn; int Mode; };
+    struct HealthComponent { UnityObject Base; int Hp; float Regen; SceneString* Label; UnityObject* Target; SceneVector Spawn; int Mode; int Lives[2]; };
     struct TypeObject { SceneObject Header; const FakeIl2CppType* Type; };
 
     struct NativeObject
@@ -81,6 +81,7 @@ namespace
     FakeIl2CppAssembly g_sceneGameAssembly = { &g_sceneGameImage };
     const FakeIl2CppAssembly* g_sceneAssemblies[] = { &kCorlibAssembly, &kGameAssembly, &g_unityAssembly, &g_sceneGameAssembly };
     FakeIl2CppClass g_arrayClasses[4];
+    FakeIl2CppClass g_nullableInt;
 
     std::map<FakeIl2CppClass*, ClassBuild> g_builds;
     std::set<const FakeIl2CppClass*> g_sceneClassSet;
@@ -727,6 +728,29 @@ namespace
         AddField(g_healthClass, "target", tGameObject, offsetof(HealthComponent, Target));
         AddField(g_healthClass, "spawn", tVector, offsetof(HealthComponent, Spawn));
         AddField(g_healthClass, "mode", tMode, offsetof(HealthComponent, Mode));
+        // An int?, as in the runtimes: newer ones keep hasValue first, older ones has_value last, and its box is the number alone or null.
+        g_nullableInt.Image = &unity;
+        g_nullableInt.Name = "Nullable`1";
+        g_nullableInt.Namespace = "System";
+        g_nullableInt.Parent = valueType;
+        g_nullableInt.ValueType = true;
+        g_nullableInt.ValueSize = 8;
+        g_nullableInt.ByVal = { 0x15, &g_nullableInt, false, "<System.Int32>" };
+        AddField(&g_nullableInt, g_sceneAlt ? "value" : "hasValue", g_sceneAlt ? tInt : tBool, sizeof(SceneObject));
+        AddField(&g_nullableInt, g_sceneAlt ? "has_value" : "value", g_sceneAlt ? tBool : tInt, sizeof(SceneObject) + 4);
+        const FakeIl2CppType* tNullable = TypeOf(&g_nullableInt);
+        AddField(g_healthClass, "lives", tNullable, offsetof(HealthComponent, Lives));
+        const FakeMethodInfo* getLives = AddMethod(g_healthClass, "get_Lives", tNullable, {}, {}, false, +[](void* self, void**, void**) -> void*
+            {
+                const int* lives = static_cast<HealthComponent*>(self)->Lives;
+                return lives[g_sceneAlt ? 1 : 0] ? BoxInt(lives[g_sceneAlt ? 0 : 1]) : nullptr;
+            });
+        const FakeMethodInfo* setLives = AddMethod(g_healthClass, "set_Lives", tVoid, { tNullable }, { "value" }, false, +[](void* self, void** params, void**) -> void*
+            {
+                std::memcpy(static_cast<HealthComponent*>(self)->Lives, params[0], 8);
+                return nullptr;
+            });
+        AddProperty(g_healthClass, "Lives", getLives, setLives);
         AddField(g_healthClass, "s_count", tInt, 0, 0x10);
         AddField(g_healthClass, "MaxHp", tInt, 0, 0x50, 999);
         const FakeMethodInfo* getHp = AddMethod(g_healthClass, "get_Hp", tInt, {}, {}, false,
