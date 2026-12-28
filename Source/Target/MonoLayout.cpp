@@ -258,6 +258,7 @@ namespace Manifold::Target
                 };
             access = &fallback;
         }
+        const std::uint64_t failures = FailedCalls();
         layout->Klass = klass;
         layout->Name = ClassName(klass);
         if (const auto image = Call("mono_class_get_image", klass); image && *image)
@@ -280,12 +281,19 @@ namespace Manifold::Target
                     layout->Element = TypeInfo(*type);
             layout->ElementSize = static_cast<int>(Call("mono_array_element_size", klass).value_or(static_cast<std::uint64_t>(process->PointerSize())) & 0xFFFF);
         }
+        if (FailedCalls() != failures)
+            return layout;
         if (IsIl2Cpp())
             ReadIl2CppMembers(*layout, klass, *access);
         else
             ReadMonoMembers(*layout, klass, *access);
         if (own.owns_lock())
+        {
+            // ∑ A call that ran into the time limit still uses the page and keeps it.
+            if (FailedCalls() != failures)
+                m_layoutArgs = 0;
             m_layoutArgsUsed = 0;
+        }
         return layout;
     }
 
@@ -310,7 +318,9 @@ namespace Manifold::Target
         const std::uint64_t names = args(8 * 64);
         const std::uint64_t literal = args(64);
         const std::uint64_t zero = 0;
-        const auto reset = [&](std::uint64_t at) { process->Write(at, &zero, sizeof(zero)); };
+        // ∑ No walk starts behind a failed call: a step that ran into the time limit still writes its place into the iterator.
+        const std::uint64_t failures = FailedCalls();
+        const auto reset = [&](std::uint64_t at) { return FailedCalls() == failures && process->Write(at, &zero, sizeof(zero)).Ok(); };
         std::uint64_t current = klass;
         for (int depth = 0; current && depth < 48 && iter; ++depth, current = Call("mono_class_get_parent", current).value_or(0))
         {
@@ -342,7 +352,8 @@ namespace Manifold::Target
                     }
                 };
 
-            reset(iter);
+            if (!reset(iter))
+                return;
             for (int n = 0; n < kMaxMembers; ++n)
             {
                 const auto field = Call("mono_class_get_fields", current, iter);
@@ -388,7 +399,8 @@ namespace Manifold::Target
             }
 
             std::vector<std::string> propertyNames;
-            reset(iter);
+            if (!reset(iter))
+                return;
             for (int n = 0; n < kMaxMembers; ++n)
             {
                 const auto property = Call("mono_class_get_properties", current, iter);
@@ -423,7 +435,8 @@ namespace Manifold::Target
                 {
                     if (count != 1)
                         continue;
-                    reset(paramIter);
+                    if (!reset(paramIter))
+                        return;
                     if (const auto type = Call("mono_signature_get_params", *signature, paramIter); type && *type)
                         member.Type = TypeInfo(*type);
                 }
@@ -432,7 +445,8 @@ namespace Manifold::Target
                 layout.Members.push_back(std::move(member));
             }
 
-            reset(iter);
+            if (!reset(iter))
+                return;
             for (int n = 0; n < kMaxMembers; ++n)
             {
                 const auto method = Call("mono_class_get_methods", current, iter);
@@ -459,7 +473,8 @@ namespace Manifold::Target
                     if (const auto type = Call("mono_signature_get_return_type", *signature); type && *type)
                         member.Type = TypeInfo(*type);
                     const int count = static_cast<int>(Call("mono_signature_get_param_count", *signature).value_or(0) & 0xFFFFFFFFu);
-                    reset(paramIter);
+                    if (!reset(paramIter))
+                        return;
                     for (int p = 0; p < count && p < 64; ++p)
                     {
                         const auto type = Call("mono_signature_get_params", *signature, paramIter);

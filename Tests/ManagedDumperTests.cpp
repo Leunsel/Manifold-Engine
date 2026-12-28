@@ -26,6 +26,7 @@
 #include <vector>
 
 #include <windows.h>
+#include <psapi.h>
 #include <ole2.h>
 #include <metahost.h>
 
@@ -844,10 +845,13 @@ namespace Manifold::Tests
         };
         struct CallTag {};
         struct LayoutArgsTag {};
+        struct ExplorerArgsTag {};
         constexpr auto Private(CallTag);
         constexpr auto Private(LayoutArgsTag);
+        constexpr auto Private(ExplorerArgsTag);
         template struct Reach<CallTag, &Target::MonoBridge::m_call>;
         template struct Reach<LayoutArgsTag, &Target::MonoBridge::m_layoutArgs>;
+        template struct Reach<ExplorerArgsTag, &Target::UnityExplorer::m_args>;
 
         // Manifold gives up on a call after a time limit, but the call goes on in the game, with the memory it was given:
         // here a step of a field walk, which writes its place into the iterator, the first thing in the argument memory.
@@ -894,6 +898,42 @@ namespace Manifold::Tests
                     read();
                     (bridge.*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(5000));
                 };
+
+            // The walks behind it, and the next class read, leave the iterator alone: the late step would hand them its place.
+            const std::uint64_t first = bridge.*Private(LayoutArgsTag{});
+            readLate([&] { bridge.LayoutOf(klass, true); });
+            CHECK_MSG(place(first) == 1, name + ": the method walk took the iterator of a field walk that still runs");
+            CHECK_MSG(bridge.*Private(LayoutArgsTag{}) != first, name + ": the next class read gets the memory of a field walk that still runs");
+            // Asked again and again while it runs, as a script does with a paused game: not a page for each time.
+            const auto committed = [&]
+                {
+                    PROCESS_MEMORY_COUNTERS_EX memory{ sizeof(memory) };
+                    ::GetProcessMemoryInfo(target.Info.hProcess, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory));
+                    return memory.PrivateUsage;
+                };
+            const std::size_t used = committed();
+            for (int i = 0; i < 50; ++i)
+                bridge.LayoutOf(klass, true);
+            CHECK_MSG(committed() < used + 0x80000, name + ": 50 class reads that failed took " + std::to_string((committed() - used) / 1024) + " KB of the game's memory");
+            CHECK(release(first));
+            CHECK_EQ(bridge.LayoutOf(klass, true)->Members.size(), members);
+
+            // The explorer brings argument memory of its own.
+            Target::UnityExplorer& unity = bridge.Unity();
+            unity.SetEnabled(true);
+            const auto load = [&](std::uint64_t which)
+                {
+                    const std::uint64_t before = unity.Generation();
+                    unity.CachedLayout(which);
+                    for (int i = 0; i < 1000 && (unity.Generation() == before || unity.State().Busy); ++i)
+                        ::Sleep(5);
+                };
+            load(bridge.ClassDetails("Game.Side")->Handle);
+            const std::uint64_t second = unity.*Private(ExplorerArgsTag{});
+            readLate([&] { load(klass); });
+            CHECK_MSG(place(second) == 1, name + ": the explorer's method walk took the iterator of a field walk that still runs");
+            CHECK_MSG(unity.*Private(ExplorerArgsTag{}) != second, name + ": the explorer's next class read gets the memory of a field walk that still runs");
+            CHECK(release(second));
 
             // Detached while the walk still runs.
             const std::uint64_t iterator = bridge.*Private(LayoutArgsTag{});
