@@ -1545,6 +1545,33 @@ namespace Manifold::Tests
             CHECK_MSG(values[0] == 7 && values[1] == 0, "7 typed into the marked cell of 4 bytes, which held 100: it holds " + std::to_string(values[0]) + " and the next one " + std::to_string(values[1]));
         }
 
+        // Without a selected byte, the keys of the hex view count from the first byte shown.
+        void HexViewKeysWithoutASelection()
+        {
+            alignas(0x1000) static std::uint8_t page[0x1000] = {};
+            const std::uint64_t base = reinterpret_cast<std::uintptr_t>(&page[0]) + 0x800;
+            const std::pair<ImGuiKey, std::int64_t> steps[] = { { ImGuiKey_DownArrow, 0x10 }, { ImGuiKey_UpArrow, -0x10 }, { ImGuiKey_RightArrow, 1 }, { ImGuiKey_LeftArrow, -1 },
+                { ImGuiKey_PageDown, 0x80 }, { ImGuiKey_PageUp, -0x80 } };
+            for (const auto& [key, step] : steps)
+            {
+                Settings settings;
+                settings.MemoryHexView = true;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                workspace.OpenMemoryViewer(base, false);
+                frames.Frames(workspace, 5);
+                CHECK(frames.Activate(workspace, "##hexarea", "##hex"));
+                CHECK_EQ(engine.SelectedHexAddress, 0ull);
+                frames.Key(workspace, key, "##hexarea");
+                frames.Frames(workspace, 1);
+                CHECK_MSG(engine.SelectedHexAddress == base + static_cast<std::uint64_t>(step),
+                    std::string(ImGui::GetKeyName(key)) + " in a hex view that starts at " + Hex(base) + " with no byte selected went to " + Hex(engine.SelectedHexAddress));
+            }
+        }
+
         // #6: the plain copy edited in the scan results and in Structure Dissect moves the hidden value along.
         void HoneypotEdits()
         {
@@ -2848,6 +2875,7 @@ namespace Manifold::Tests
             DissectNextOfAClass();
             DissectOpensAPointerToItsOwnStructure();
             HexViewEditsTheMarkedCell();
+            HexViewKeysWithoutASelection();
             HoneypotEdits();
             QuitResumesPausedProcess(target);
             ReopenedWindowsKeepTheirIds();

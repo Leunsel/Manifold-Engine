@@ -2323,6 +2323,11 @@ namespace Manifold::UI
                 if (m_hexSelected >= m_hexTop + static_cast<std::uint64_t>(m_hexColumns * 12))
                     m_hexTop = (m_hexSelected & ~static_cast<std::uint64_t>(m_hexColumns - 1)) - static_cast<std::uint64_t>(m_hexColumns * 6);
             };
+        for (const ImGuiKey key : { ImGuiKey_RightArrow, ImGuiKey_LeftArrow, ImGuiKey_DownArrow, ImGuiKey_UpArrow, ImGuiKey_PageDown, ImGuiKey_PageUp })
+        {
+            if (!m_hexSelected && ImGui::IsKeyPressed(key))
+                m_hexSelected = m_hexTop;
+        }
         if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) { m_hexSelected += static_cast<std::uint64_t>(step); m_hexNibble = 0; keep(); }
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) { m_hexSelected -= static_cast<std::uint64_t>(step); m_hexNibble = 0; keep(); }
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) { m_hexSelected += static_cast<std::uint64_t>(m_hexColumns); m_hexNibble = 0; keep(); }
