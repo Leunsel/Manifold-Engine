@@ -359,9 +359,11 @@ namespace Game
         public Player()
         {
             Speed = 3.5f;
+            Lives = 5;
         }
 
         public float Speed { get; set; }
+        public int? Lives { get; set; }
 
         public int Heal(int amount)
         {
@@ -422,6 +424,8 @@ namespace Game
             lines.Add("explode=" + type.GetMethod("Explode", all).MetadataToken);
             lines.Add("getspeed=" + type.GetProperty("Speed", all).GetGetMethod(true).MetadataToken);
             lines.Add("setspeed=" + type.GetProperty("Speed", all).GetSetMethod(true).MetadataToken);
+            lines.Add("getlives=" + type.GetProperty("Lives", all).GetGetMethod(true).MetadataToken);
+            lines.Add("setlives=" + type.GetProperty("Lives", all).GetSetMethod(true).MetadataToken);
             lines.Add("health=" + type.GetField("health", all).MetadataToken);
             lines.Add("title=" + type.GetField("title", all).MetadataToken);
             lines.Add("target=" + type.GetField("target", all).MetadataToken);

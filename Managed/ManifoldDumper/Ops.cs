@@ -235,7 +235,7 @@ namespace Manifold.Managed
                 handle = field != null ? field.GetValue(scene) : null;
             }
             // ∑ Since Unity 6000.3 the number sits in structs (SceneHandle, EntityId); in 6000.3 their hash code is not the number.
-            return handle != null ? BitConverter.ToInt32(Values.ToBytes(handle, 8), 0) : 0;
+            return handle != null ? BitConverter.ToInt32(Values.ToBytes(handle, handle.GetType(), 8), 0) : 0;
         }
 
         static void ListScenes(int group, Writer output)
@@ -474,7 +474,7 @@ namespace Manifold.Managed
             if (value.GetType().IsValueType)
             {
                 output.U8(ValueBytes);
-                output.Bytes(Values.ToBytes(value, size));
+                output.Bytes(Values.ToBytes(value, Values.IsNullable(type) ? type : value.GetType(), size));
                 return;
             }
             output.U8(ValueObject);
@@ -830,11 +830,16 @@ namespace Manifold.Managed
             return 0;
         }
 
-        public static byte[] ToBytes(object value, int size)
+        // ∑ By its name: a stripped mscorlib may be without the class System.Nullable, and then no call would get through.
+        public static bool IsNullable(Type type)
+        {
+            return type.Name == "Nullable`1" && type.Namespace == "System";
+        }
+
+        public static byte[] ToBytes(object value, Type type, int size)
         {
             byte[] bytes = new byte[Math.Max(size, 0)];
-            if (value != null)
-                Write(value, value.GetType(), bytes, 0, 0);
+            Write(value, type, bytes, 0, 0);
             return bytes;
         }
 
@@ -875,10 +880,12 @@ namespace Manifold.Managed
             }
             if (!type.IsValueType)
                 return;
+            // ∑ The box of a Nullable is its value alone, or null: "value" and "hasValue" ("has_value" in older runtimes) are no fields of it.
+            bool nullable = IsNullable(type);
             foreach (FieldInfo field in type.GetFields(InstanceFields))
             {
                 if (field.FieldType.IsValueType)
-                    Write(field.GetValue(value), field.FieldType, to, at + Offset(field), depth + 1);
+                    Write(!nullable ? field.GetValue(value) : field.Name == "value" ? value : true, field.FieldType, to, at + Offset(field), depth + 1);
             }
         }
 
@@ -919,13 +926,20 @@ namespace Manifold.Managed
             }
             if (!type.IsValueType || depth > 8)
                 throw new ArgumentException(type.Name + " cannot be built from bytes");
-            object box = Activator.CreateInstance(type);
+            bool nullable = IsNullable(type);
+            bool some = true;
+            object box = nullable ? null : Activator.CreateInstance(type);
             foreach (FieldInfo field in type.GetFields(InstanceFields))
             {
-                if (field.FieldType.IsValueType)
-                    field.SetValue(box, Read(field.FieldType, from, at + Offset(field), depth + 1));
+                object part = field.FieldType.IsValueType ? Read(field.FieldType, from, at + Offset(field), depth + 1) : null;
+                if (nullable && field.Name == "value")
+                    box = part;
+                else if (nullable)
+                    some = (bool)part;
+                else if (part != null)
+                    field.SetValue(box, part);
             }
-            return box;
+            return some ? box : null;
         }
     }
 }

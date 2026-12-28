@@ -1465,6 +1465,37 @@ namespace Manifold::Tests
             CHECK(x == 7.0f && y == 8.0f && z == 9.0f);
         }
 
+        // A property of type int?: its box is the number alone or null, its bytes are hasValue and the number. For null nothing is sent.
+        const auto lives = [](bool some, std::int32_t number)
+            {
+                std::vector<std::uint8_t> bytes(8);
+                bytes[0] = some ? 1 : 0;
+                std::memcpy(bytes.data() + 4, &number, 4);
+                return bytes;
+            };
+        Target::AgentRequest nullable;
+        const auto getLives = [&] { nullable.Op(P::Invoke).I32(2).Text(engineImage).U32(token("getlives")).I32(player).I32(8).I32(0); };
+        const auto setLives = [&](const std::vector<std::uint8_t>& bytes) { nullable.Op(P::Invoke).I32(2).Text(engineImage).U32(token("setlives")).I32(player).I32(0).I32(1).U8(P::ArgBytes).Bytes(bytes); };
+        getLives();
+        setLives(lives(true, 7));
+        getLives();
+        setLives(lives(false, 0));
+        getLives();
+        const auto nullables = run(nullable, 5);
+        const std::vector<std::uint8_t> livesWant[] = { lives(true, 5), {}, lives(true, 7), {}, {} };
+        for (std::size_t i = 0; i < nullables->Replies.size(); ++i)
+        {
+            const std::string what = "int? step " + std::to_string(i);
+            if (!ok(nullables->Replies[i], what.c_str()) || i % 2)
+                continue;
+            Target::AgentCursor in(nullables->Replies[i].Payload);
+            std::string got;
+            const std::vector<std::uint8_t> bytes = valueBytes(in);
+            for (const std::uint8_t byte : bytes)
+                got += Hex(byte, 2) + " ";
+            CHECK_MSG(bytes == livesWant[i], what + " answered " + (got.empty() ? "nothing" : got));
+        }
+
         Target::AgentRequest sixth;
         sixth.Op(P::Elements).I32(2).I32(friends).I32(0).I32(10);
         sixth.Op(P::Hold).I32(5).I32(1).I32(player);
