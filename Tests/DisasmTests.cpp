@@ -11,6 +11,7 @@
 #include "Target/CodeMap.h"
 #include "Target/PdbSymbols.h"
 #include "Target/Process.h"
+#include "Target/Symbols.h"
 
 #include <windows.h>
 
@@ -1116,6 +1117,36 @@ namespace Manifold::Tests
             process->RefreshModules();
         }
 
+        // What the program shows for a module with a dash and a space in its name is read back.
+        void DashedModule(Engine& engine)
+        {
+            wchar_t self[MAX_PATH] = L"";
+            ::GetModuleFileNameW(nullptr, self, MAX_PATH);
+            const std::string stem = "Manifold-Again " + std::to_string(::GetCurrentProcessId());
+            const std::filesystem::path path = std::filesystem::temp_directory_path() / (stem + ".exe");
+            std::error_code ignored;
+            std::filesystem::copy_file(std::filesystem::path(self).replace_filename(L"TestTarget.exe"), path, ignored);
+            const HMODULE mapped = ::LoadLibraryExW(path.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+            engine.Process()->RefreshModules();
+            const auto module = engine.Process()->FindModule(stem + ".exe");
+            const std::vector<Target::ExportSymbol> exports = module ? engine.Symbols().ExportsOf(*module) : std::vector<Target::ExportSymbol>{};
+            CHECK(!exports.empty());
+            if (!exports.empty())
+            {
+                const std::uint64_t address = exports.front().Address;
+                const std::string shown = engine.Symbols().Describe(address);
+                CHECK(shown.starts_with(stem + "."));
+                CHECK_MSG(engine.Evaluate(shown) == address, shown + " is read back as " + Hex(engine.Evaluate(shown).value_or(0)));
+                CHECK_MSG(engine.Evaluate(shown + "+4") == address + 4, shown + "+4 is read back as " + Hex(engine.Evaluate(shown + "+4").value_or(0)));
+                CHECK_EQ(engine.Evaluate(stem + ".exe+10").value_or(0), module->Base + 0x10);
+                CHECK_EQ(engine.Evaluate(stem + "+10").value_or(0), module->Base + 0x10);
+            }
+            if (mapped)
+                ::FreeLibrary(mapped);
+            engine.Process()->RefreshModules();
+            std::filesystem::remove(path, ignored);
+        }
+
         void WrappedBranch()
         {
             const Disasm::Disassembler narrow(false);
@@ -1180,6 +1211,7 @@ namespace Manifold::Tests
         ChainedUnwind();
         InstructionHelp();
         PdbBesideProgram(engine);
+        DashedModule(engine);
         WrappedBranch();
         engine.CloseProcess();
         return Totals().Failures - before;

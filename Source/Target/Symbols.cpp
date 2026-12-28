@@ -302,7 +302,7 @@ namespace Manifold::Target
                         if (candidate.size() <= best || candidate.size() > rest.size() || !EqualsNoCase(rest.substr(0, candidate.size()), candidate))
                             continue;
                         const char next = candidate.size() < rest.size() ? rest[candidate.size()] : '\0';
-                        if (next != '\0' && next != '!' && Symbols::IsNameChar(next))
+                        if (next != '\0' && next != '!' && next != '.' && Symbols::IsNameChar(next))
                             continue;
                         best = candidate.size();
                         matched = module.Name;
