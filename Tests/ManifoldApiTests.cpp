@@ -2456,6 +2456,25 @@ return M
             CHECK(!FindWindow(model, "Rules Probe"));
         }
 
+        void WideRecordValues(Engine& engine)
+        {
+            static volatile std::uint64_t value = 9007199254740993;
+            const std::string address = Hex(reinterpret_cast<std::uint64_t>(&value));
+            LuaCheck(engine, "8 byte record", "wide = manifold.record.create({ description = 'Probe Wide', address = '" + address + "', type = '8bytes' }) return 'ok'");
+            LuaCheck(engine, "above 2^53", R"LUA(
+                local read, text = wide.getValue()
+                if math.type(read) ~= "integer" or read ~= 9007199254740993 then return "getValue gave " .. tostring(read) .. ", the address list shows " .. text end
+                return "ok")LUA");
+            value = 0x8000000000000000ull;
+            LuaCheck(engine, "from 2^63 on", R"LUA(
+                if wide.getValue() ~= math.mininteger or math.type(wide.getValue()) ~= "integer" then return "signed: " .. tostring(wide.getValue()) end
+                AddressList.getMemoryRecordByID(wide.id).ShowAsSigned = false
+                if wide.getValue() ~= 2.0 ^ 63 then return "unsigned: " .. tostring(wide.getValue()) end
+                wide.remove()
+                wide = nil
+                return "ok")LUA");
+        }
+
         void RecordBinding(Engine& engine)
         {
             // record = ... in a form: widgets follow and change memory records without code.
@@ -3523,6 +3542,7 @@ return M
         WithoutProcess(engine);
         OwnProcess(engine);
         RecordApi(engine);
+        WideRecordValues(engine);
         RecordBinding(engine);
         Version2(engine);
         Assist(engine);

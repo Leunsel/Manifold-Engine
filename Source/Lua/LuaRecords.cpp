@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <optional>
 #include <string>
 
@@ -333,7 +334,14 @@ namespace Manifold::Lua
                                  (record->Type == Scan::ValueType::Byte || record->Type == Scan::ValueType::TwoBytes || record->Type == Scan::ValueType::FourBytes ||
                                   record->Type == Scan::ValueType::EightBytes || record->Type == Scan::ValueType::Float || record->Type == Scan::ValueType::Double);
             const std::optional<double> number = numeric ? Scan::AsDouble(record->Type, bytes, record->ShowSigned) : std::nullopt;
-            if (number && record->Type != Scan::ValueType::Float && record->Type != Scan::ValueType::Double && std::abs(*number) < 9.0e18)
+            // ∑ a double holds whole numbers only up to 2^53, so 8 bytes come as they are; unsigned ones from 2^63 on do not fit a Lua integer
+            const bool wide = number && record->Type == Scan::ValueType::EightBytes;
+            lua_Integer whole = 0;
+            if (wide)
+                std::memcpy(&whole, bytes.data(), sizeof(whole));
+            if (wide && (record->ShowSigned || whole >= 0))
+                lua_pushinteger(state, whole);
+            else if (number && record->Type != Scan::ValueType::Float && record->Type != Scan::ValueType::Double && std::abs(*number) < 9.0e18)
                 lua_pushinteger(state, static_cast<lua_Integer>(*number));
             else if (number)
                 lua_pushnumber(state, *number);
