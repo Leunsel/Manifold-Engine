@@ -86,12 +86,18 @@ namespace Manifold::Tests
         struct ExpandNodeTag {};
         struct ExpandSceneTag {};
         struct ControlTag {};
+        struct DrainBlockTag {};
+        struct ScratchTag {};
         constexpr auto Private(ExpandNodeTag);
         constexpr auto Private(ExpandSceneTag);
         constexpr auto Private(ControlTag);
+        constexpr auto Private(DrainBlockTag);
+        constexpr auto Private(ScratchTag);
         template struct Reach<ExpandNodeTag, &Target::UnityExplorer::DoExpandNode>;
         template struct Reach<ExpandSceneTag, &Target::UnityExplorer::DoExpandScene>;
         template struct Reach<ControlTag, &Target::RemoteCall::m_control>;
+        template struct Reach<DrainBlockTag, &Target::RemoteCall::m_drainBlock>;
+        template struct Reach<ScratchTag, &Target::RemoteCall::m_data>;
 
         std::uint64_t ReadValue(const Target::Process& process, std::uint64_t address)
         {
@@ -1042,6 +1048,33 @@ namespace Manifold::Tests
             CHECK_MSG(ReadValue(process, control + 0x30) == first, "the result of a call asked for twice changed");
             CHECK(call.Call(methods, klass, iterator, second).Ok());
             CHECK_MSG(byOffset.size() == 4 && first == byOffset[0].Item && second == byOffset[1].Item, "a call asked for twice ran twice: the next step of the iterator skipped a method");
+
+            // A call that runs only after its caller gave up still finds the memory it was given: the steps after it use other memory.
+            call.SetTimeout(std::chrono::milliseconds(100));
+            const std::uint64_t block = call.*Private(DrainBlockTag{});
+            CHECK(process.Suspend());
+            CHECK(!call.Drain(methods, klass, limited, 0).Ok());
+            CHECK(!call.Drain(fields, klass, plain).Ok());
+            CHECK(process.Resume());
+            CHECK(Until([&] { return ReadValue(process, control) == 0; }, 3000));
+            CHECK_MSG(byOffset.size() == 4 && ReadValue(process, block) == 4 && ReadValue(process, block + 0x38) == byOffset[0].Peek,
+                "a walk that ran late used the peek offset of the walk asked for after it");
+            call.ResetScratch();
+            const std::uint64_t given = call.Scratch(8);
+            CHECK(process.Suspend());
+            CHECK(!call.Call(methods, klass, given, first).Ok());
+            call.ResetScratch();
+            const std::uint64_t next = call.Scratch(8);
+            CHECK(process.Resume());
+            CHECK(Until([&] { return ReadValue(process, control) == 0; }, 3000));
+            CHECK(given && ReadValue(process, given) != 0);
+            CHECK_MSG(next && ReadValue(process, next) == 0, "a call that ran late wrote into scratch memory handed out after it");
+            call.SetTimeout(std::chrono::milliseconds(5000));
+            CHECK(call.Drain(fields, klass, plain).Ok());
+            CHECK_EQ(plain.size(), 4u);
+            // The target had no memory left for a new scratch arena.
+            call.*Private(ScratchTag{}) = 0;
+            CHECK_MSG(!call.Call(methods, klass, call.Scratch(8), first).Ok(), "a call without a scratch arena went out with address 0");
             call.Stop();
         }
 

@@ -678,7 +678,7 @@ namespace Manifold::Target
         if (m_guard)
             MANIFOLD_ASSERT_HELD(*m_guard);
         result = 0;
-        if (!m_process || !m_running || !function)
+        if (!m_process || !m_running || !m_data || !function)
             return Status::Fail(ErrorCode::NoProcess);
         std::uint64_t pending = 0;
         if (!m_process->ReadExact(m_control + kRequestOffset, &pending, sizeof(pending)))
@@ -714,7 +714,14 @@ namespace Manifold::Target
             if (!m_process->Alive())
                 return Status::Fail(ErrorCode::DebugTargetExited);
             if (std::chrono::steady_clock::now() > deadline)
+            {
+                // ∑ The call goes on in the target and still uses its scratch and the drain block. It
+                //   keeps them (Stop says why nothing is freed), the calls after it get new pages.
+                m_data = m_process->Allocate(kScratchSize, PAGE_READWRITE).ValueOr(0);
+                m_dataUsed = 0;
+                m_drainBlock = m_process->Allocate(kDrainHeader + kDrainBatch * sizeof(DrainItem), PAGE_READWRITE).ValueOr(0);
                 return Status::Fail(ErrorCode::MonoCallFailed, "the call did not return within " + std::to_string(m_timeout.count()) + " ms");
+            }
             if (spins < 40000)
                 std::this_thread::yield();
             else
