@@ -17,6 +17,7 @@
 #include <cstring>
 #include <cwctype>
 #include <functional>
+#include <limits>
 #include <type_traits>
 
 #include <windows.h>
@@ -495,6 +496,17 @@ namespace Manifold::Scan
         private:
             static constexpr std::size_t kBlock = 64;
 
+            // ∑ The range begins below the number, as far as a T that stands for it can lie: the target rounds the typed number, and a sum with it,
+            //   to a T. Half a step at most, or a large number that did not change would count as increased by a small one. Without a branch, or
+            //   whole blocks are not compared at once.
+            template <class T>
+            static bool Truncated(double value, double wanted, double typed, double step)
+            {
+                const double slack = std::min(step * 0.5, (std::fabs(wanted) + std::fabs(typed)) * std::numeric_limits<T>::epsilon());
+                const double sign = std::copysign(1.0, wanted + 0.0);  // -0 counts as 0
+                return (value * sign >= wanted * sign - slack) & (value * sign < wanted * sign + step);
+            }
+
             template <class T, class Visit, class Pred>
             static bool Each(const std::uint8_t* data, std::size_t begin, std::size_t end, std::size_t stride, Visit& visit, Pred pred)
             {
@@ -626,9 +638,8 @@ namespace Manifold::Scan
                             return value == wanted;
                     });
                 case FloatMode::Truncated:
-                    return ScanFloatWith<T>(now, previous, first, begin, end, stride, visit, [step](double value, double wanted) {
-                        return wanted >= 0.0 ? (value >= wanted && value < wanted + step) : (value <= wanted && value > wanted - step);
-                    });
+                    return ScanFloatWith<T>(now, previous, first, begin, end, stride, visit,
+                        [step, typed = m_doubleA](double value, double wanted) { return Truncated<T>(value, wanted, typed, step); });
                 case FloatMode::Rounded:
                 default:
                     return ScanFloatWith<T>(now, previous, first, begin, end, stride, visit,
@@ -654,7 +665,7 @@ namespace Manifold::Scan
                 case FloatMode::Exact:
                     return m_numberType == ValueType::Float ? static_cast<float>(value) == static_cast<float>(wanted) : value == wanted;
                 case FloatMode::Truncated:
-                    return wanted >= 0.0 ? (value >= wanted && value < wanted + m_step) : (value <= wanted && value > wanted - m_step);
+                    return m_numberType == ValueType::Float ? Truncated<float>(value, wanted, m_doubleA, m_step) : Truncated<double>(value, wanted, m_doubleA, m_step);
                 case FloatMode::Rounded:
                 default:
                     return std::fabs(value - wanted) <= m_step * 0.5 + std::fabs(wanted) * 1e-12;

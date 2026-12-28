@@ -575,6 +575,90 @@ namespace Manifold::Tests
             }
         }
 
+        // The Truncated mode finds every float the target added the typed amount to, and the float nearest to a typed number, although the
+        // target's rounding can put them just below the number itself. From an unknown value whole blocks are compared at once, from stored
+        // results one by one.
+        void TruncatedFindsRoundedFloats(const std::shared_ptr<Target::Process>& process)
+        {
+            Block block;
+            CHECK(block.Data != nullptr);
+            if (!block.Data)
+                return;
+            constexpr std::uint64_t kCount = 1000;
+            std::vector<float> values(kCount);
+            const auto put = [&] { std::memcpy(block.Data, values.data(), values.size() * sizeof(float)); };
+            const auto found = [&](Compare start, const char* text, Compare compare, FloatMode mode, float add)
+                {
+                    ScanOptions options = Over(block);
+                    options.Type = ValueType::Float;
+                    options.Alignment = 4;
+                    options.Stop = block.At(values.size() * sizeof(float));
+                    options.Floats = mode;
+                    options.Mode = start;
+                    options.Value = "-1000";
+                    put();
+                    Scanner scanner;
+                    if (!scanner.Start(process, options, true) || !Wait(scanner) || scanner.Count() != values.size())
+                        return ~0ull;
+                    for (float& value : values)
+                        value += add;
+                    put();
+                    options.Value = text;
+                    return static_cast<unsigned long long>(NextCount(process, scanner, options, compare));
+                };
+            std::vector<unsigned long long> blocks;
+            std::size_t at = 0;
+            for (const Compare start : { Compare::Unknown, Compare::Bigger })
+            {
+                const char* from = start == Compare::Unknown ? "after an unknown value" : "from stored results";
+                for (const FloatMode mode : { FloatMode::Rounded, FloatMode::Truncated })
+                {
+                    const char* name = mode == FloatMode::Rounded ? "Rounded" : "Truncated";
+                    for (const char* amount : { "10", "2.5", "0.7", "123.456" })
+                    {
+                        for (const Compare compare : { Compare::IncreasedBy, Compare::DecreasedBy })
+                        {
+                            std::uint32_t state = 5;
+                            for (float& value : values)
+                            {
+                                state = state * 1664525u + 1013904223u;
+                                value = (static_cast<float>(state >> 8) - 8388608.0f) / 10000.0f;
+                            }
+                            const float by = std::strtof(amount, nullptr);
+                            const unsigned long long count = found(start, amount, compare, mode, compare == Compare::IncreasedBy ? by : -by);
+                            CHECK_MSG(count == kCount, Format("%s %s, %s, %s: %llu of %llu", CompareName(compare), amount, name, from, count, static_cast<unsigned long long>(kCount)));
+                        }
+                    }
+                    std::fill(values.begin(), values.end(), 0.7f);
+                    unsigned long long count = found(start, "0.7", Compare::Exact, mode, 0.0f);
+                    CHECK_MSG(count == kCount, Format("Exact 0.7, %s, %s: %llu of %llu", name, from, count, static_cast<unsigned long long>(kCount)));
+                    std::fill(values.begin(), values.end(), 0.64f);
+                    CHECK(found(start, "0.7", Compare::Exact, mode, 0.0f) == 0);
+                    // numbers around the typed one, with and without a sign: the two ways to compare agree
+                    for (const char* text : { "0", "-0", "0.7", "-0.7", "-3", "250" })
+                    {
+                        const double typed = std::strtod(text, nullptr);
+                        for (std::size_t i = 0; i < values.size(); ++i)
+                            values[i] = static_cast<float>(typed + (static_cast<double>(i) - 500.0) / 250.0);
+                        values[500] = 0.0f;
+                        values[501] = -0.0f;
+                        count = found(start, text, Compare::Exact, mode, 0.0f);
+                        if (start == Compare::Unknown)
+                            blocks.push_back(count);
+                        else
+                        {
+                            CHECK_MSG(count == blocks[at] && count > 0, Format("Exact %s, %s: %llu in blocks, %llu from stored results", text, name, blocks[at], count));
+                            ++at;
+                        }
+                    }
+                    // a number so large that adding the amount leaves it as it is has not increased
+                    std::fill(values.begin(), values.end(), 1.0e9f);
+                    count = found(start, "1", Compare::IncreasedBy, mode, 1.0f);
+                    CHECK_MSG(count == 0, Format("1e9 unchanged, Increased by 1, %s, %s: %llu", name, from, count));
+                }
+            }
+        }
+
         int RunScanBufferTests()
         {
             const int before = Totals().Failures;
@@ -592,6 +676,7 @@ namespace Manifold::Tests
             PageFailsAfterListing(process);
             MiddlePageFailsAfterListing(process);
             NextScanOfOtherLength(process);
+            TruncatedFindsRoundedFloats(process);
             return Totals().Failures - before;
         }
     }
