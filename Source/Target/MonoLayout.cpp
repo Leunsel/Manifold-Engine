@@ -204,8 +204,13 @@ namespace Manifold::Target
         {
             std::lock_guard lock(m_lock);
             const std::uint64_t address = m_present ? Fn(function) : 0;
-            if (!address || !m_call.Drain(address, object, items, RemoteCall::kNoPeek, 0, static_cast<std::size_t>(kMaxMembers)))
+            if (!address)
                 return out;
+            if (!m_call.Drain(address, object, items, RemoteCall::kNoPeek, 0, static_cast<std::size_t>(kMaxMembers)))
+            {
+                ++m_failedCalls;
+                return out;
+            }
         }
         out.reserve(items.size());
         for (const RemoteCall::DrainItem& item : items)
@@ -290,7 +295,8 @@ namespace Manifold::Target
         if (own.owns_lock())
         {
             // ∑ A call that ran into the time limit still uses the page and keeps it.
-            if (FailedCalls() != failures)
+            std::lock_guard lock(m_lock);
+            if (m_call.Pending())
                 m_layoutArgs = 0;
             m_layoutArgsUsed = 0;
         }

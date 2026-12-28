@@ -36,6 +36,8 @@ namespace Manifold::Target
         Status Start(std::shared_ptr<Process> process);
         void Stop();
         bool Running() const { return m_running; }
+        // A call that ran into the time limit still runs in the target.
+        bool Pending() const;
         void SetTimeout(std::chrono::milliseconds timeout) { m_timeout = timeout; }
         void SetGuard(const CheckedMutex* guard) { m_guard = guard; }
 

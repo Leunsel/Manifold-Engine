@@ -991,14 +991,16 @@ namespace Manifold::Target
         if (!klass || !Proc())
             return std::make_shared<MonoClassLayout>();
         const std::size_t mark = m_argsUsed;
-        const std::uint64_t failures = m_mono.FailedCalls();
         MonoBridge::LayoutAccess access;
         access.Exec = [this](const char* function, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3) { return Exec(function, a0, a1, a2, a3); };
         access.Args = [this](std::size_t bytes) { return ArgSpace(bytes); };
         std::shared_ptr<const MonoClassLayout> layout = m_mono.ReadLayout(klass, &access);
         // ∑ A call that ran into the time limit still uses the page and keeps it.
-        if (m_mono.FailedCalls() != failures)
-            m_args = 0;
+        {
+            std::lock_guard bridge(m_mono.m_lock);
+            if (m_mono.m_call.Pending())
+                m_args = 0;
+        }
         m_argsUsed = mark;
         std::lock_guard state(m_stateLock);
         m_layouts[klass] = layout;

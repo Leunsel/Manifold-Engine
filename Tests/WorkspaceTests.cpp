@@ -18,6 +18,7 @@
 #include "UI/UpdateDialog.h"
 
 #include <windows.h>
+#include <psapi.h>
 #include "UI/Workspace.h"
 
 #include "imgui.h"
@@ -3418,6 +3419,44 @@ namespace Manifold::Tests
             CHECK_MSG(unread().empty() && text.find("Read Again") == std::string::npos, "not read after a search:" + unread());
         }
 
+        struct CallTag {};
+        struct DrainBlockTag {};
+        constexpr auto Private(CallTag);
+        constexpr auto Private(DrainBlockTag);
+        template struct Reach<CallTag, &Target::MonoBridge::m_call>;
+        template struct Reach<DrainBlockTag, &Target::RemoteCall::m_drainBlock>;
+
+        // Without the block for its lists (the game had no memory for a new one) no class can be read. Asking again on every frame may not take a page each time.
+        void UnreadableListsTakeNoMemory(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--il2cpp --il2cpp-scene");
+            if (!game.Window)
+                return;
+            Target::MonoBridge& bridge = game.App.Mono();
+            const std::uint64_t klass = bridge.ClassDetails("Game.Health")->Handle;
+            game.Settle();
+            (bridge.*Private(CallTag{})).*Private(DrainBlockTag{}) = 0;
+            const auto taken = [&](const std::function<void()>& ask)
+                {
+                    const auto used = [&]
+                        {
+                            PROCESS_MEMORY_COUNTERS_EX memory{ sizeof(memory) };
+                            ::GetProcessMemoryInfo(game.Info.hProcess, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory));
+                            return static_cast<long long>(memory.PrivateUsage / 1024);
+                        };
+                    const long long before = used();
+                    for (int i = 0; i < 100; ++i)
+                    {
+                        ask();
+                        game.Settle();
+                    }
+                    return used() - before;
+                };
+            const long long shown = taken([&] { game.Unity().CachedLayout(klass); });
+            const long long asked = taken([&] { bridge.LayoutOf(klass); });
+            CHECK_MSG(shown < 1024 && asked < 1024, "a class whose lists cannot be read, shown 100 times, took " + std::to_string(shown) + " KB of the game's memory, asked for by a script " + std::to_string(asked) + " KB");
+        }
+
         // The Mono test game has no agent, so its scene list is made here and reading the children of an object fails.
         void UnreadableChildrenKeepTheirCount(const std::filesystem::path& target)
         {
@@ -3893,6 +3932,7 @@ namespace Manifold::Tests
             InspectorCountsArrayElements(target);
             InspectorEditsTheWholeText(target);
             SceneListWaitsAfterAFailure(target);
+            UnreadableListsTakeNoMemory(target);
             UnreadableChildrenKeepTheirCount(target);
             ThreadStaticHasNoAddress(target);
             ScriptFormClicks();

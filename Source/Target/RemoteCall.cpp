@@ -698,6 +698,12 @@ namespace Manifold::Target
         return WaitForResult(m_control, result);
     }
 
+    bool RemoteCall::Pending() const
+    {
+        std::uint64_t request = 0;
+        return m_process && m_control && (!m_process->ReadExact(m_control + kRequestOffset, &request, sizeof(request)) || request != 0);
+    }
+
     Status RemoteCall::WaitForResult(std::uint64_t control, std::uint64_t& result)
     {
         // Spin (the worker answers in microseconds) and only fall back to

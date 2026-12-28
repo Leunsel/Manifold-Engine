@@ -21,6 +21,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -88,16 +89,19 @@ namespace Manifold::Tests
         struct ControlTag {};
         struct DrainBlockTag {};
         struct ScratchTag {};
+        struct CallTag {};
         constexpr auto Private(ExpandNodeTag);
         constexpr auto Private(ExpandSceneTag);
         constexpr auto Private(ControlTag);
         constexpr auto Private(DrainBlockTag);
         constexpr auto Private(ScratchTag);
+        constexpr auto Private(CallTag);
         template struct Reach<ExpandNodeTag, &Target::UnityExplorer::DoExpandNode>;
         template struct Reach<ExpandSceneTag, &Target::UnityExplorer::DoExpandScene>;
         template struct Reach<ControlTag, &Target::RemoteCall::m_control>;
         template struct Reach<DrainBlockTag, &Target::RemoteCall::m_drainBlock>;
         template struct Reach<ScratchTag, &Target::RemoteCall::m_data>;
+        template struct Reach<CallTag, &Target::MonoBridge::m_call>;
 
         std::uint64_t ReadValue(const Target::Process& process, std::uint64_t address)
         {
@@ -1161,6 +1165,19 @@ namespace Manifold::Tests
         CHECK(bridge.FieldOffset("Player", "ammo") == 0x1C);
         CHECK(bridge.FieldOffset("Game.Player", "speed") == 0x20);
         CHECK(!bridge.FieldOffset("Player", "s_count").has_value());
+
+        // A class whose lists could not be read is read again, not kept without members. Here the target had no memory
+        // left for a new block after a list that ran late, so only the lists fail.
+        {
+            const std::uint64_t klass = ReadValue(process, player);
+            std::uint64_t& block = (bridge.*Private(CallTag{})).*Private(DrainBlockTag{});
+            const std::uint64_t kept = std::exchange(block, 0);
+            CHECK(bridge.LayoutOf(klass)->Members.empty());
+            block = kept;
+            const auto layout = bridge.LayoutOf(klass);
+            CHECK_MSG(MemberNamed(*layout, Target::MonoMemberKind::Field, "health") >= 0,
+                "a class whose lists could not be read is kept with " + std::to_string(layout->Members.size()) + " members");
+        }
 
         // Name -> address, also with the image in front, and in expressions
         // where the dash of Assembly-CSharp is part of the name.
