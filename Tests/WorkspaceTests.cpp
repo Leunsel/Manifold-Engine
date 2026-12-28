@@ -3508,6 +3508,36 @@ namespace Manifold::Tests
             CHECK(process.Resume());
         }
 
+        // An edit takes away the message that stands there when the user makes it, not one that comes while it waits.
+        void EditKeepsTheMessageBeforeIt(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::UnityExplorer& unity = game.Unity();
+            std::string hero;
+            CHECK(game.App.Lua().RunWithResult("return tostring(manifold.mono.value('Game.Hero:s_main'))", "hero", hero).Ok());
+            const int id = unity.Inspect(ParseDecimal(hero).value_or(0), true);
+            game.Settle();
+            const auto shown = unity.Inspection(id);
+            int health = -1;
+            for (std::size_t i = 0; shown && shown->Layout && i < shown->Layout->Members.size(); ++i)
+                health = shown->Layout->Members[i].Name == "health" ? static_cast<int>(i) : health;
+            CHECK(health >= 0);
+            const auto behind = [&](const char* what, const std::function<void()>& fails)
+                {
+                    std::atomic<bool> go = false;
+                    unity.RunForScript("Busy", [&] { while (!go) ::Sleep(1); return Status::Success(); });
+                    fails();
+                    unity.SetMember(id, health, "99");
+                    go = true;
+                    game.Settle();
+                    CHECK_MSG(!unity.State().Error.empty(), std::string("no frame shows the message of ") + what + ", an edit that waited behind it took it away");
+                };
+            behind("an edit that failed", [&] { unity.SetMember(id, health, "no number"); });
+            behind("a reading that failed", [&] { unity.ReadScenes(); });
+        }
+
         // The Mono test game has no agent, so its scene list is made here and reading the children of an object fails.
         void UnreadableChildrenKeepTheirCount(const std::filesystem::path& target)
         {
@@ -4000,6 +4030,7 @@ namespace Manifold::Tests
             SceneListWaitsAfterAFailure(target);
             UnreadableListsTakeNoMemory(target);
             SteppingDoesNotHoldTheWindow(target);
+            EditKeepsTheMessageBeforeIt(target);
             UnreadableChildrenKeepTheirCount(target);
             ThreadStaticHasNoAddress(target);
             ScriptFormClicks();

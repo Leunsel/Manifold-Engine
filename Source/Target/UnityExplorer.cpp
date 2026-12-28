@@ -232,6 +232,15 @@ namespace Manifold::Target
         m_jobWake.notify_one();
     }
 
+    void UnityExplorer::PostEdit(std::string task, std::function<void()> job)
+    {
+        {
+            std::lock_guard state(m_stateLock);
+            m_status.Error.clear();
+        }
+        Post(std::move(task), std::move(job));
+    }
+
     void UnityExplorer::Loop()
     {
         t_jobThread = true;
@@ -2608,7 +2617,7 @@ namespace Manifold::Target
 
     void UnityExplorer::SetActive(std::uint64_t gameObject, bool active, int refresh)
     {
-        Post(active ? "Activating an object" : "Deactivating an object", [this, gameObject, active, refresh]
+        PostEdit(active ? "Activating an object" : "Deactivating an object", [this, gameObject, active, refresh]
             {
                 if (Status ready = Il2() ? Il2EnsureHook() : EnsureAgent(); !ready)
                     return Fail(ready.Text);
@@ -2646,7 +2655,7 @@ namespace Manifold::Target
 
     void UnityExplorer::SetEnabled(std::uint64_t behaviour, bool enabled, int refresh)
     {
-        Post(enabled ? "Enabling a component" : "Disabling a component", [this, behaviour, enabled, refresh]
+        PostEdit(enabled ? "Enabling a component" : "Disabling a component", [this, behaviour, enabled, refresh]
             {
                 if (Status ready = Il2() ? Il2EnsureHook() : EnsureAgent(); !ready)
                     return Fail(ready.Text);
@@ -2675,7 +2684,7 @@ namespace Manifold::Target
 
     void UnityExplorer::SetName(std::uint64_t object, std::string name, int refresh)
     {
-        Post("Renaming an object", [this, object, name, refresh]
+        PostEdit("Renaming an object", [this, object, name, refresh]
             {
                 if (Status ready = Il2() ? Il2EnsureHook() : EnsureAgent(); !ready)
                     return Fail(ready.Text);
@@ -2714,7 +2723,7 @@ namespace Manifold::Target
     void UnityExplorer::SetVector(std::uint64_t transform, int which, const float value[3], int refresh)
     {
         const std::array<float, 3> vector{ value[0], value[1], value[2] };
-        Post("Moving an object", [this, transform, which, vector, refresh]
+        PostEdit("Moving an object", [this, transform, which, vector, refresh]
             {
                 if (Status ready = Il2() ? Il2EnsureHook() : EnsureAgent(); !ready)
                     return Fail(ready.Text);
@@ -2745,7 +2754,7 @@ namespace Manifold::Target
 
     void UnityExplorer::SetRunInBackground(bool enabled)
     {
-        Post(enabled ? "Keeping the game running in the background" : "Letting the game pause in the background", [this, enabled]
+        PostEdit(enabled ? "Keeping the game running in the background" : "Letting the game pause in the background", [this, enabled]
             {
                 // runInBackground is a real engine property, so the agent sets
                 // it on the main thread. If the game is not rendering (so the
@@ -2830,7 +2839,7 @@ namespace Manifold::Target
 
     void UnityExplorer::SetMember(int id, int member, std::string text)
     {
-        Post("Changing a value", [this, id, member, text] { DoSetMember(id, member, text); });
+        PostEdit("Changing a value", [this, id, member, text] { DoSetMember(id, member, text); });
     }
 
     void UnityExplorer::DoSetMember(int id, int memberIndex, const std::string& text)

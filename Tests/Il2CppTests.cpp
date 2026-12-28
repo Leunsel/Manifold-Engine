@@ -796,6 +796,7 @@ namespace Manifold::Tests
         CHECK_EQ(FieldShown(unity, *layout, "target", health).Reference, enemyNode.Object);
         setMember(Target::MonoMemberKind::Field, "target", "null");
         CHECK(FieldShown(unity, *layout, "target", health).Null);
+        CHECK_MSG(unity.State().Error.empty(), "the message of an edit that failed is still shown after two that did not: " + unity.State().Error);
 
         CHECK_EQ(invoke("Heal", { "5" }).first.Text, std::string("305"));
         CHECK_EQ(FieldShown(unity, *layout, "hp", health).Text, std::string("305"));

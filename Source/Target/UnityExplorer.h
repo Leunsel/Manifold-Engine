@@ -350,6 +350,8 @@ namespace Manifold::Target
         // so no request can reach the game by accident.
         bool Allowed();
         void Post(std::string task, std::function<void()> job);
+        // Post for an edit: the message of the one before it goes.
+        void PostEdit(std::string task, std::function<void()> job);
         void Loop();
         void Publish();
         void Fail(const std::string& text);
