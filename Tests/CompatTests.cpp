@@ -1159,6 +1159,58 @@ namespace Manifold::Tests
             CHECK(!lua.FormsShown());
         }
 
+        void BrokenFormAlone(Engine& engine)
+        {
+            Lua::LuaEngine& lua = engine.Lua();
+            LuaCheck(engine, "a form with a wrong assignment", R"LUA(
+                wellForm, brokenForm = createForm(true), createForm(true)
+                wellForm.Caption, brokenForm.Caption = "Well", "Broken"
+                createLabel(wellForm).Caption = "text"
+                brokenMemo = createMemo(brokenForm)
+                brokenMemo.Lines = 5
+                return "ok")LUA");
+            const auto shown = [&]
+                {
+                    std::string captions;
+                    for (const Lua::ScriptForm& form : lua.ShownForms())
+                        captions += form.Caption + " ";
+                    return captions;
+                };
+            lua.ClearOutput();
+            CHECK_MSG(shown() == "Well ", "shown beside a form with a wrong assignment: " + shown());
+            shown();
+            std::string told;
+            lua.Console().Visit(0, lua.Console().Count(), [&](std::size_t, const Lua::ConsoleEntry& entry) { told += entry.PlainText() + "\n"; });
+            CHECK_MSG(told.find("Broken") != std::string::npos && lua.Console().Count() == 1, "the script is not told once which form is not shown: " + told);
+            LuaCheck(engine, "the form put right", R"LUA(
+                brokenMemo.Lines = createStringlist()
+                return "ok")LUA");
+            CHECK_MSG(shown() == "Well Broken ", "shown after the assignment was put right: " + shown());
+            LuaCheck(engine, "both forms closed", R"LUA(
+                wellForm.destroy()
+                brokenForm.destroy()
+                return "ok")LUA");
+        }
+
+        void BrokenFormTakesThePrint(Engine& engine)
+        {
+            LuaCheck(engine, "print goes into a memo that is then assigned wrongly", R"LUA(
+                wellForm, brokenForm, printBefore = createForm(true), createForm(true), print
+                wellForm.Caption, brokenForm.Caption = "Well", "Broken"
+                logMemo = createMemo(brokenForm)
+                print = function(text) logMemo.Lines.add(tostring(text)) end
+                logMemo.Lines = "text"
+                return "ok")LUA");
+            engine.Lua().ClearOutput();
+            std::string captions, told;
+            for (const Lua::ScriptForm& form : engine.Lua().ShownForms())
+                captions += form.Caption + " ";
+            CHECK_MSG(captions == "Well ", "shown beside a broken form that holds the output of print: " + captions);
+            engine.Lua().Console().Visit(0, engine.Lua().Console().Count(), [&](std::size_t, const Lua::ConsoleEntry& entry) { told += entry.PlainText() + "\n"; });
+            CHECK_MSG(told.find("Broken") != std::string::npos, "with print taken by the script, the Lua output says of a form that is not shown: " + told);
+            LuaCheck(engine, "print put back", "print = printBefore wellForm.destroy() brokenForm.destroy() return 'ok'");
+        }
+
         void ScriptLayout(Engine& engine)
         {
             LuaCheck(engine, "lazarus layout", R"LUA(
@@ -1881,6 +1933,8 @@ namespace Manifold::Tests
         SettingsRoundTrip();
         ScriptMenus(engine);
         ScriptForms(engine);
+        BrokenFormAlone(engine);
+        BrokenFormTakesThePrint(engine);
         ScriptLayout(engine);
         PaintBoxCanvas(engine);
         ScriptSettings(engine);

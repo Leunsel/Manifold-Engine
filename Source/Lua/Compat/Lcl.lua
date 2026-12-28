@@ -2839,7 +2839,7 @@ local function controlEntry(control, form)
   return entry
 end
 
-__manifoldFormSnapshot = function()
+local function formEntries(forms)
   local out = {}
   for _, form in ipairs(forms) do
     local d = D[form]
@@ -2877,6 +2877,22 @@ __manifoldFormSnapshot = function()
         end
       end
       out[#out + 1] = entry
+    end
+  end
+  return out
+end
+
+local formErrors = setmetatable({}, { __mode = "k" })
+local output = print -- ∑ a script's own print may write into the form that fails
+__manifoldFormSnapshot = function()
+  local out = {}
+  for _, form in ipairs(forms) do
+    local ok, entries = pcall(formEntries, { form })
+    if ok then
+      out[#out + 1] = entries[1]
+    elseif formErrors[form] ~= tostring(entries) then
+      formErrors[form] = tostring(entries)
+      output("The form \"" .. tostring(form.Caption) .. "\" is not shown: " .. tostring(entries))
     end
   end
   return out

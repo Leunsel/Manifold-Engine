@@ -4188,7 +4188,7 @@ local function controlEntry(control, form)
   return entry
 end
 
-__manifoldFormSnapshot = function()
+local function formEntries(forms)
   local out = {}
   for _, form in ipairs(forms) do
     local d = D[form]
@@ -4226,6 +4226,22 @@ __manifoldFormSnapshot = function()
         end
       end
       out[#out + 1] = entry
+    end
+  end
+  return out
+end
+
+local formErrors = setmetatable({}, { __mode = "k" })
+local output = print -- ∑ a script's own print may write into the form that fails
+__manifoldFormSnapshot = function()
+  local out = {}
+  for _, form in ipairs(forms) do
+    local ok, entries = pcall(formEntries, { form })
+    if ok then
+      out[#out + 1] = entries[1]
+    elseif formErrors[form] ~= tostring(entries) then
+      formErrors[form] = tostring(entries)
+      output("The form \"" .. tostring(form.Caption) .. "\" is not shown: " .. tostring(entries))
     end
   end
   return out
@@ -4271,7 +4287,8 @@ __manifoldFormSet = function(id, field, value)
 end
 
 __manifoldFormFire = function(id, event, a, b, c)
-  local control, d = live(id)
+)MLUA"),
+            std::string_view(R"MLUA(  local control, d = live(id)
   if not control then
     return
   end
@@ -4290,8 +4307,7 @@ __manifoldFormFire = function(id, event, a, b, c)
   elseif event == "itemselect" then
     local old = D[control.Items].items[(tonumber(a) or -1) + 1]
     if old then
-)MLUA"),
-            std::string_view(R"MLUA(      call(p.onselectitem, control, old, false)
+      call(p.onselectitem, control, old, false)
     end
     local item = control.Selected
     if item then
