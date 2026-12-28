@@ -264,6 +264,13 @@ namespace Manifold::Tests
             byAddress.Offsets = { "4", "0" };
             engine.ResolveRecord(byAddress);
             CHECK_MSG(byAddress.AddressOk && byAddress.ResolvedAddress == target.Health, Hex(byAddress.ResolvedAddress));
+            // FFFFFFF0 is -10 in 32 bits: the sum wraps like the target's own pointers
+            byAddress.Offsets = { "FFFFFFF0" };
+            engine.ResolveRecord(byAddress);
+            const std::uint64_t world = process.ReadPointer(target.World).value_or(0);
+            CHECK_MSG(byAddress.AddressOk && byAddress.ResolvedAddress == world - 0x10, "[" + Hex(target.World) + "] + FFFFFFF0 is " + Hex(byAddress.ResolvedAddress) + ", wanted " + Hex(world - 0x10));
+            const std::vector<AddressStep> steps = engine.Tables().ExplainAddress(byAddress);
+            CHECK_MSG(!steps.empty() && steps.back().Value == world - 0x10, "the steps of the address end at " + Hex(steps.empty() ? 0 : steps.back().Value));
             Table::MemoryRecord& bySymbol = engine.Table().AddValue("Health by symbol", "TestTarget32.g_world", Scan::ValueType::FourBytes);
             bySymbol.Offsets = { "4", "0" };
             engine.ResolveRecord(bySymbol);

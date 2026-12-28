@@ -28,6 +28,7 @@ namespace Manifold
             return;
         // ∑ A symbol lookup callback may delete the record while it is evaluated.
         const auto gone = [this, &record, id = record.Id] { return m_table.FindById(id) != &record; };
+        const std::uint64_t highest = m_engine.Session().Process()->PointerSize() == 4 ? 0xFFFFFFFFull : ~0ull;
         Status error;
         std::optional<std::uint64_t> base;
         const std::string written(TrimView(record.Address));
@@ -80,7 +81,7 @@ namespace Manifold
                 record.AddressError = offsetError.Text;
                 return;
             }
-            address = *pointer + *offset;
+            address = (*pointer + *offset) & highest;
         }
         record.ResolvedAddress = address;
         record.AddressOk = true;
@@ -100,6 +101,7 @@ namespace Manifold
             return steps;
         if (!m_engine.Session().Process())
             return fail(AddressStep::Kind::Base, record.Address, ErrorMessage(ErrorCode::NoProcess));
+        const std::uint64_t highest = m_engine.Session().Process()->PointerSize() == 4 ? 0xFFFFFFFFull : ~0ull;
         Status error;
         std::uint64_t address = 0;
         const std::string_view written = TrimView(record.Address);
@@ -139,7 +141,7 @@ namespace Manifold
             const auto offset = m_engine.Evaluate(shown, &offsetError);
             if (!offset)
                 return fail(AddressStep::Kind::Offset, shown, offsetError.Text);
-            address = *pointer + *offset;
+            address = (*pointer + *offset) & highest;
             steps.push_back({ AddressStep::Kind::Offset, "+ " + shown, address });
         }
         return steps;
