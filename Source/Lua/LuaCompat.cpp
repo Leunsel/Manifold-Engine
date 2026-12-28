@@ -107,6 +107,8 @@ namespace Manifold::Lua
             return static_cast<bool>(file);
         }
 
+        constexpr lua_Integer kMaxStreamBytes = 0x40000000;
+
         struct StreamState
         {
             std::shared_ptr<std::vector<std::uint8_t>> Data = std::make_shared<std::vector<std::uint8_t>>();
@@ -347,7 +349,10 @@ namespace Manifold::Lua
             const std::string key = Key(state, 2);
             if (key == "size")
             {
-                stream.Data->resize(static_cast<std::size_t>(std::max<lua_Integer>(0, luaL_checkinteger(state, 3))));
+                const lua_Integer size = std::max<lua_Integer>(0, luaL_checkinteger(state, 3));
+                if (size > kMaxStreamBytes)
+                    return luaL_error(state, "stream size out of range");
+                stream.Data->resize(static_cast<std::size_t>(size));
                 stream.Position = std::min(stream.Position, stream.Data->size());
                 stream.Wrote();
             }

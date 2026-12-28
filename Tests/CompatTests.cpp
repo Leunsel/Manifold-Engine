@@ -210,6 +210,27 @@ namespace Manifold::Tests
             CHECK(Lua::PullRegisters(engine.Lua().State(), registers, true) && registers.Rax == 11);
         }
 
+        void HugeNumbers(Engine& engine)
+        {
+            LuaCheck(engine, "huge numbers", R"LUA(
+                local record = getAddressList().createMemoryRecord()
+                local far = 0x7FF612340000
+                for name, try in pairs({
+                  ["OffsetCount"] = function() record.OffsetCount = far end,
+                  ["setOffset with its arguments swapped"] = function() record.setOffset(far, 0x10) end,
+                  ["Offset[i]"] = function() record.Offset[far] = 0x10 end,
+                  ["DropDownValue[i]"] = function() record.DropDownValue[far] = "x" end,
+                  ["stream.Size"] = function() createMemoryStream().Size = far end }) do
+                  if pcall(try) then return name .. " took " .. far end
+                end
+                if record.OffsetCount ~= 0 or record.DropDownList.Count ~= 0 then return "something was left behind" end
+                record.setOffset(2, 0x10)
+                record.DropDownValue[2] = "x"
+                if record.OffsetCount ~= 3 or record.Offset[2] ~= 0x10 or record.DropDownList.Count ~= 3 then return "small numbers" end
+                record.destroy()
+                return "ok")LUA");
+        }
+
         void Streams(Engine& engine)
         {
             LuaCheck(engine, "streams", R"LUA(
@@ -1598,6 +1619,7 @@ namespace Manifold::Tests
         StrictGlobals();
         StrictBreakpoint();
         Streams(engine);
+        HugeNumbers(engine);
         Forms(engine);
         CustomTypes(engine);
         StructureCallbacks(engine);

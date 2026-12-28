@@ -28,6 +28,8 @@ namespace Manifold::Lua
         constexpr const char* kRecordCacheKey = "Manifold.RecordCache";
         constexpr const char* kListKey = "Manifold.AddressListObject";
         constexpr const char* kFallbackKey = "Manifold.Fallback";
+        constexpr lua_Integer kMaxOffsets = 1000;
+        constexpr lua_Integer kMaxDropDownEntries = 1000000;
 
         enum class Part
         {
@@ -516,7 +518,7 @@ namespace Manifold::Lua
                     {
                         Table::MemoryRecord& target = CheckRecord(s, 1);
                         const lua_Integer index = luaL_checkinteger(s, 2);
-                        if (index < 0)
+                        if (index < 0 || index >= kMaxOffsets)
                             return luaL_error(s, "offset index out of range");
                         if (index >= static_cast<lua_Integer>(target.Offsets.size()))
                             target.Offsets.insert(target.Offsets.begin(), static_cast<std::size_t>(index) + 1 - target.Offsets.size(), "0");
@@ -671,6 +673,8 @@ namespace Manifold::Lua
             else if (key == "offsetcount")
             {
                 const std::size_t count = static_cast<std::size_t>(std::max<lua_Integer>(0, luaL_checkinteger(state, 3)));
+                if (count > static_cast<std::size_t>(kMaxOffsets))
+                    return luaL_error(state, "offset count out of range");
                 if (count > record.Offsets.size())
                     record.Offsets.insert(record.Offsets.begin(), count - record.Offsets.size(), "0");
                 else
@@ -872,6 +876,8 @@ namespace Manifold::Lua
             const Indexer which = static_cast<Indexer>(handle.Sub);
             if ((which == Indexer::Offset || which == Indexer::OffsetText) && index >= 0)
             {
+                if (index >= kMaxOffsets)
+                    return luaL_error(state, "offset index out of range");
                 if (index >= static_cast<lua_Integer>(record->Offsets.size()))
                     record->Offsets.insert(record->Offsets.begin(), static_cast<std::size_t>(index) + 1 - record->Offsets.size(), "0");
                 record->Offsets[record->Offsets.size() - 1 - static_cast<std::size_t>(index)] = AddressText(state, 3);
@@ -880,6 +886,8 @@ namespace Manifold::Lua
             }
             else if ((which == Indexer::DropDownValue || which == Indexer::DropDownDescription) && index >= 0)
             {
+                if (index >= kMaxDropDownEntries)
+                    return luaL_error(state, "drop-down index out of range");
                 if (index >= static_cast<lua_Integer>(record->DropDown.size()))
                     record->DropDown.resize(static_cast<std::size_t>(index) + 1);
                 Table::DropDownEntry& entry = record->DropDown[static_cast<std::size_t>(index)];
