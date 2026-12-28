@@ -1216,6 +1216,79 @@ namespace Manifold::Tests
             CHECK_MSG(once.Ok(), "Enter and F2 in one frame: the second went on with the record that the handler of the first had deleted: " + once.Text);
         }
 
+        // Showing a value anew can call the record's OnValueChanged, which may delete it: the menu and the type popup read nothing more of it.
+        void ValueChangedDeletesTheRecord()
+        {
+            static volatile std::int32_t cells[2];
+            // of the 300 new records one gets the place of the deleted one
+            const auto prepare = [](TwoRecords& list, const std::string& type)
+                {
+                    CHECK(list.App.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                    cells[0] = 5;
+                    list.App.Table().FindById(list.Goes)->Address = Hex(reinterpret_cast<std::uintptr_t>(&cells[0]));
+                    list.App.Table().FindById(list.Goes)->Type = Scan::ValueType::FourBytes;
+                    list.App.RefreshValues(true);
+                    list.Draw(2);
+                    list.Press(ImGuiKey_F2);
+                    ImGui::GetIO().AddInputCharactersUTF8("7");
+                    list.Draw(1);
+                    list.Frames.Key(list.Space, ImGuiKey_Enter);
+                    list.Draw(2);
+                    CHECK_MSG(cells[0] == 7, "the value was not written");
+                    const Status set = list.App.Lua().Run("getAddressList().getMemoryRecordByDescription('goes').OnValueChanged = function(record) record.destroy() "
+                        "for i = 1, 300 do getAddressList().createMemoryRecord().Type = " + type + " end end", "test");
+                    CHECK_MSG(set.Ok(), set.Text);
+                };
+            // draws until OnValueChanged has run; the text of that frame
+            const auto shown = [](TwoRecords& list, const std::function<void()>& act)
+                {
+                    std::string text;
+                    for (int i = 0; i < 4 && list.App.Table().Count() == 2; ++i)
+                    {
+                        list.Frames.Frame([&] {
+                            if (i == 0)
+                                act();
+                            ImGui::LogToBuffer();
+                            list.Space.Draw();
+                            text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                            ImGui::LogFinish();
+                        });
+                    }
+                    CHECK_MSG(list.App.Table().Count() == 301, "OnValueChanged did not run, records: " + std::to_string(list.App.Table().Count()));
+                    return text;
+                };
+            for (const char* item : { ICON_FA_UNDO_ALT "  Undo Last Value Change", ICON_FA_HASHTAG "  Show as Hexadecimal", ICON_FA_MINUS_CIRCLE "  Show as Signed" })
+            {
+                TwoRecords list;
+                prepare(list, "vtAutoAssembler");
+                list.ClickLast(ImGuiMouseButton_Right, 1);
+                cells[0] = 9; // the game changes it meanwhile
+                const std::string text = shown(list, [item] {
+                    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                    {
+                        if (window->WasActive && std::string(window->Name).find("##Popup_") != std::string::npos)
+                        {
+                            ImGui::FocusWindow(window);
+                            ImGui::ActivateItemByID(ImHashStr(item, 0, window->ID));
+                            return;
+                        }
+                    }
+                });
+                CHECK_MSG(text.find("Edit Script") == std::string::npos, std::string(item) + ": the menu went on with a record that OnValueChanged had deleted: it offers Edit Script for a number");
+            }
+            {
+                TwoRecords list;
+                prepare(list, "vtString");
+                list.ClickLast(ImGuiMouseButton_Left, 3, 2);
+                list.Draw(3);
+                ImGui::GetIO().AddInputCharactersUTF8("Double");
+                list.Draw(3);
+                const std::string text = shown(list, [] { ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true); });
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+                CHECK_MSG(text.find("Zero terminated") == std::string::npos, "the type popup went on with a record that OnValueChanged had deleted: it shows the options of a text for a number");
+            }
+        }
+
         // O7: a structure renamed in Structure Dissect is still the structure a field's ChildStructStart points into, so the
         // field keeps that offset when the table is saved.
         void RenamedStructureKeepsChildStart()
@@ -3437,6 +3510,7 @@ namespace Manifold::Tests
             SignedForEverySelected();
             EnterInTheQuitPrompt();
             TwoKeysInOneFrame();
+            ValueChangedDeletesTheRecord();
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();
             DissectChildStartEdges();

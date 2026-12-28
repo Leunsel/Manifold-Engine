@@ -3603,10 +3603,10 @@ namespace Manifold::UI
                 RunRecordCommand(Command::ChangeRecordValue, &record);
             if (CommandItem(ICON_FA_I_CURSOR "  Edit the Value in Place", Command::EditValueInline))
                 RunRecordCommand(Command::EditValueInline, &record);
-            if (gone())
-                return;
             if (!m_release && CommandItem(ICON_FA_UNDO_ALT "  Undo Last Value Change", Command::UndoRecordValue, false, !m_valueUndo.empty()))
                 RunRecordCommand(Command::UndoRecordValue, &record);
+            if (gone())
+                return;
             if (ImGui::BeginMenu(ICON_FA_SNOWFLAKE "  Freeze Mode"))
             {
                 if (ImGui::MenuItem("Normal", nullptr, record.Freeze == Table::FreezeMode::Normal))
@@ -3621,6 +3621,8 @@ namespace Manifold::UI
                 return;
             if (CommandItem(ICON_FA_HASHTAG "  Show as Hexadecimal", Command::ShowAsHex, record.ShowHex))
                 RunRecordCommand(Command::ShowAsHex, &record);
+            if (gone())
+                return;
             if (ImGui::MenuItem(ICON_FA_MINUS_CIRCLE "  Show as Signed", nullptr, record.ShowSigned))
             {
                 const bool shown = !record.ShowSigned;
@@ -3628,6 +3630,8 @@ namespace Manifold::UI
                     target->ShowSigned = shown;
                 engine.Table().Touch();
                 engine.RefreshValues(true);
+                if (gone())
+                    return;
             }
             if (ImGui::BeginMenu(ICON_FA_EXCHANGE_ALT "  Change Type"))
             {
@@ -3964,10 +3968,11 @@ namespace Manifold::UI
                 SetRecordType(*target, choice);
             list.Touch();
             m_engine.RefreshValues(true);
-            if (!hasOptions(*record))
+            record = list.FindById(m_typePopupRecord); // its OnValueChanged can delete it
+            if (!record || !hasOptions(*record))
                 ImGui::CloseCurrentPopup();
         }
-        if (hasOptions(*record))
+        if (record && hasOptions(*record))
         {
             ImGui::Separator();
             const Layout::FieldOptions field{ .Placement = Layout::LabelPlacement::Left, .LabelColumn = Layout::LabelColumn({ "Length", "First bit", "Bits" }), .Width = Px(160.0f) };
