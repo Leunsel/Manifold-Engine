@@ -3144,7 +3144,7 @@ namespace Manifold::Tests
             }
 
             // Moves the mouse over the value of the only member that the filter leaves, the last row drawn.
-            bool PointAtValue()
+            bool PointAtValue(int column = 2)
             {
                 const ImGuiTable* table = nullptr;
                 ImGuiContext& context = *ImGui::GetCurrentContext();
@@ -3156,7 +3156,7 @@ namespace Manifold::Tests
                 }
                 CHECK_MSG(table, "no member table");
                 if (table)
-                    ImGui::GetIO().AddMousePosEvent(table->Columns[2].WorkMinX + 20.0f, (table->RowPosY1 + table->RowPosY2) * 0.5f);
+                    ImGui::GetIO().AddMousePosEvent(table->Columns[column].WorkMinX + 20.0f, (table->RowPosY1 + table->RowPosY2) * 0.5f);
                 return table != nullptr;
             }
 
@@ -3576,6 +3576,21 @@ namespace Manifold::Tests
             CHECK_MSG(perThread.find("(thread static)") != std::string::npos, "a thread static does not say so");
             CHECK_MSG(perThread.find("Copy the Value") != std::string::npos && perThread.find("Add to the Address List") == std::string::npos,
                 "the menu of a thread static offers an address in the shared storage");
+            const auto tip = [&](const char* field)
+                {
+                    (*game.Window).*Private(FilterTag{}) = field;
+                    game.Draw();
+                    game.PointAtValue(0);
+                    game.Shot();
+                    const std::string text = game.Shot();
+                    if (const std::size_t at = text.find(" in the static data"); at != std::string::npos)
+                        return text.substr(text.rfind("offset 0x", at), at + 19 - text.rfind("offset 0x", at));
+                    // Drawn before the value beside it, which has it in brackets.
+                    const std::size_t at = text.find("thread static");
+                    return at != std::string::npos && text[at - 1] != '(' ? text.substr(at, 13) : std::string();
+                };
+            CHECK_MSG(tip("s_shared").find("offset 0x4") != std::string::npos, "no offset for a static field: " + tip("s_shared"));
+            CHECK_MSG(tip("s_perThread") == "thread static", "the tooltip of a thread static shows an offset or nothing: " + tip("s_perThread"));
         }
 
         // A workspace that draws what its scripts make.

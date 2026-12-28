@@ -774,7 +774,7 @@ namespace Manifold::UI
                 {
                     std::string tip = member.Declaring;
                     if (member.Kind == Target::MonoMemberKind::Field)
-                        tip += member.Literal ? "\nconstant" : "\noffset 0x" + Hex(static_cast<std::uint64_t>(member.Offset)) + (member.Static ? " in the static data" : "");
+                        tip += member.Literal ? "\nconstant" : member.Static && member.Offset < 0 ? "\nthread static" : "\noffset 0x" + Hex(static_cast<std::uint64_t>(member.Offset)) + (member.Static ? " in the static data" : "");
                     else if (member.Kind == Target::MonoMemberKind::Property)
                         tip += std::string("\n") + (member.Getter ? "get" : "") + (member.Getter && member.Setter ? " · " : "") + (member.Setter ? "set" : "");
                     ImGui::SetTooltip("%s", tip.c_str());
