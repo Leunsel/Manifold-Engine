@@ -2431,6 +2431,15 @@ hostileRan = true
             CHECK(settings.RecentTables == recent);
             CHECK_EQ(backup.RestoredName(), "My Table");
             CHECK_EQ(backup.Name(), "My Table");
+            // Nothing but the backup holds this table yet: after a crash now, the next start has to offer it again.
+            {
+                std::ifstream in(marker, std::ios::binary);
+                std::string file;
+                std::string name;
+                std::getline(in, file);
+                std::getline(in, name);
+                CHECK_MSG(file == WideToUtf8(named.wstring()) && name == "My Table", "after a crash with an opened backup the next start would be offered \"" + file + "\" instead of that backup");
+            }
             CHECK(backup.BackUpNow(&written).Ok() && !written);
 
             settings.BackupVersions = 2;

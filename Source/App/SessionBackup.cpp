@@ -473,6 +473,7 @@ namespace Manifold
         m_lastHash = std::hash<std::string>{}(text);
         m_lastSize = text.size();
         m_lastFile = file;
+        WriteMarker(file, Name());
     }
 
     std::vector<Backups::Abandoned> SessionBackup::TakeAbandoned()
