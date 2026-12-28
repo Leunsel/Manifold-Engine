@@ -1572,6 +1572,41 @@ namespace Manifold::Tests
             }
         }
 
+        // Ctrl+C in the hex view shortly before unreadable memory copies the bytes that are there.
+        void HexViewCopiesUpToUnreadableMemory()
+        {
+            auto* memory = static_cast<std::uint8_t*>(::VirtualAlloc(nullptr, 0x2000, MEM_RESERVE, PAGE_NOACCESS));
+            CHECK(memory && ::VirtualAlloc(memory, 0x1000, MEM_COMMIT, PAGE_READWRITE));
+            if (!memory)
+                return;
+            for (int i = 0; i < 0x20; ++i)
+                memory[0xFE0 + i] = static_cast<std::uint8_t>(i);
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UiFrames frames;
+            static std::string clipboard;
+            ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) { clipboard = text ? text : ""; };
+            FakeShell shell;
+            {
+                Workspace workspace(engine, shell);
+                const auto copied = [&](std::uint64_t address) {
+                    clipboard = "nothing";
+                    workspace.OpenMemoryViewer(address, true);
+                    frames.Frames(workspace, 5);
+                    frames.Press(workspace, InnerWindow("##hexarea"), ImGuiKey_C, ImGuiMod_Ctrl);
+                    return clipboard;
+                };
+                const std::uint64_t end = reinterpret_cast<std::uintptr_t>(memory) + 0x1000;
+                CHECK_EQ(copied(end - 16), "10 11 12 13 14 15 16 17 18 19 1A 1B 1C 1D 1E 1F");
+                const std::string last = copied(end - 3);
+                CHECK_MSG(last == "1D 1E 1F", "Ctrl+C on the third byte before unreadable memory copied " + last);
+                CHECK_EQ(copied(end), "nothing");
+            }
+            ImGui::GetPlatformIO().Platform_SetClipboardTextFn = nullptr;
+            ::VirtualFree(memory, 0, MEM_RELEASE);
+        }
+
         // #6: the plain copy edited in the scan results and in Structure Dissect moves the hidden value along.
         void HoneypotEdits()
         {
@@ -2876,6 +2911,7 @@ namespace Manifold::Tests
             DissectOpensAPointerToItsOwnStructure();
             HexViewEditsTheMarkedCell();
             HexViewKeysWithoutASelection();
+            HexViewCopiesUpToUnreadableMemory();
             HoneypotEdits();
             QuitResumesPausedProcess(target);
             ReopenedWindowsKeepTheirIds();

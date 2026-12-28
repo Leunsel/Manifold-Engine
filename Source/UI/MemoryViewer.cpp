@@ -1748,8 +1748,12 @@ namespace Manifold::UI
         case Command::HexCopy:
         {
             std::uint8_t bytes[16]{};
-            if (process.ReadExact(hexAddress, bytes, sizeof(bytes)))
-                ImGui::SetClipboardText(HexBytes(bytes).c_str());
+            std::size_t count = sizeof(bytes);
+            // ∑ Shortly before unreadable memory, the bytes that are left of the page.
+            if (!process.ReadExact(hexAddress, bytes, count))
+                count = std::min<std::size_t>(count, 0x1000 - static_cast<std::size_t>(hexAddress & 0xFFF));
+            if (process.ReadExact(hexAddress, bytes, count))
+                ImGui::SetClipboardText(HexBytes({ bytes, count }).c_str());
             break;
         }
         case Command::HexPaste:
