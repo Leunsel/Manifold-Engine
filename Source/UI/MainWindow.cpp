@@ -3624,8 +3624,9 @@ namespace Manifold::UI
                 RunRecordCommand(Command::ShowAsHex, &record);
             if (ImGui::MenuItem(ICON_FA_MINUS_CIRCLE "  Show as Signed", nullptr, record.ShowSigned))
             {
+                const bool shown = !record.ShowSigned;
                 for (auto* target : selected)
-                    target->ShowSigned = !record.ShowSigned;
+                    target->ShowSigned = shown;
                 engine.Table().Touch();
                 engine.RefreshValues(true);
             }

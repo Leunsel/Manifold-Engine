@@ -1127,6 +1127,19 @@ namespace Manifold::Tests
             }
         }
 
+        // Show as Signed gives every selected record the same setting, also those selected after the clicked one.
+        void SignedForEverySelected()
+        {
+            TwoRecords list;
+            list.App.Table().Select(list.Stays, true);
+            for (const int id : { list.Goes, list.Stays })
+                list.App.Table().FindById(id)->ShowSigned = true;
+            list.ClickLast(ImGuiMouseButton_Right, 1);
+            list.Choose(ICON_FA_MINUS_CIRCLE "  Show as Signed");
+            CHECK_MSG(!list.App.Table().FindById(list.Goes)->ShowSigned, "Show as Signed did not change the clicked record");
+            CHECK_MSG(!list.App.Table().FindById(list.Stays)->ShowSigned, "Show as Signed changed the clicked record and left the other selected one as it was");
+        }
+
         // O7: a structure renamed in Structure Dissect is still the structure a field's ChildStructStart points into, so the
         // field keeps that offset when the table is saved.
         void RenamedStructureKeepsChildStart()
@@ -3345,6 +3358,7 @@ namespace Manifold::Tests
             EnterInAQuestion();
             GroupingKeepsGroups();
             MenuChangesCount();
+            SignedForEverySelected();
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();
             DissectChildStartEdges();
