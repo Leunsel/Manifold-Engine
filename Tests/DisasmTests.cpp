@@ -196,6 +196,8 @@ namespace Manifold::Tests
                 CHECK_EQ(disassembler.BackUp(*engine.Process(), start + kMethodStarts[4], 3, engine.CodeMap()), start + kMethodStarts[1]);
                 const Target::CodeMap& map = *engine.CodeMap();
                 CHECK_EQ(map.StartBelow(start + 0x20, 0x10000).value_or(0), start);
+                const std::string before = disassembler.Read(*engine.Process(), start - 4).Text();
+                CHECK_MSG(before == "??", "unreadable memory is shown as " + before);
             }
             ::VirtualFree(reserve, 0, MEM_RELEASE);
         }

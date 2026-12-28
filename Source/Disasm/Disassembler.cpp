@@ -485,7 +485,8 @@ namespace Manifold::Disasm
     {
         std::uint8_t bytes[16]{};
         const std::size_t got = process.Read(address, bytes, sizeof(bytes));
-        if (got == 0)
+        // ∑ Process::Read gives zeros for a page it cannot read when the next one can be read.
+        if (got == 0 || ((address & 0xFFF) + sizeof(bytes) > 0x1000 && !process.ReadExact(address, bytes, 1)))
         {
             Instruction unreadable;
             unreadable.Address = address;
