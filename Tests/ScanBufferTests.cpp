@@ -528,6 +528,53 @@ namespace Manifold::Tests
             ::VirtualFree(data, 0, MEM_RELEASE);
         }
 
+        // A next scan for a longer text or byte array than the first one finds every match, wherever the window of the read ends. Changed
+        // and Unchanged compare the length the results have, whatever text the value box still holds.
+        void NextScanOfOtherLength(const std::shared_ptr<Target::Process>& process)
+        {
+            Block block;
+            CHECK(block.Data != nullptr);
+            if (!block.Data)
+                return;
+            const std::uint8_t player[12] = { 'P', 0, 'l', 0, 'a', 0, 'y', 0, 'e', 0, 'r', 0 };
+            for (const int kind : { 0, 1, 2 })
+            {
+                const char* what = kind == 0 ? "text" : kind == 1 ? "UTF-16 text" : "byte array";
+                const std::size_t size = kind == 1 ? 12 : 6;
+                ScanOptions options = Over(block);
+                options.Type = kind == 2 ? ValueType::ByteArray : ValueType::String;
+                options.Unicode = kind == 1;
+                for (const std::size_t gap : { std::size_t(1000), 64 * 1024 - 2 * size, 64 * 1024 - size / 2, 64 * 1024 - size / 3, std::size_t(64 * 1024) })
+                {
+                    std::memset(block.Data, 0, kBlock);
+                    for (const std::size_t at : { std::size_t(4096), 4096 + gap })
+                    {
+                        for (std::size_t i = 0; i < size; ++i)
+                            block.Data[at + i] = kind == 1 ? player[i] : player[2 * i];
+                    }
+                    Scanner scanner;
+                    options.Value = kind == 2 ? "50 6C" : "P";
+                    const bool first = scanner.Start(process, options, true) && Wait(scanner) && scanner.Count() == 2;
+                    options.Value = kind == 2 ? "50 6C 61 79 65 72" : "Player";
+                    const std::uint64_t found = NextCount(process, scanner, options, Compare::Exact);
+                    CHECK_MSG(first && found == 2, Format("%s, a longer one next, the second match %zu bytes behind the first: %llu of 2", what, gap, static_cast<unsigned long long>(found)));
+                }
+                if (kind == 2)
+                    continue;
+                for (const char* box : { "Player", "Pl", "Player One", "" })
+                {
+                    Scanner scanner;
+                    options.Value = "Play";
+                    const bool first = scanner.Start(process, options, true) && Wait(scanner) && scanner.Count() == 2;
+                    options.Value = box;
+                    const std::uint64_t same = NextCount(process, scanner, options, Compare::Unchanged);
+                    const std::uint64_t changed = NextCount(process, scanner, options, Compare::Changed);
+                    CHECK_MSG(first && same == 2 && changed == 0, Format("%s \"Play\", then Unchanged and Changed with \"%s\" in the box and nothing changed: %lld and %lld, wanted 2 and 0",
+                        what, box, static_cast<long long>(same), static_cast<long long>(changed)));
+                }
+            }
+        }
+
         int RunScanBufferTests()
         {
             const int before = Totals().Failures;
@@ -544,6 +591,7 @@ namespace Manifold::Tests
             UnalignedSnapshotStart(process);
             PageFailsAfterListing(process);
             MiddlePageFailsAfterListing(process);
+            NextScanOfOtherLength(process);
             return Totals().Failures - before;
         }
     }

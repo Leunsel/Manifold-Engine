@@ -151,6 +151,11 @@ namespace Manifold::Scan
                 }
                 if (m_type == ValueType::String)
                 {
+                    if (options.CustomSize > 0 && (m_mode == Compare::Changed || m_mode == Compare::Unchanged || m_mode == Compare::SameAsFirst))
+                    {
+                        m_size = options.CustomSize;
+                        return Status::Success();
+                    }
                     if (options.Value.empty())
                         return Status::Fail(ErrorCode::ScanNoValue);
                     if (options.Unicode)
@@ -1194,7 +1199,7 @@ namespace Manifold::Scan
             effective.Kind = m_current->Kind;
             effective.Type = m_current->Type;
             effective.CustomName = m_current->CustomName;
-            if (effective.Kind == ScanKind::Custom || (effective.Kind == ScanKind::Single && effective.Type == ValueType::ByteArray))
+            if (effective.Kind == ScanKind::Custom || (effective.Kind == ScanKind::Single && (effective.Type == ValueType::ByteArray || effective.Type == ValueType::String)))
                 effective.CustomSize = m_current->ValueSize;
             effective.BlockSize = effective.Kind == ScanKind::Grouped ? m_current->ValueSize : 0;
             if (effective.Against == CompareTo::Saved && CompareUsesPrevious(effective.Mode))
@@ -1443,6 +1448,7 @@ namespace Manifold::Scan
         std::vector<Snapshot> snapshots;
         std::atomic<bool> storeFailed{ false };
         const int valueSize = result->ValueSize;
+        const std::uint64_t testSize = static_cast<std::uint64_t>(std::max(valueSize, matcher.Size()));  // a next scan may look for a longer text than the results hold
         const int alignment = result->Alignment;
         const std::size_t tagBytes = result->TagBytes();
         const ValueType singleType = result->Type;
@@ -1629,7 +1635,7 @@ namespace Manifold::Scan
                     const std::size_t previousTag = previous->TagBytes();
                     std::vector<std::uint8_t> record(8 + tagBytes + 2 * static_cast<std::size_t>(valueSize));
                     std::vector<std::uint8_t> input;
-                    const std::size_t windowRead = std::max<std::size_t>(kWindowBytes, static_cast<std::size_t>(valueSize));
+                    const std::size_t windowRead = static_cast<std::size_t>(std::max(kWindowBytes, testSize));
                     std::vector<std::uint8_t> window(windowRead + kGroupMaxBytes + 64);
                     std::vector<std::uint8_t> current;
                     std::vector<std::pair<std::size_t, std::size_t>> spans;
@@ -1742,7 +1748,7 @@ namespace Manifold::Scan
                                     const Matcher* test = mixed ? typed.Find(type) : &matcher;
                                     if (!test)
                                         continue;
-                                    if (address < windowBase || address + static_cast<std::uint64_t>(valueSize) > windowBase + windowSize)
+                                    if (address < windowBase || address + testSize > windowBase + windowSize)
                                     {
                                         windowBase = address;
                                         ReadSpans(*process, address, window.data(), windowRead, spans);
@@ -1751,7 +1757,7 @@ namespace Manifold::Scan
                                             std::memset(window.data() + windowSize, 0, static_cast<std::size_t>(valueSize));
                                         // ∑ an All record in a region's last 7 bytes reads the window again here: it is kept when its own type fits, and the zeros
                                         //   fill the 8 bytes the record stores
-                                        if (windowSize < static_cast<std::size_t>(mixed ? test->Size() : valueSize))
+                                        if (windowSize < (mixed ? static_cast<std::uint64_t>(test->Size()) : testSize))
                                         {
                                             windowBase = 0;
                                             windowSize = 0;
