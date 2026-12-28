@@ -3676,7 +3676,7 @@ local function formWindowOptions(path, spec, where, resolve, skip)
       if not WINDOW_KEYS[key] or key == "modal" then
         misuse(("%s: %s.%s is not a window option (known options: %s)"):format(path, where, tostring(key), table.concat(sortedNames(WINDOW_KEYS), ", ")))
       end
-      if UI_HANDLER_BITS[key] then
+      if WINDOW_KEYS[key] == "function" then
         options[key] = resolve(where, key, value)
       else
         options[key] = value

@@ -2862,6 +2862,35 @@ return M
             CHECK(Lua::FormLuaString("a\"b\\c") == "\"a\\\"b\\\\c\"");
         }
 
+        void UiFormUpdates(Engine& engine)
+        {
+            LuaCheck(engine, "a form with onUpdate", R"LUA(
+                formTicks, modalTicks = 0, 0
+                local spec = {
+                    form = 1, title = "Form Updates", interval = 0.1, onUpdate = "tick", onClose = "closed",
+                    children = { { kind = "text", text = "x" } },
+                    modals = { { name = "ask", title = "Form Updates Modal", onUpdate = "modalTick", children = {} } },
+                }
+                local handlers = {
+                    tick = function(window) formTicks = formTicks + (window == formUpdates and 1 or 1000) end,
+                    modalTick = function() modalTicks = modalTicks + 1 end,
+                    closed = function() end,
+                }
+                local ok, window = pcall(manifold.ui.form.build, spec, handlers)
+                if not ok then return tostring(window) end
+                formUpdates = window
+                spec.onUpdate = "missing"
+                local wrong, problem = pcall(manifold.ui.form.build, spec, handlers)
+                if wrong or not tostring(problem):find('names "missing"', 1, true) then return "a missing handler: " .. tostring(problem) end
+                return "ok")LUA");
+            engine.Lua().Tick(9000.0);
+            engine.Lua().Tick(9001.0);
+            LuaCheck(engine, "the form's onUpdate", R"LUA(
+                if formUpdates then formUpdates.remove() end
+                if formTicks ~= 2 or modalTicks ~= 0 then return "ticks " .. formTicks .. " " .. modalTicks end
+                return "ok")LUA");
+        }
+
         void UiTrainer(Engine& engine)
         {
             using Lua::UiKind;
@@ -3584,6 +3613,7 @@ return M
         UiFormRules(engine);
         UiLayoutOptions(engine);
         UiFormEditing();
+        UiFormUpdates(engine);
         UiTrainer(engine);
         UiValueKeys(engine);
         UiRuntimeLimits(engine);
