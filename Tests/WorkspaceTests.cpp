@@ -735,6 +735,145 @@ namespace Manifold::Tests
             CHECK_MSG(ShowsWindow("###record5"), "opening record 5 of table b showed no record editor");
         }
 
+        // The address list with the record "stays" and below it the double "goes".
+        struct TwoRecords
+        {
+            Settings Config;
+            Engine App{ Config };
+            UiFrames Frames;
+            FakeShell Shell;
+            Workspace Space{ App, Shell };
+            int Stays = 0;
+            int Goes = 0;
+            std::string During; // what the frame drew in which a record went away
+
+            TwoRecords()
+            {
+                static std::string clipboard; // stands in for the user's
+                ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) { clipboard = text; };
+                ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext*) { return clipboard.c_str(); };
+                Stays = App.Table().AddValue("stays", "0", Scan::ValueType::FourBytes).Id;
+                Goes = App.Table().AddValue("goes", "0", Scan::ValueType::Double).Id;
+                App.Table().Select(Goes, false);
+                Draw(3);
+            }
+
+            void Draw(int count, const std::function<void()>& first = {})
+            {
+                for (int i = 0; i < count; ++i)
+                {
+                    const std::size_t before = App.Table().Count();
+                    std::string text;
+                    Frames.Frame([&] {
+                        if (i == 0 && first)
+                            first();
+                        ImGui::LogToBuffer();
+                        Space.Draw();
+                        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                        ImGui::LogFinish();
+                    });
+                    if (App.Table().Count() < before)
+                        During = text;
+                }
+            }
+
+            // The list ends in an empty row; the record above it is the last one.
+            void ClickLast(ImGuiMouseButton button, int column, int clicks = 1)
+            {
+                const ImGuiTable* list = nullptr;
+                ImGuiContext& context = *ImGui::GetCurrentContext();
+                for (int i = 0; i < context.Tables.GetMapSize(); ++i)
+                {
+                    const ImGuiTable* table = context.Tables.TryGetMapData(i);
+                    if (table && table->LastFrameActive >= context.FrameCount - 1 && std::string(table->InnerWindow->Name).find("##records") != std::string::npos)
+                        list = table;
+                }
+                CHECK_MSG(list, "no address list");
+                if (!list)
+                    return;
+                ImGui::GetIO().AddMousePosEvent(list->Columns[column].WorkMinX + 4.0f, list->RowPosY1 - 8.0f);
+                Draw(2);
+                for (int i = 0; i < clicks * 2; ++i)
+                {
+                    ImGui::GetIO().AddMouseButtonEvent(button, i % 2 == 0);
+                    Draw(1);
+                }
+                Draw(1);
+            }
+
+            // Chooses an item of the open context menu, or with "##Menu_" of its open submenu. The items of a type list have the kind in their ID.
+            void Choose(const char* item, const char* menu = "##Popup_", const int* kind = nullptr)
+            {
+                bool found = false;
+                Draw(1, [&] {
+                    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                    {
+                        if (!found && window->WasActive && std::string(window->Name).find(menu) != std::string::npos)
+                        {
+                            ImGui::FocusWindow(window);
+                            ImGui::ActivateItemByID(ImHashStr(item, 0, kind ? ImHashData(kind, sizeof(*kind), window->ID) : window->ID));
+                            found = true;
+                        }
+                    }
+                });
+                Draw(3);
+                CHECK_MSG(found, std::string("no menu for ") + item);
+            }
+
+            void Press(ImGuiKey key, bool ctrl = false)
+            {
+                Draw(1, [] {
+                    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                    {
+                        if (window->WasActive && std::string(window->Name).find("##addresslist") != std::string::npos)
+                            ImGui::FocusWindow(window);
+                    }
+                });
+                ImGuiIO& io = ImGui::GetIO();
+                for (const bool down : { true, false })
+                {
+                    if (ctrl)
+                    {
+                        io.AddKeyEvent(ImGuiMod_Ctrl, down);
+                        io.AddKeyEvent(ImGuiKey_LeftCtrl, down);
+                    }
+                    io.AddKeyEvent(key, down);
+                    Draw(1);
+                }
+                Draw(2);
+            }
+
+            void Handle(const char* event, const char* answer)
+            {
+                const Status set = App.Lua().Run(std::string("getAddressList().") + event + " = function(list, record) record.destroy() return " + answer + " end", "test");
+                CHECK_MSG(set.Ok(), set.Text);
+            }
+        };
+
+        // Cut, or a handler of the table, deletes the record whose row is being drawn: the row ends there and reads nothing more of it.
+        void RowOfADeletedRecord()
+        {
+            const auto check = [](const std::string& what, const TwoRecords& list)
+                {
+                    CHECK_MSG(list.During.find("goes") != std::string::npos, what + " did not delete the record while its row was drawn");
+                    CHECK_MSG(list.During.find("Double") == std::string::npos, what + " deleted the record, and its row still drew the type from the freed memory");
+                };
+            {
+                TwoRecords list;
+                list.ClickLast(ImGuiMouseButton_Right, 1);
+                list.Choose(ICON_FA_CUT "  Cut");
+                check("Cut", list);
+            }
+            const std::pair<const char*, int> events[] = { { "OnDescriptionChange", 1 }, { "OnAddressChange", 2 }, { "OnTypeChange", 3 } };
+            for (const auto& [event, column] : events)
+            {
+                TwoRecords list;
+                list.Handle(event, "true");
+                list.ClickLast(ImGuiMouseButton_Left, column, 2);
+                check(event, list);
+            }
+        }
+
         // O7: a structure renamed in Structure Dissect is still the structure a field's ChildStructStart points into, so the
         // field keeps that offset when the table is saved.
         void RenamedStructureKeepsChildStart()
@@ -2946,6 +3085,7 @@ namespace Manifold::Tests
             ValueUndoAfterTableReplaced();
             ValueDialogStartsAtTheValue();
             RecordEditorAfterTableReplaced();
+            RowOfADeletedRecord();
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();
             DissectChildStartEdges();

@@ -2826,6 +2826,16 @@ namespace Manifold::UI
         const float indent = Px(16.0f) * static_cast<float>(depth);
         if (indent > 0.0f)
             ImGui::Indent(indent);
+        // ∑ Cut and the table's own handlers can delete the record while its row is drawn
+        const auto gone = [&, id = record.Id]()
+            {
+                if (list.FindById(id) == &record)
+                    return false;
+                if (indent > 0.0f)
+                    ImGui::Unindent(indent);
+                ImGui::PopID();
+                return true;
+            };
         const bool hasChildren = !record.Children.empty();
         if (hasChildren)
         {
@@ -2938,6 +2948,8 @@ namespace Manifold::UI
         }
         ImGui::PopStyleColor();
         PopMono();
+        if (gone())
+            return;
         if (m_scrollToRecord == record.Id)
         {
             ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
@@ -2962,6 +2974,8 @@ namespace Manifold::UI
                 list.Select(record.Id, false);
             RecordMenu(record);
             ImGui::EndPopup();
+            if (gone())
+                return;
         }
         if (!record.Hotkeys.empty())
         {
