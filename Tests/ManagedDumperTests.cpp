@@ -12,6 +12,7 @@
 #include "Target/UnityExplorer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -836,9 +837,79 @@ namespace Manifold::Tests
             engine.CloseProcess();
         }
 
+        // ∑ An explicit instantiation may name private members.
+        template <typename Tag, auto Member> struct Reach
+        {
+            friend constexpr auto Private(Tag) { return Member; }
+        };
+        struct CallTag {};
+        struct LayoutArgsTag {};
+        constexpr auto Private(CallTag);
+        constexpr auto Private(LayoutArgsTag);
+        template struct Reach<CallTag, &Target::MonoBridge::m_call>;
+        template struct Reach<LayoutArgsTag, &Target::MonoBridge::m_layoutArgs>;
+
+        // Manifold gives up on a call after a time limit, but the call goes on in the game, with the memory it was given:
+        // here a step of a field walk, which writes its place into the iterator, the first thing in the argument memory.
+        void CheckLateClassRead(const std::filesystem::path& targetPath)
+        {
+            AgentTarget target;
+            const bool started = target.Start(targetPath, L"--mono-api");
+            CHECK_MSG(started, "could not start the test target with --mono-api");
+            if (!started)
+                return;
+            Settings settings;
+            Engine engine(settings);
+            Status ready = engine.OpenProcess(MakeProcessId(target.Info.dwProcessId));
+            if (ready)
+                ready = engine.Managed().Ensure();
+            CHECK_MSG(ready.Ok(), ready.Text);
+            if (!ready)
+                return;
+            const std::string name = targetPath.filename().string();
+            const Target::Process& process = *engine.Process();
+            Target::MonoBridge& bridge = engine.Mono();
+            const auto hero = bridge.ClassDetails("Game.Hero");
+            const std::uint64_t hold = engine.Evaluate(std::filesystem::path(process.Name()).stem().string() + ".g_monoFieldHold").value_or(0);
+            CHECK(hero && hold);
+            if (!hero || !hold)
+                return;
+            const std::uint64_t klass = hero->Handle;
+            const std::size_t members = bridge.LayoutOf(klass, true)->Members.size();
+            CHECK_EQ(members, 12u);
+            const auto place = [&](std::uint64_t iterator) { return process.ReadPointer(iterator).value_or(~0ull); };
+            const auto release = [&](std::uint64_t iterator)
+                {
+                    const std::int32_t off = 0;
+                    CHECK(process.Write(hold, &off, sizeof(off)).Ok());
+                    for (int i = 0; i < 300 && place(iterator) != 2; ++i)
+                        ::Sleep(10);
+                    return place(iterator) == 2;
+                };
+            const auto readLate = [&](const auto& read)
+                {
+                    const std::int32_t on = 1;
+                    CHECK(process.Write(hold, &on, sizeof(on)).Ok());
+                    (bridge.*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(500));
+                    read();
+                    (bridge.*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(5000));
+                };
+
+            // Detached while the walk still runs.
+            const std::uint64_t iterator = bridge.*Private(LayoutArgsTag{});
+            readLate([&] { bridge.LayoutOf(klass, true); });
+            engine.Managed().Stop();
+            const bool finished = release(iterator);
+            DWORD exit = 0;
+            ::GetExitCodeProcess(target.Info.hProcess, &exit);
+            CHECK_MSG(finished && exit == STILL_ACTIVE, name + ": the game ended with " + Hex(exit, 8) + ", detached while it still read a class for Manifold");
+            engine.CloseProcess();
+        }
+
         void CheckAgentTarget(const std::filesystem::path& targetPath)
         {
             CheckMonoApi(targetPath);
+            CheckLateClassRead(targetPath);
             CheckChildDomain(targetPath);
             CheckValueTypes(targetPath, L"--mono-values");
             CheckFrozenValueTypes(targetPath, false);

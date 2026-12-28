@@ -120,6 +120,8 @@ extern "C" __declspec(allocate(".mfgap$b")) volatile unsigned char ExportGapHigh
 extern "C" __declspec(dllexport) volatile long g_apiSlowName = 0;
 // Set by a test: the next mono_assembly_foreach (a Mono load) sleeps this many milliseconds.
 extern "C" __declspec(dllexport) volatile long g_monoSlowLoad = 0;
+// Set by a test: a step of mono_class_get_fields behind the first waits until this is 0 again.
+extern "C" __declspec(dllexport) volatile long g_monoFieldHold = 0;
 
 // A tiny stand-in for the Mono runtime: enough exported mono_* functions, with
 // the same shapes the real ones have, to exercise the remote-call worker and
@@ -665,6 +667,8 @@ extern "C"
         const std::size_t i = reinterpret_cast<std::size_t>(*iter);
         if (i >= static_cast<std::size_t>(c->FieldCount))
             return nullptr;
+        while (i && g_monoFieldHold)
+            ::Sleep(1);
         *iter = reinterpret_cast<void*>(i + 1);
         return const_cast<FakeField*>(&c->Fields[i]);
     }
