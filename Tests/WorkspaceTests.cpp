@@ -1151,6 +1151,90 @@ namespace Manifold::Tests
             frames.Frames(workspace, 2);
         }
 
+        // The innermost of the windows shown whose name contains part, for UiFrames::Press.
+        std::string InnerWindow(const std::string& part)
+        {
+            std::string name;
+            for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            {
+                if (window->WasActive && std::string(window->Name).find(part) != std::string::npos)
+                    name = window->Name;
+            }
+            return name;
+        }
+
+        // A table that holds one structure Player with these elements.
+        std::filesystem::path WritePlayer(const char* name, const std::string& elements)
+        {
+            const std::filesystem::path path = TestFolder() / name;
+            std::ofstream(path, std::ios::binary | std::ios::trunc) << "<CheatTable><Structures StructVersion=\"2\"><Structure Name=\"Player\"><Elements>" << elements
+                << "</Elements></Structure></Structures></CheatTable>";
+            return path;
+        }
+
+        std::string PlayerFields(Engine& engine)
+        {
+            const Table::StructDefinition* player = engine.Structures().Find("Player");
+            if (!player)
+                return "no structure Player";
+            std::string text;
+            for (const Table::StructField& field : player->Fields)
+                text += (text.empty() ? "" : " ") + field.Name;
+            return text;
+        }
+
+        // Delete pressed twice with one field selected takes that one field, also when others share its offset.
+        void DissectDeleteTwice()
+        {
+            std::string elements;
+            for (const char bit : std::string("012"))
+                elements += std::string("<Element Offset=\"0\" Vartype=\"Binary\" Bytesize=\"1\" BitStart=\"") + bit + "\" BitLength=\"1\" Description=\"bit" + bit + "\"/>";
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            CHECK(engine.LoadTable(WritePlayer("delete-twice.CT", elements), false).Ok());
+            workspace.OpenStructure(0, "Player");
+            frames.Frames(workspace, 5);
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_Delete, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_Delete, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            CHECK_MSG(PlayerFields(engine) == "bit1 bit2", "one bit field selected and Delete pressed twice, left: \"" + PlayerFields(engine) + "\"");
+        }
+
+        // Eight bit fields share the offset of their byte: Delete takes the selected ones, not every field at that offset.
+        void DissectDeletesTheSelectedFields()
+        {
+            std::string elements;
+            for (const char bit : std::string("01234567"))
+                elements += std::string("<Element Offset=\"0\" Vartype=\"Binary\" Bytesize=\"1\" BitStart=\"") + bit + "\" BitLength=\"1\" Description=\"bit" + bit + "\"/>";
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            CHECK(engine.LoadTable(WritePlayer("delete-bits.CT", elements), false).Ok());
+            workspace.OpenStructure(0, "Player");
+            frames.Frames(workspace, 5);
+            const std::string all = PlayerFields(engine);
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_Delete, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            CHECK_MSG(PlayerFields(engine) == "bit1 bit2 bit3 bit4 bit5 bit6 bit7", "one of eight bit fields of a byte deleted, left: \"" + PlayerFields(engine) + "\"");
+            frames.Press(workspace, InnerWindow("Structure Dissect"), ImGuiKey_Z, ImGuiMod_Ctrl);
+            frames.Frames(workspace, 2);
+            CHECK_MSG(PlayerFields(engine) == all, "the delete undone gave \"" + PlayerFields(engine) + "\"");
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+            frames.Key(workspace, ImGuiKey_DownArrow);
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+            frames.Key(workspace, ImGuiKey_Delete, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            CHECK_MSG(PlayerFields(engine) == "bit2 bit3 bit4 bit5 bit6 bit7", "two of eight bit fields of a byte deleted, left: \"" + PlayerFields(engine) + "\"");
+        }
+
         // #6: the plain copy edited in the scan results and in Structure Dissect moves the hidden value along.
         void HoneypotEdits()
         {
@@ -2444,6 +2528,8 @@ namespace Manifold::Tests
             DissectFollowsChildStart();
             DissectChildStartEdges();
             DissectEditsOffsetInto();
+            DissectDeleteTwice();
+            DissectDeletesTheSelectedFields();
             HoneypotEdits();
             QuitResumesPausedProcess(target);
             ReopenedWindowsKeepTheirIds();

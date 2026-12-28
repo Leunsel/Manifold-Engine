@@ -76,7 +76,7 @@ namespace Manifold::UI
         struct PendingDelete
         {
             std::string Structure;
-            int Offset = 0;
+            Table::StructField Field;
         };
 
         enum class EditCell
@@ -209,6 +209,7 @@ namespace Manifold::UI
         std::string m_addOffset;
         std::string m_pendingStructure;
         int m_pendingOffset = 0;
+        Table::StructField m_pendingField;
         bool m_pendingInsert = false;
         std::vector<PendingDelete> m_pendingDeletes;
         bool m_showAddress = true;

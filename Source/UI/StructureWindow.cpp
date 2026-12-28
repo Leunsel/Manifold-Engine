@@ -256,6 +256,13 @@ namespace Manifold::UI
             return format;
         }
 
+        // The field itself, not every one at its offset: bit fields of one byte share it.
+        void EraseField(Table::StructDefinition& definition, const Table::StructField& field)
+        {
+            if (const auto at = std::find(definition.Fields.begin(), definition.Fields.end(), field); at != definition.Fields.end())
+                definition.Fields.erase(at);
+        }
+
         std::uint64_t FieldAddress(std::uint64_t base, int offset)
         {
             return base ? base + static_cast<std::uint64_t>(static_cast<std::int64_t>(offset)) : 0;
@@ -765,8 +772,7 @@ namespace Manifold::UI
                 }
                 else
                 {
-                    const int offset = m_pendingOffset;
-                    EditFields(*target, "Delete Field", [&]() { std::erase_if(target->Fields, [&](const Table::StructField& item) { return item.Offset == offset; }); });
+                    EditFields(*target, "Delete Field", [&]() { EraseField(*target, m_pendingField); });
                 }
             }
             m_pendingStructure.clear();
@@ -778,8 +784,7 @@ namespace Manifold::UI
             {
                 if (Table::StructDefinition* target = m_engine.Structures().Find(pending.Structure))
                 {
-                    const int offset = pending.Offset;
-                    EditFields(*target, "Delete Fields", [&]() { std::erase_if(target->Fields, [&](const Table::StructField& item) { return item.Offset == offset; }); }, {}, group);
+                    EditFields(*target, "Delete Fields", [&]() { EraseField(*target, pending.Field); }, {}, group);
                 }
             }
             m_pendingDeletes.clear();
@@ -1342,8 +1347,10 @@ namespace Manifold::UI
             else
             {
                 m_pendingStructure = definition.Name;
-                m_pendingOffset = field.Offset;
+                m_pendingField = field;
                 m_pendingInsert = false;
+                m_selected.clear();
+                m_selectAnchor.clear();
             }
             break;
         case Command::FieldToAddressList:
@@ -1410,7 +1417,7 @@ namespace Manifold::UI
             const Block& block = m_blocks[static_cast<std::size_t>(row.Block)];
             if (!m_selected.count(FieldKey(block.Path, field.Offset, row.Twin)))
                 continue;
-            m_pendingDeletes.push_back({ row.Definition->Name, field.Offset });
+            m_pendingDeletes.push_back({ row.Definition->Name, field });
         }
         m_selected.clear();
         m_selectAnchor.clear();
