@@ -898,8 +898,6 @@ namespace Manifold::UI
     {
         Lua::LuaEngine& lua = m_engine.Lua();
         ControlState& state = m_controls[control.Id];
-        if (!state.Editing)
-            state.Text = control.Text;
         PushScriptFont(control.Font);
         const bool memo = control.Kind != "edit";
         const ImVec2 size(max.x - min.x, max.y - min.y);
@@ -932,6 +930,26 @@ namespace Manifold::UI
         const ImGuiID edit = ImGui::GetID(memo ? "##memo" : "##edit");
         if (m_edited != control.Id && last.ID == edit)
             last.ID = 0;
+        // ∑ What is typed goes to the script at once, so another text there is one it set. It has a memo's lines with "\r\n" and
+        //   not the end of a last one just typed.
+        std::string given = control.Text;
+        if (memo)
+            std::erase(given, '\r');
+        if (state.Text != given && !(state.Editing && memo && state.Text == given + '\n'))
+        {
+            state.Text = std::move(given);
+            if (state.Editing && last.ID == edit && !(last.Flags & ImGuiInputTextFlags_ReadOnly))
+            {
+                if (!last.HasSelection())
+                    last.ClearSelection(); // the selection is what is kept: without one, the cursor
+                last.ReloadUserBufAndKeepSelection();
+                for (int* at : { &last.ReloadSelectionStart, &last.ReloadSelectionEnd })
+                {
+                    while (*at > 0 && *at < static_cast<int>(state.Text.size()) && (state.Text[*at] & 0xC0) == 0x80)
+                        --*at; // to the start of the letter
+                }
+            }
+        }
         bool changed = false;
         if (memo)
         {

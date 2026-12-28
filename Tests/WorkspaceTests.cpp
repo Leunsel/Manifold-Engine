@@ -3540,6 +3540,12 @@ namespace Manifold::Tests
                     Frames(2);
                 }
             }
+
+            void Type(const char* text)
+            {
+                ImGui::GetIO().AddInputCharactersUTF8(text);
+                Frames(2);
+            }
         };
 
         // The `format` of a number or slider comes from a script or a form file and reaches printf.
@@ -3685,6 +3691,130 @@ namespace Manifold::Tests
             }
         }
 
+        void ScriptTextWhileTyping()
+        {
+            ScriptStage stage;
+            stage.Run(R"LUA(
+                local form = createForm(false)
+                form.Caption, form.Width, form.Height = 'Typing', 500, 400
+                edit, memo, log = createEdit(form), createMemo(form), createMemo(form)
+                for i, control in ipairs({ edit, memo, log }) do
+                    control.Left, control.Top, control.Width, control.Height = 10, i * 100 - 90, 200, 80
+                end
+                log.ReadOnly = true
+                form.show())LUA");
+            const auto holds = [&](const char* what, const char* box, const std::string& expected)
+                {
+                    const std::string text = stage.Read(std::string("(") + box + ".Text:gsub('\\r\\n', '|'))");
+                    CHECK_MSG(text == expected, std::string(what) + " leaves \"" + text + "\", not \"" + expected + "\"");
+                };
+            stage.Click("Typing", 30.0f, 20.0f);
+            stage.Type("first");
+            holds("typing", "edit", "first");
+            stage.Run("edit.Text = ''");
+            stage.Type("9");
+            holds("typing after the script cleared the edit", "edit", "9");
+            stage.Run("edit.OnChange = function() local upper = edit.Text:upper() if upper ~= edit.Text then edit.Text = upper end end");
+            stage.Type("a");
+            stage.Type("b");
+            holds("typing with an OnChange that writes capitals", "edit", "9AB");
+
+            const auto enter = [&]
+                {
+                    for (const bool down : { true, false })
+                    {
+                        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+                        stage.Frames(1);
+                    }
+                };
+            stage.Click("Typing", 30.0f, 150.0f);
+            stage.Type("a");
+            enter();
+            enter();
+            stage.Type("b");
+            enter();
+            stage.Type("c");
+            holds("typing lines", "memo", "a||b|c");
+            stage.Run("memo.Lines.add('more')");
+            stage.Type("X");
+            holds("typing after the script added a line", "memo", "a||b|cX|more");
+            stage.Run("memo.Lines.Text = 'other'");
+            stage.Type("Z");
+            holds("typing after the script put another text", "memo", "otherZ");
+            stage.Run("memo.Lines.Text = 'one\\r\\ntwo\\r\\nthree'");
+            stage.Click("Typing", 30.0f, 20.0f);
+            stage.Click("Typing", 205.0f, 180.0f);
+            stage.Type("X");
+            holds("typing into lines of the script", "memo", "one|two|threeX");
+            stage.Run("memo.Lines.add('four')");
+            stage.Type("Y");
+            holds("typing into them after the script added one", "memo", "one|two|threeXY|four");
+
+            stage.Click("Typing", 30.0f, 250.0f);
+            stage.Run("log.Lines.add('a line for the reader')");
+            stage.Run("log.ReadOnly = false log.Lines.add('two')");
+            stage.Type("Y");
+            holds("typing after the script allowed it", "log", "Ya line for the reader|two");
+        }
+
+        // A script that answers a key by putting back what was there, and a caret that has to stay where it was.
+        void ScriptTextPutBack()
+        {
+            ScriptStage stage;
+            stage.Run(R"LUA(
+                local form = createForm(false)
+                form.Caption, form.Width, form.Height = 'PutBack', 500, 400
+                edit, memo = createEdit(form), createMemo(form)
+                for i, control in ipairs({ edit, memo }) do
+                    control.Left, control.Top, control.Width, control.Height = 10, i * 100 - 90, 200, 80
+                end
+                form.show()
+                last, sent = '', ''
+                edit.OnChange = function() if edit.Text:match('^%d*$') then last = edit.Text else edit.Text = last end end)LUA");
+            stage.Click("PutBack", 30.0f, 20.0f);
+            for (const char* key : { "1", "2", "a", "3" })
+                stage.Type(key);
+            CHECK_MSG(stage.Read("edit.Text") == "123", "1, 2, a, 3 typed into a box for digits only leaves \"" + stage.Read("edit.Text") + "\", not \"123\"");
+            stage.Run("edit.OnChange = nil edit.Text = ''");
+            stage.Run("edit.OnChange = function() if edit.Text ~= '' then sent = sent .. edit.Text .. '|' edit.Text = '' end end");
+            stage.Type("x");
+            stage.Type("y");
+            CHECK_MSG(stage.Read("sent") == "x|y|", "a box whose OnChange clears it got \"" + stage.Read("sent") + "\", not \"x|y|\"");
+            stage.Run("edit.OnChange = nil edit.Text = 'z'");
+            stage.Run("edit.Text = ''");
+            stage.Type("\xC3\xA9");
+            stage.Run("edit.Text = 'x' .. edit.Text");
+            stage.Type("b");
+            CHECK_MSG(stage.Read("utf8.len(edit.Text)") == "3", "a letter typed after the script put one before a letter of two bytes breaks that letter");
+            stage.Run("memo.Lines.Text = 'one\\r\\ntwo'");
+            stage.Click("PutBack", 205.0f, 180.0f);
+            for (const bool down : { true, false })
+            {
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+                stage.Frames(1);
+            }
+            stage.Type("x");
+            stage.Run("memo.Lines.add('more')");
+            stage.Type("y");
+            const std::string lines = stage.Read("(memo.Text:gsub('\\r\\n', '|'))");
+            CHECK_MSG(lines == "one|two|xy|more", "typing in a new line below the script's, which then adds one, leaves \"" + lines + "\", not \"one|two|xy|more\"");
+            stage.Run("memo.Text = 'keep' sent = '' memo.OnChange = function() if memo.Text ~= 'keep' then sent = sent .. memo.Text .. '|' memo.Text = 'keep' end end");
+            stage.Type("X");
+            stage.Type("Y");
+            stage.Run("memo.OnChange = nil memo.Text = 'a'");
+            stage.Run("memo.OnChange = function() if memo.Text ~= memo.Text:upper() then memo.Text = memo.Text:upper() end end");
+            stage.Type("b");
+            for (const bool down : { true, false })
+            {
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+                stage.Frames(1);
+            }
+            stage.Type("c");
+            const std::string capitals = stage.Read("(memo.Text:gsub('\\r\\n', '|'))");
+            CHECK_MSG(capitals == "AB|C", "b, Enter, c typed into a memo that writes capitals leaves \"" + capitals + "\", not \"AB|C\"");
+            CHECK_MSG(stage.Read("sent") == "keepX|keepY|", "a memo whose OnChange puts its text back got \"" + stage.Read("sent") + "\", not \"keepX|keepY|\"");
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -3737,6 +3867,8 @@ namespace Manifold::Tests
             ThreadStaticHasNoAddress(target);
             ScriptFormClicks();
             ScriptFormDisabled();
+            ScriptTextWhileTyping();
+            ScriptTextPutBack();
             ScriptFormats();
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             return Totals().Failures - before;
