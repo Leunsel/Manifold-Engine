@@ -383,6 +383,15 @@ namespace Manifold::Tests
             CHECK_MSG(!engine.Lua().DissectStructure(declined, 0x9999) && declined.Fields.empty(), "dissect override declines");
             engine.Structures().Remove(filled);
             engine.Structures().Remove(declined);
+            LuaCheck(engine, "an override that destroys its structure", R"LUA(
+                destroyOverrideId = registerStructureDissectOverride(function(structure, base)
+                    if base ~= 0x7777 then return nil end
+                    structure.destroy()
+                    return true
+                end)
+                return "ok")LUA");
+            CHECK_MSG(!engine.Lua().DissectStructure(engine.Structures().Add("Destroyed"), 0x7777), "a structure its dissect override destroyed was sorted afterwards");
+            LuaCheck(engine, "unregister the destroying override", "return unregisterStructureDissectOverride(destroyOverrideId) and 'ok' or 'unregister'");
             LuaCheck(engine, "unregister structure callbacks", R"LUA(
                 if not unregisterStructureNameLookup(structureLookupId) or not unregisterStructureDissectOverride(structureOverrideId) then return "unregister" end
                 if unregisterStructureNameLookup(structureLookupId) then return "unregistered twice" end

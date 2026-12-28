@@ -953,6 +953,9 @@ namespace Manifold::Lua
             lua_settop(m_state, top);
             if (handled)
             {
+                const auto& items = m_engine.Structures().Items;
+                if (std::none_of(items.begin(), items.end(), [&](const auto& item) { return item.get() == &definition; }))
+                    return false;
                 definition.Sort();
                 return true;
             }
