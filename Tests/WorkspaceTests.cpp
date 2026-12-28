@@ -1019,6 +1019,53 @@ namespace Manifold::Tests
             }
         }
 
+        // Enter answers a question only after it was seen, and presses the button the keyboard is on.
+        void EnterInAQuestion()
+        {
+            {
+                TwoRecords list;
+                list.App.Table().Touch();
+                list.Press(ImGuiKey_K, true);
+                ImGui::GetIO().AddInputCharactersUTF8("New Table");
+                list.Draw(3);
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+                list.Draw(3);
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+                list.Draw(3);
+                CHECK_MSG(list.App.Table().Count() == 2, "New Table chosen with Enter in the command palette threw the changed table away without asking, records left: " + std::to_string(list.App.Table().Count()));
+                CHECK_MSG(ShowsWindow("Confirm##workspace"), "New Table chosen with Enter in the command palette shows no question");
+                list.Frames.Key(list.Space, ImGuiKey_Enter);
+                list.Draw(2);
+                CHECK_MSG(list.App.Table().Count() == 0 && !ShowsWindow("Confirm##workspace"), "the next Enter did not answer the question");
+            }
+            {
+                TwoRecords list;
+                int answered = 0;
+                list.Space.Confirm("Question", "Really?", [&] { ++answered; });
+                list.Draw(4);
+                list.Frames.Key(list.Space, ImGuiKey_Enter);
+                CHECK_MSG(answered == 1, "Enter did not answer the question");
+                answered = 0;
+                list.Space.Confirm("Question", "Really?", [&] { ++answered; });
+                list.Draw(4);
+                const ImGuiWindow* window = nullptr;
+                for (const ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (candidate->Active && std::string(candidate->Name).find("Confirm##workspace") != std::string::npos)
+                        window = candidate;
+                }
+                CHECK_MSG(window, "no question");
+                const ImGuiID cancel = window ? ImHashStr("Cancel", 0, window->ID) : 0;
+                for (int i = 0; i < 6 && ImGui::GetCurrentContext()->NavId != cancel; ++i)
+                    list.Frames.Key(list.Space, ImGuiKey_Tab);
+                CHECK_MSG(ImGui::GetCurrentContext()->NavId == cancel, "Tab does not reach Cancel");
+                list.Frames.Key(list.Space, ImGuiKey_Enter);
+                list.Draw(2);
+                CHECK_MSG(answered == 0, "Enter on Cancel answered yes");
+                CHECK_MSG(!ShowsWindow("Confirm##workspace"), "Enter on Cancel did not close the question");
+            }
+        }
+
         // O7: a structure renamed in Structure Dissect is still the structure a field's ChildStructStart points into, so the
         // field keeps that offset when the table is saved.
         void RenamedStructureKeepsChildStart()
@@ -3234,6 +3281,7 @@ namespace Manifold::Tests
             HandlerDeletesItsRecord();
             HandlerDeletesASelectedRecord();
             EditsAfterTableDropped();
+            EnterInAQuestion();
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();
             DissectChildStartEdges();

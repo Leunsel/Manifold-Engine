@@ -1774,8 +1774,9 @@ namespace Manifold::UI
             ImGui::Spacing();
             bool done = false;
             // ∑ Enter means yes only where there is just yes and cancel: with a third answer it presses the button the keyboard is
-            //   on, and the Enter that ended an edit and raised the question must not answer it.
-            const bool enter = request.OtherLabel.empty() && ImGui::IsKeyPressed(ImGuiKey_Enter, false);
+            //   on, and the Enter that ended an edit and raised the question must not answer it. ImGui itself presses a button
+            //   the keyboard is on.
+            const bool enter = request.OtherLabel.empty() && !ImGui::IsWindowAppearing() && !ImGui::IsAnyItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter, false);
             if (AccentButton(request.YesLabel.c_str(), Px(100.0f, 0.0f)) || enter)
             {
                 std::function<void()> yes = std::move(request.Yes);
