@@ -1198,6 +1198,24 @@ namespace Manifold::Tests
             }
         }
 
+        // Two keys of the list in one frame: the handler of the first deletes the record, and the second is not asked about it.
+        void TwoKeysInOneFrame()
+        {
+            TwoRecords list;
+            const Status set = list.App.Lua().Run("calls = 0 getAddressList().OnValueChange = function(list, record) calls = calls + 1 if calls == 1 then record.destroy() end return false end", "test");
+            CHECK_MSG(set.Ok(), set.Text);
+            list.Press(ImGuiKey_None);
+            for (const bool down : { true, false })
+            {
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_F2, down);
+                list.Draw(1);
+            }
+            list.Draw(2);
+            const Status once = list.App.Lua().Run("assert(calls == 1, 'OnValueChange was called ' .. calls .. ' times')", "test");
+            CHECK_MSG(once.Ok(), "Enter and F2 in one frame: the second went on with the record that the handler of the first had deleted: " + once.Text);
+        }
+
         // O7: a structure renamed in Structure Dissect is still the structure a field's ChildStructStart points into, so the
         // field keeps that offset when the table is saved.
         void RenamedStructureKeepsChildStart()
@@ -3418,6 +3436,7 @@ namespace Manifold::Tests
             MenuChangesCount();
             SignedForEverySelected();
             EnterInTheQuitPrompt();
+            TwoKeysInOneFrame();
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();
             DissectChildStartEdges();

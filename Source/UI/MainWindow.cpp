@@ -2353,11 +2353,10 @@ namespace Manifold::UI
 
         if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !ImGui::GetIO().WantTextInput)
             ListKeys();
-        Table::MemoryRecord* focus = FocusRecord();
         for (const CommandInfo& info : AllCommands())
         {
             if (info.Scope == CommandScope::AddressList && Pressed(info.Id))
-                RunRecordCommand(info.Id, focus);
+                RunRecordCommand(info.Id, FocusRecord());
         }
         EndCard();
     }
