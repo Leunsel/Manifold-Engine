@@ -2475,6 +2475,25 @@ return M
                 return "ok")LUA");
         }
 
+        void CustomRecordNumber(Engine& engine)
+        {
+            static volatile std::uint8_t bytes[2] = { 0x00, 0xFF };
+            LuaCheck(engine, "NumericalValue of a custom type", R"LUA(
+                registerCustomTypeLua("Swapped 2 Bytes", 2, function(a, b) return a * 256 + b end, function(v) return v // 256, v % 256 end)
+                registerCustomTypeLua("Letters 2 Bytes", 2, function(a, b) return "ab" end, function(v) return 0, 0 end, false, true)
+                local record = AddressList.createMemoryRecord()
+                record.Address = ")LUA" + Hex(reinterpret_cast<std::uint64_t>(&bytes)) + R"LUA("
+                record.Type = vtWord
+                record.ShowAsSigned = false
+                if record.NumericalValue ~= 0xFF00 then return "2 Bytes: " .. tostring(record.NumericalValue) end
+                record.CustomTypeName = "Swapped 2 Bytes"
+                if record.NumericalValue ~= 255 then return "Value is " .. record.Value .. ", NumericalValue " .. tostring(record.NumericalValue) end
+                record.CustomTypeName = "Letters 2 Bytes"
+                if record.NumericalValue ~= nil then return "a text has the number " .. tostring(record.NumericalValue) end
+                record.destroy()
+                return "ok")LUA");
+        }
+
         void RecordBinding(Engine& engine)
         {
             // record = ... in a form: widgets follow and change memory records without code.
@@ -3542,6 +3561,7 @@ return M
         WithoutProcess(engine);
         OwnProcess(engine);
         RecordApi(engine);
+        CustomRecordNumber(engine);
         WideRecordValues(engine);
         RecordBinding(engine);
         Version2(engine);

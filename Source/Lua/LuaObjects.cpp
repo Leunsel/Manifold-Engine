@@ -398,7 +398,19 @@ namespace Manifold::Lua
             if (key == "numericalvalue")
             {
                 const std::vector<std::uint8_t> bytes = record.Kind == Table::RecordKind::Value ? engine.ReadRecord(record) : std::vector<std::uint8_t>();
-                const auto value = bytes.empty() ? std::nullopt : Scan::AsDouble(record.Type, bytes, record.ShowSigned);
+                const CustomType* custom = record.CustomTypeName.empty() ? nullptr : EngineOf(state).FindCustomType(record.CustomTypeName);
+                std::optional<double> value;
+                if (custom && !bytes.empty())
+                {
+                    double number = 0.0;
+                    std::string text;
+                    if (EngineOf(state).CustomToNumber(*custom, bytes, record.ResolvedAddress, number))
+                        value = number;
+                    else if (custom->NativeText && EngineOf(state).CustomToText(*custom, bytes, record.ResolvedAddress, text))
+                        value = ParseDouble(text);
+                }
+                else if (!bytes.empty())
+                    value = Scan::AsDouble(record.Type, bytes, record.ShowSigned);
                 if (value)
                     lua_pushnumber(state, *value);
                 else
