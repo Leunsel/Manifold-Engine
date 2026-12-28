@@ -183,8 +183,7 @@ namespace Manifold::Tests
             CHECK(Get(clash, "Alpha").Shape == Autorun::Shape::File && Get(clash, "Beta").Shape == Autorun::Shape::Folder);
         }
 
-        // A junction that leads to itself: Windows gives up on it (ERROR_CANT_RESOLVE_FILENAME).
-        bool LoopAt(const std::filesystem::path& path)
+        bool JunctionAt(const std::filesystem::path& path, const std::filesystem::path& to)
         {
             struct MountPoint
             {
@@ -197,7 +196,7 @@ namespace Manifold::Tests
                 WORD PrintBytes = 0;
                 wchar_t Path[600] = L"";
             } point;
-            const std::wstring target = L"\\??\\" + path.wstring();
+            const std::wstring target = L"\\??\\" + to.wstring();
             if (!::CreateDirectoryW(path.c_str(), nullptr) || target.size() > 500)
                 return false;
             target.copy(point.Path, target.size());
@@ -211,6 +210,7 @@ namespace Manifold::Tests
             return made != FALSE;
         }
 
+        // A junction that leads to itself: Windows gives up on it (ERROR_CANT_RESOLVE_FILENAME).
         void LoopChecks(const char* where)
         {
             Tree tree("loop");
@@ -219,7 +219,7 @@ namespace Manifold::Tests
             tree.Put("modules/Folder/init.lua", "");
             tree.Put("modules/Folder/zz.lua", "return 1");
             const std::filesystem::path loop = (tree.Autorun() / where).make_preferred();
-            CHECK_MSG(LoopAt(loop), where);
+            CHECK_MSG(JunctionAt(loop, loop), where);
             std::string found = "ended with an exception";
             std::string hash;
             try
@@ -540,6 +540,42 @@ namespace Manifold::Tests
             CHECK_EQ(Eval(lua, "return tostring(PLANTED)"), "nil");
         }
 
+        void WayChecks(const char* way, const char* module, const std::string& code)
+        {
+            wchar_t program[MAX_PATH] = L"";
+            ::GetModuleFileNameW(nullptr, program, MAX_PATH);
+            Tree tree("ways", std::filesystem::path(program).parent_path());
+            tree.Put("modules/Victim.lua", "FINE = true");
+            tree.Put("modules/Folder/init.lua", "FINE = true");
+            tree.Put("modules/Folder/part/init.lua", "FINE = true");
+            std::ofstream(tree.Autorun() / L"modules" / L"\u00C4pfel.lua") << "FINE = true";
+            const std::filesystem::path link = tree.Root / "link";
+            const std::filesystem::path linked = tree.Autorun() / "modules" / "Linked";
+            std::filesystem::create_directories(tree.Root / "elsewhere");
+            std::ofstream(tree.Root / "elsewhere" / "init.lua") << "FINE = true";
+            CHECK(JunctionAt(link, tree.Autorun() / "modules") && JunctionAt(linked, tree.Root / "elsewhere"));
+            const Lua::AutorunOptions options{ tree.StateFile(), true };
+            {
+                Settings settings;
+                Engine engine(settings);
+                Lua::LuaEngine& lua = engine.Lua();
+                lua.Run("__manifoldHeadless = true", "headless");
+                CHECK(lua.RunAutorun(tree.Autorun(), options).Ok() && lua.ModulesNeedingAttention() == 0);
+                const std::string root = "[==[" + WideToUtf8(tree.Root.wstring()) + "]==]";
+                CHECK_EQ(Eval(lua, "ROOT = " + root + " MODULES = ROOT .. [[\\autorun\\modules\\]] VICTIM = MODULES .. 'Victim.lua'\n"
+                                   "function put(path) createStringStream('PLANTED = 1').saveToFile(path) end\n" + code + "\nreturn 'written'"), "written");
+            }
+            Settings settings;
+            Engine engine(settings);
+            Lua::LuaEngine& lua = engine.Lua();
+            lua.Run("__manifoldHeadless = true", "headless");
+            lua.RunAutorun(tree.Autorun(), options);
+            CHECK_MSG(Get(lua.Modules(), module).State == State::Held, std::string("a script rewrote the module ") + module + " with " + way + ", and it is not held at the next start");
+            CHECK_EQ(Eval(lua, "return tostring(PLANTED)"), "nil");
+            ::RemoveDirectoryW(link.c_str());
+            ::RemoveDirectoryW(linked.c_str());
+        }
+
         void GuardChecks()
         {
             Tree tree("guard");
@@ -611,6 +647,12 @@ namespace Manifold::Tests
         LoaderChecks();
         TrustChecks();
         WriterChecks();
+        WayChecks("a \\\\?\\ path", "Victim", R"LUA(put([[\\?\]] .. VICTIM))LUA");
+        WayChecks("a \\\\.\\ path", "Victim", R"LUA(put([[\\.\]] .. VICTIM))LUA");
+        WayChecks("the name of its stream", "Victim", R"LUA(put(VICTIM .. '::$DATA'))LUA");
+        WayChecks("a letter in the other case", "\xC3\x84pfel", R"LUA(put(MODULES .. '\195\164pfel.lua'))LUA");
+        WayChecks("a junction to the folder", "Victim", R"LUA(put(ROOT .. [[\link\Victim.lua]]))LUA");
+        WayChecks("a path through a linked module", "Linked", R"LUA(put(MODULES .. [[Linked\init.lua]]))LUA");
         GuardChecks();
         ShippedChecks();
         return Totals().Failures - before;

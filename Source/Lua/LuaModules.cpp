@@ -52,6 +52,14 @@ namespace Manifold::Lua
             return text;
         }
 
+        // ∑ The file Windows opens: a prefix, a link, the other case and the name of a stream all lead to it.
+        std::string FileKey(const std::filesystem::path& path)
+        {
+            std::error_code error;
+            const std::filesystem::path real = std::filesystem::weakly_canonical(path, error);
+            return PathKey(error ? path : real);
+        }
+
         bool Inside(const std::string& path, const std::string& folder)
         {
             return path.size() > folder.size() && path.compare(0, folder.size(), folder) == 0 && path[folder.size()] == '\\';
@@ -892,8 +900,10 @@ namespace Manifold::Lua
         const std::filesystem::path full = std::filesystem::absolute(Utf8ToWide(path), error);
         if (error)
             return;
-        const std::string target = PathKey(full);
-        const std::string folder = PathKey(m_autorunFolder);
+        const std::string file = FileKey(full);
+        const bool direct = Inside(file, FileKey(m_autorunFolder));
+        const std::string target = direct ? file : PathKey(full);
+        const std::string folder = direct ? FileKey(m_autorunFolder) : PathKey(m_autorunFolder);
         if (!Inside(target, folder) || Inside(target, folder + "\\data"))
             return;
         std::string source;
@@ -916,7 +926,7 @@ namespace Manifold::Lua
         {
             for (Module& module : m_modules)
             {
-                if (Selectable(module) && (module.Shape == Autorun::Shape::Folder ? Inside(target, PathKey(module.Root)) : target == PathKey(module.Entry)))
+                if (Selectable(module) && (module.Shape == Autorun::Shape::Folder ? Inside(file, FileKey(module.Root)) : file == FileKey(module.Entry)))
                 {
                     owner = &module;
                     break;
