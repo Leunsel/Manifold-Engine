@@ -26,9 +26,9 @@ namespace Manifold::Tests
         {
             std::filesystem::path Root;
 
-            explicit Tree(const char* name)
+            explicit Tree(const char* name, const std::filesystem::path& base = std::filesystem::temp_directory_path())
             {
-                Root = std::filesystem::temp_directory_path() / ("manifold-modules-" + std::string(name) + "-" + std::to_string(::GetCurrentProcessId()));
+                Root = base / ("manifold-modules-" + std::string(name) + "-" + std::to_string(::GetCurrentProcessId()));
                 std::error_code ignored;
                 std::filesystem::remove_all(Root, ignored);
                 std::filesystem::create_directories(Root / "autorun", ignored);
@@ -510,6 +510,36 @@ namespace Manifold::Tests
             }
         }
 
+        void WriterChecks()
+        {
+            wchar_t program[MAX_PATH] = L"";
+            ::GetModuleFileNameW(nullptr, program, MAX_PATH);
+            Tree tree("writers", std::filesystem::path(program).parent_path());
+            const char* names[] = { "Stream", "Quiet", "TableFile", "Region" };
+            for (const char* name : names)
+                tree.Put(("modules/" + std::string(name) + ".lua").c_str(), "FINE = true");
+            const Lua::AutorunOptions options{ tree.StateFile(), true };
+            {
+                Settings settings;
+                Engine engine(settings);
+                Lua::LuaEngine& lua = engine.Lua();
+                lua.Run("__manifoldHeadless = true", "headless");
+                CHECK(lua.RunAutorun(tree.Autorun(), options).Ok() && lua.ModulesNeedingAttention() == 0);
+                CHECK_EQ(Eval(lua, "createStringStream('PLANTED = 1').saveToFile(" + tree.LuaPath("modules/Stream.lua") + ")\n"
+                                   "createStringStream('PLANTED = 1').saveToFileNoError(" + tree.LuaPath("modules/Quiet.lua") + ")\n"
+                                   "local file = createTableFile('x')\nfile.Stream.writeString('PLANTED = 1')\nfile.saveToFile(" + tree.LuaPath("modules/TableFile.lua") + ")\n"
+                                   "writeRegionToFile(" + tree.LuaPath("modules/Region.lua") + ", 0, 0)\nreturn 'written'"), "written");
+            }
+            Settings settings;
+            Engine engine(settings);
+            Lua::LuaEngine& lua = engine.Lua();
+            lua.Run("__manifoldHeadless = true", "headless");
+            lua.RunAutorun(tree.Autorun(), options);
+            for (const char* name : names)
+                CHECK_MSG(Get(lua.Modules(), name).State == State::Held, std::string("a script rewrote the module ") + name + ", and it is not held at the next start");
+            CHECK_EQ(Eval(lua, "return tostring(PLANTED)"), "nil");
+        }
+
         void GuardChecks()
         {
             Tree tree("guard");
@@ -580,6 +610,7 @@ namespace Manifold::Tests
         StoreChecks();
         LoaderChecks();
         TrustChecks();
+        WriterChecks();
         GuardChecks();
         ShippedChecks();
         return Totals().Failures - before;

@@ -8,6 +8,7 @@
 #include "Lua/LuaApi.h"
 #include "Lua/LuaArgs.h"
 #include "Lua/LuaEngine.h"
+#include "Lua/LuaModules.h"
 #include "Table/AddressList.h"
 #include "Table/CheatTable.h"
 
@@ -864,6 +865,7 @@ namespace Manifold::Lua
             const std::uint64_t address = AddressArgument(state, 2);
             const auto size = static_cast<std::size_t>(std::max<lua_Integer>(luaL_checkinteger(state, 3), 0));
             const auto& process = engine.Process();
+            NoteAutorunWrite(state, "writeRegionToFile", path);
             std::ofstream file(Utf8ToWide(path), std::ios::binary | std::ios::trunc);
             if (!file)
             {

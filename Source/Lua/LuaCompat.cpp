@@ -12,6 +12,7 @@
 #include "Lua/LuaCompatGaps.h"
 #include "Lua/LuaCompatScripts.h"
 #include "Lua/LuaEngine.h"
+#include "Lua/LuaModules.h"
 #include "Scan/Scanner.h"
 #include "Table/TableFiles.h"
 #include "Target/CodeCall.h"
@@ -302,6 +303,7 @@ namespace Manifold::Lua
                 { "savetofile", [](lua_State* s) -> int
                     {
                         StreamState& target = CheckStream(s, 1);
+                        NoteAutorunWrite(s, "stream.saveToFile", luaL_checkstring(s, 2));
                         if (!WriteFile(Utf8ToWide(luaL_checkstring(s, 2)), *target.Data))
                             return luaL_error(s, "the file %s could not be written", lua_tostring(s, 2));
                         return 0;
@@ -309,6 +311,7 @@ namespace Manifold::Lua
                 { "savetofilenoerror", [](lua_State* s) -> int
                     {
                         StreamState& target = CheckStream(s, 1);
+                        NoteAutorunWrite(s, "stream.saveToFileNoError", luaL_checkstring(s, 2));
                         const bool ok = WriteFile(Utf8ToWide(luaL_checkstring(s, 2)), *target.Data);
                         lua_pushboolean(s, ok);
                         if (!ok)
@@ -429,6 +432,7 @@ namespace Manifold::Lua
                 { "savetofile", [](lua_State* s) -> int
                     {
                         Table::TableFile* target = CheckTableFile(s, 1);
+                        NoteAutorunWrite(s, "tableFile.saveToFile", luaL_checkstring(s, 2));
                         if (!target || !WriteFile(Utf8ToWide(luaL_checkstring(s, 2)), *target->Data))
                             return luaL_error(s, "the table file could not be saved");
                         return 0;
