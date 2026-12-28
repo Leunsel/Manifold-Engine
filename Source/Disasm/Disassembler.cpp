@@ -377,7 +377,12 @@ namespace Manifold::Disasm
             {
                 ZyanU64 target = 0;
                 if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instruction, &operand, address, &target)))
-                    result.Target = target;
+                {
+                    // ∑ Zydis does not wrap a 32-bit branch at 4 GB, not in its text either.
+                    result.Target = m_is64Bit ? target : target & 0xFFFFFFFFull;
+                    if (*result.Target != target)
+                        result.Operands = ReplaceAll(result.Operands, Hex(target), Hex(*result.Target));
+                }
             }
             else if (operand.type == ZYDIS_OPERAND_TYPE_MEMORY && operand.mem.type == ZYDIS_MEMOP_TYPE_MEM)
             {
@@ -1136,7 +1141,7 @@ namespace Manifold::Disasm
                 {
                     ZyanU64 target = 0;
                     ZydisCalcAbsoluteAddress(&instruction, &operand, address, &target);
-                    parameters.push_back(Hex(target, 8));
+                    parameters.push_back(Hex(m_is64Bit ? target : target & 0xFFFFFFFFull, 8));
                     break;
                 }
                 const auto& imm = raw.imm[index];

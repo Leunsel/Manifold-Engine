@@ -1115,6 +1115,35 @@ namespace Manifold::Tests
             ::FreeLibrary(mapped);
             process->RefreshModules();
         }
+
+        void WrappedBranch()
+        {
+            const Disasm::Disassembler narrow(false);
+            const struct
+            {
+                std::uint64_t Address;
+                std::vector<std::uint8_t> Bytes;
+                const char* Text;
+                std::uint64_t Target;
+            } cases[] = {
+                { 0x401000, { 0xE9, 0xFB, 0xFF, 0xBF, 0x8F }, "jmp 90001000", 0x90001000 },
+                { 0xFFFF0000, { 0xE8, 0x00, 0x00, 0x10, 0x00 }, "call F0005", 0xF0005 },
+                { 0xFFFF0000, { 0x0F, 0x84, 0x00, 0x00, 0x10, 0x00 }, "jz F0006", 0xF0006 },
+                { 0x90001000, { 0xE9, 0xFB, 0xFF, 0xFF, 0x6F }, "jmp 1000", 0x1000 },
+            };
+            for (const auto& item : cases)
+            {
+                const Disasm::Instruction line = narrow.Decode(item.Address, item.Bytes.data(), item.Bytes.size());
+                CHECK_MSG(line.Text() == item.Text && line.Target == item.Target, "a 32-bit branch past 4 GB is shown as \"" + line.Text() + "\", target " + Hex(line.Target.value_or(0)));
+                Asm::AssembleOptions options;
+                options.Is64Bit = false;
+                options.Address = item.Address;
+                const Asm::AssembleResult again = Asm::Assemble(line.Text(), options);
+                CHECK_MSG(again.Ok && again.Bytes == item.Bytes, "\"" + line.Text() + "\" assembles to " + (again.Ok ? HexBytes(again.Bytes) : again.Message));
+                const std::string text = narrow.CheatEngineLine(item.Address, item.Bytes.data(), item.Bytes.size());
+                CHECK_MSG(text.ends_with(" " + Hex(item.Target, 8)), text);
+            }
+        }
     }
 
     int RunDisasmTests()
@@ -1151,6 +1180,7 @@ namespace Manifold::Tests
         ChainedUnwind();
         InstructionHelp();
         PdbBesideProgram(engine);
+        WrappedBranch();
         engine.CloseProcess();
         return Totals().Failures - before;
     }
