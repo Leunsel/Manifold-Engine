@@ -1840,12 +1840,12 @@ namespace Manifold::Lua
             if (is64Bit || !name.Narrow)
             {
                 lua_pushinteger(state, static_cast<lua_Integer>(value));
-                lua_setglobal(state, name.Wide);
+                StoreGlobal(state, name.Wide);
             }
             if (name.Narrow)
             {
                 lua_pushinteger(state, static_cast<lua_Integer>(value & 0xFFFFFFFFull));
-                lua_setglobal(state, name.Narrow);
+                StoreGlobal(state, name.Narrow);
             }
         }
     }
@@ -1858,7 +1858,7 @@ namespace Manifold::Lua
             const char* global = is64Bit ? name.Wide : name.Narrow;
             if (!global)
                 continue;
-            lua_getglobal(state, global);
+            PushGlobal(state, global);
             if (lua_isinteger(state, -1))
             {
                 const std::uint64_t value = static_cast<std::uint64_t>(lua_tointeger(state, -1));

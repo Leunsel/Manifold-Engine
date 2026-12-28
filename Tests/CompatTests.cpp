@@ -4,6 +4,7 @@
 #include "App/Settings.h"
 #include "Core/Text.h"
 #include "Lua/DocRegistry.h"
+#include "Lua/LuaApi.h"
 #include "Lua/LuaCompatGaps.h"
 #include "Lua/LuaDocs.h"
 #include "Lua/LuaEngine.h"
@@ -191,6 +192,22 @@ namespace Manifold::Tests
             CHECK(library.SetActive(*library.Table().FindByDescription("group"), true).Ok() && library.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
             library.CloseProcess();
             LuaCheck(library, "the callbacks", "return called == 'onMemRecPreExecute onMemRecPostExecute onOpenProcess ' and 'ok' or 'callbacks from the metatable of _G that were called: ' .. called");
+        }
+
+        void StrictBreakpoint()
+        {
+            Settings settings;
+            Engine engine(settings);
+            LuaCheck(engine, "strict globals", R"LUA(
+                setmetatable(_G, {
+                  __newindex = function(_, name) error("assign to undeclared variable '" .. name .. "'", 2) end,
+                  __index = function(_, name) error("variable '" .. name .. "' is not declared", 2) end })
+                return "ok")LUA");
+            Disasm::RegisterValues registers{};
+            registers.Rax = 10;
+            Lua::PushRegisters(engine.Lua().State(), registers, true);
+            LuaCheck(engine, "a breakpoint with strict globals", "RAX = RAX + 1 return 'ok'");
+            CHECK(Lua::PullRegisters(engine.Lua().State(), registers, true) && registers.Rax == 11);
         }
 
         void Streams(Engine& engine)
@@ -1579,6 +1596,7 @@ namespace Manifold::Tests
         Extensions(engine);
         Records(engine);
         StrictGlobals();
+        StrictBreakpoint();
         Streams(engine);
         Forms(engine);
         CustomTypes(engine);
