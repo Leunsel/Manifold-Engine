@@ -14,6 +14,7 @@
 #include "Generated/IconsFontAwesome5.h"
 #include "Target/Process.h"
 #include "UI/MonoWindow.h"
+#include "UI/UiHost.h"
 #include "UI/UpdateDialog.h"
 
 #include <windows.h>
@@ -3487,6 +3488,53 @@ namespace Manifold::Tests
                 "the menu of a thread static offers an address in the shared storage");
         }
 
+        // The `format` of a number or slider comes from a script or a form file and reaches printf.
+        void ScriptFormats()
+        {
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            UI::UiHost host(engine, shell);
+            std::string id;
+            CHECK(engine.Lua().RunWithResult("formats = manifold.ui.window.create('Formats') return tostring(formats.id)", "formats", id).Ok());
+            const auto shows = [&](const std::string& widget, const std::string& format, const std::string& shown)
+                {
+                    CHECK(engine.Lua().Run("formats.clear() formats.add(" + widget + ", format = '" + format + "' })", "a widget").Ok());
+                    std::string text;
+                    frames.Frame([&] {
+                        ImGui::SetNextWindowSize(ImVec2(600.0f, 300.0f));
+                        ImGui::Begin("formats");
+                        ImGui::LogToBuffer();
+                        host.DrawContents(std::atoi(id.c_str()), nullptr);
+                        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                        ImGui::LogFinish();
+                        ImGui::End();
+                    });
+                    CHECK_MSG(text.find("{ " + shown + " }") != std::string::npos, widget + " with the format " + format + " shows " + text + ", not " + shown);
+                };
+            const std::string number = "'number', { value = 7.5";
+            const std::string slider = "'slider', { max = 10, value = 7.5";
+            const std::string whole = "'slider', { max = 10, value = 7, integer = true";
+            shows(number, "", "7.5");
+            shows(number, "%.2f", "7.50");
+            shows(number, "100%% %+08.3lf m", "100% +007.500 m");
+            shows(slider, "", "7.50");
+            shows(slider, "%.1f x", "7.5 x");
+            shows(slider, "Level", "Level");
+            shows(whole, "", "7");
+            shows(whole, "%d%%", "7%");
+            shows(whole, "%.1f x", "7 x");
+            shows(whole, "Level", "Level 7");
+            for (const char* wrong : { "%d", "%lld", "%.1f %.1f", "%%%", "100%", "%", "%5", "%y", "%s", "%n", "%*f", "%.*f", "%..1f", "%-5-f", "%99999999999f", "%0000000000000000000000000000000000000000.1f", "%d %s", "%5s" })
+            {
+                shows(number, wrong, "7.5");
+                shows(slider, wrong, "7.50");
+            }
+            for (const char* wrong : { "100%", "%% %", "%d %", "%s", "%% %s", "%d %s", "%d %n", "%d %d" })
+                shows(whole, wrong, "7");
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -3537,6 +3585,7 @@ namespace Manifold::Tests
             SceneListWaitsAfterAFailure(target);
             UnreadableChildrenKeepTheirCount(target);
             ThreadStaticHasNoAddress(target);
+            ScriptFormats();
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             return Totals().Failures - before;
         }

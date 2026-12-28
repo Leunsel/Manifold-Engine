@@ -115,6 +115,25 @@ namespace Manifold::UI
             return format.substr(0, at) + "%ll" + kind + format.substr(end + 1);
         }
 
+        // ∑ a script or a form file writes the format: only text, "%%" and one conversion of the value's kind may reach printf
+        std::string CheckedFormat(const std::string& format, std::string_view conversions, const char* fallback)
+        {
+            int values = 0;
+            for (std::size_t at = format.find('%'); at != std::string::npos; at = format.find('%', at + 1))
+            {
+                if (format.compare(at++, 2, "%%") == 0)
+                    continue;
+                for (const auto& [set, most] : { std::pair<std::string_view, int>("-+ #0", 5), { "0123456789", 2 }, { ".", 1 }, { "0123456789", 2 }, { "l", 2 } })
+                {
+                    for (int i = 0; i < most && at < format.size() && set.find(format[at]) != std::string_view::npos; ++i)
+                        ++at;
+                }
+                if (++values > 1 || at >= format.size() || conversions.find(format[at]) == std::string_view::npos)
+                    return fallback;
+            }
+            return format.empty() ? fallback : format;
+        }
+
         Layout::Overflow OverflowOf(const Lua::UiNode& node)
         {
             if (node.Overflow == "wrap" || node.Wrap || node.MaxWidth > 0.0f)
@@ -1164,7 +1183,7 @@ namespace Manifold::UI
             {
                 double value = node.Number;
                 const double step = node.Step > 0.0 ? node.Step : 0.0;
-                changed = ImGui::InputDouble(label.c_str(), &value, step, step * 10.0, node.Format.empty() ? "%g" : node.Format.c_str());
+                changed = ImGui::InputDouble(label.c_str(), &value, step, step * 10.0, CheckedFormat(node.Format, "fFeEgGaA", "%g").c_str());
                 if (changed)
                     node.Number = value;
             }
@@ -1200,7 +1219,7 @@ namespace Manifold::UI
                 std::int64_t value = Lua::UiToInteger(node.Number);
                 const std::int64_t low = Lua::UiToInteger(lowLimit);
                 const std::int64_t high = Lua::UiToInteger(highLimit);
-                const std::string format = IntegerFormat(node.Format);
+                const std::string format = CheckedFormat(IntegerFormat(node.Format), "diouxX", "%lld");
                 changed = ImGui::SliderScalar(label.c_str(), ImGuiDataType_S64, &value, &low, &high, format.c_str(), ImGuiSliderFlags_AlwaysClamp);
                 if (changed)
                     node.Number = Lua::UiSnapValue(node, static_cast<double>(value));
@@ -1210,7 +1229,7 @@ namespace Manifold::UI
                 double value = node.Number;
                 const double low = lowLimit;
                 const double high = highLimit;
-                changed = ImGui::SliderScalar(label.c_str(), ImGuiDataType_Double, &value, &low, &high, node.Format.empty() ? "%.2f" : node.Format.c_str(), ImGuiSliderFlags_AlwaysClamp);
+                changed = ImGui::SliderScalar(label.c_str(), ImGuiDataType_Double, &value, &low, &high, CheckedFormat(node.Format, "fFeEgGaA", "%.2f").c_str(), ImGuiSliderFlags_AlwaysClamp);
                 if (changed)
                     node.Number = Lua::UiSnapValue(node, value);
             }
