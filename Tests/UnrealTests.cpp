@@ -1151,6 +1151,63 @@ namespace Manifold::Tests
                 CHECK(runtime.StructSize(fake.BigClass) == FakeUnreal::kBigSize);
             }
         }
+        // Two properties can be written alike as a symbol: a name that is one stands for itself, others stand for none.
+        for (const auto& [first, second, stands] : { std::tuple("Is Dead?", "Is Dead!", false), std::tuple("Max_Health", "Max Health", true) })
+        {
+            FakeUnreal::Builder builder;
+            CHECK(builder.Build());
+            const Fake fake = Widen(builder.Fake);
+            Target::UnrealRuntime plain;
+            CHECK(plain.Resolve(engine.Process(), Target::UnrealConfig{}, true, nullptr).Ok());
+            const auto rename = [&](const char* from, const std::string& to)
+                {
+                    const auto field = plain.FindField(fake.Actor, from);
+                    CHECK(field);
+                    if (!field)
+                        return;
+                    const std::uint32_t name = builder.Name(to);
+                    std::memcpy(reinterpret_cast<void*>(static_cast<std::uintptr_t>(field->Address) + FakeUnreal::kNative.FieldName), &name, sizeof(name));
+                };
+            rename("RootComponent", first);
+            rename("Health", second);
+            rename("Tags", "Big bHidden");
+            builder.LoadClass(1500, "Actor_Big"); // its symbols start like those of Actor
+            Target::UnrealRuntime runtime;
+            CHECK(runtime.Resolve(engine.Process(), Target::UnrealConfig{}, true, nullptr).Ok());
+            const auto symbol = runtime.ResolveSymbol(Target::UnrealRuntime::OffsetSymbol("Actor", second));
+            CHECK_MSG(symbol == (stands ? std::optional<std::uint64_t>(FakeUnreal::kRoot) : std::nullopt),
+                "the symbol of two properties, " + Target::UnrealRuntime::OffsetSymbol("Actor", second) + ", is the offset " + (symbol ? Hex(*symbol, 0) : "of none"));
+            for (const auto& [name, offset] : { std::pair(second, FakeUnreal::kHealth), std::pair("Big bHidden", FakeUnreal::kTags) })
+            {
+                const auto walk = runtime.Walk(fake.ActorInstance, "A", { name });
+                CHECK_MSG(walk.Ok() && walk->Address == fake.ActorInstance + offset && walk->Expression == Format("A+%X", offset),
+                    std::string("the walk to ") + name + " at " + Hex(offset, 0) + " gives " + (walk.Ok() ? walk->Expression : walk.Error().Text) + ", a symbol that is not only its own");
+            }
+            const auto hidden = runtime.ResolveSymbol("Actor_Big_bHidden");
+            CHECK_MSG(hidden == static_cast<std::uint64_t>(FakeUnreal::kHidden), "Actor_Big_bHidden, bHidden of Actor_Big, is the offset " + Hex(hidden.value_or(0), 0) + " of \"Big bHidden\" of Actor");
+        }
+        {
+            // The variable of a Blueprint keeps the blanks its author typed, a symbol has '_' in their place.
+            FakeUnreal::Builder builder;
+            CHECK(builder.Build());
+            const Fake fake = Widen(builder.Fake);
+            Target::UnrealRuntime plain;
+            CHECK(plain.Resolve(engine.Process(), Target::UnrealConfig{}, true, nullptr).Ok());
+            const auto health = plain.FindField(fake.Actor, "Health");
+            CHECK(health);
+            if (health)
+            {
+                const std::uint32_t renamed = builder.Name("Current Health");
+                std::memcpy(reinterpret_cast<void*>(static_cast<std::uintptr_t>(health->Address) + FakeUnreal::kNative.FieldName), &renamed, sizeof(renamed));
+                builder.LoadClass(1500, "LateBlueprint_C"); // lets the game know of the new names
+                Target::UnrealRuntime runtime;
+                CHECK(runtime.Resolve(engine.Process(), Target::UnrealConfig{}, true, nullptr).Ok());
+                const auto walk = runtime.Walk(fake.ActorInstance, "A", { "Current Health" });
+                CHECK_MSG(walk.Ok() && walk->Expression == "A+Actor_Current_Health", walk.Ok() ? walk->Expression : walk.Error().Text);
+                CHECK_MSG(runtime.ResolveSymbol("Actor_Current_Health") == static_cast<std::uint64_t>(FakeUnreal::kHealth), "the symbol of a property with a blank in its name does not resolve");
+                CHECK(!runtime.ResolveSymbol("Actor_Current_Nope"));
+            }
+        }
         BigChains(engine);
         LuaFieldChains(engine);
         {

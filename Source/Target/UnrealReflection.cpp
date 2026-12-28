@@ -1110,7 +1110,9 @@ namespace Manifold::Target
                 return Status::Fail(ErrorCode::UnrealNoProperty, NameOf(type).value_or("?") + "." + steps[i]);
             walk.Field = f;
             walk.Address += static_cast<std::uint64_t>(f->Start());
-            walk.Expression += "+" + OffsetSymbol(f->Owner, f->Name);
+            // ∑ Two properties can be written alike as a symbol: one that leads to the other is no address for this one.
+            const std::string symbol = OffsetSymbol(f->Owner, f->Name);
+            walk.Expression += "+" + (ResolveSymbol(symbol) == static_cast<std::uint64_t>(f->Start()) ? symbol : Format("%X", f->Start()));
             if (index && f->Type != "ArrayProperty")
             {
                 if (*index >= f->Dim)
@@ -1179,6 +1181,7 @@ namespace Manifold::Target
                 return it->second;
         }
         std::optional<std::uint64_t> value;
+        int written = 0;
         for (std::size_t cut = name.find('_', 1); cut != std::string_view::npos; cut = name.find('_', cut + 1))
         {
             const std::uint64_t type = Type(name.substr(0, cut));
@@ -1187,9 +1190,21 @@ namespace Manifold::Target
             if (const auto f = FindField(type, name.substr(cut + 1)))
             {
                 value = static_cast<std::uint64_t>(f->Start());
+                written = 1;
                 break;
             }
+            // ∑ OffsetSymbol writes '_' for what a symbol cannot carry, such as the blank in a Blueprint's "Current Health".
+            for (const UnrealField& field : Fields(type))
+            {
+                if (EqualsNoCase(OffsetSymbol({}, field.Name), name.substr(cut)))
+                {
+                    value = static_cast<std::uint64_t>(field.Start());
+                    ++written;
+                }
+            }
         }
+        if (written > 1)
+            value.reset();
         std::lock_guard lock(m_lock);
         m_symbols[key] = value;
         return value;
