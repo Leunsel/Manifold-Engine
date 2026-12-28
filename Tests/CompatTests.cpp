@@ -723,6 +723,11 @@ namespace Manifold::Tests
             CHECK_EQ(fired("timer.Enabled = false", 103.0), "2");
             CHECK_EQ(fired("timer.Enabled = true", 104.0), "2");
             CHECK_EQ(fired("", 104.25), "3");
+            CHECK_EQ(fired("timer.Interval = 200", 104.4), "3");
+            CHECK_MSG(fired("timer.Interval = 200", 104.5) == "4", "setting Interval to the value it has starts the interval anew");
+            CHECK_EQ(fired("timer.Interval = 100", 104.55), "4");
+            CHECK_EQ(fired("", 104.6), "4");
+            CHECK_EQ(fired("", 104.7), "5");
         }
 
         void CallbackLimit(Engine& engine)

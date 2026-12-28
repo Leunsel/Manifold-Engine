@@ -1415,8 +1415,10 @@ namespace Manifold::Lua
             const std::string key = Key(state, 2);
             if (key == "interval")
             {
-                timer.Interval = std::max(1, static_cast<int>(luaL_checkinteger(state, 3)));
-                timer.NextAt = 0.0;
+                const int interval = std::max(1, static_cast<int>(luaL_checkinteger(state, 3)));
+                if (interval != timer.Interval)
+                    timer.NextAt = 0.0;
+                timer.Interval = interval;
             }
             else if (key == "enabled")
                 SetTimerEnabled(timer, lua_toboolean(state, 3) != 0);
