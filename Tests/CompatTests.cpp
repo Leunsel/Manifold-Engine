@@ -284,6 +284,11 @@ namespace Manifold::Tests
                 file.Stream.writeString("hello")
                 local found = findTableFile("compat-test.txt")
                 if not found or found.Stream.Size ~= 5 then return "table file" end
+                local half = ("ab"):rep(1 << 20)
+                file.Stream.DataString = half
+                local into, from = file.Stream, file.Stream
+                into.Position = into.Size
+                if into.copyFrom(from, 0) ~= #half or file.Stream.DataString ~= half .. half then return "one stream of a table file copied into another" end
                 found.delete()
                 if findTableFile("compat-test.txt") ~= nil then return "delete" end
                 return "ok")LUA");

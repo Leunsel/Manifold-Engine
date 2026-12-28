@@ -268,7 +268,10 @@ namespace Manifold::Lua
                             count = static_cast<lua_Integer>(source.Data->size());
                         }
                         const std::size_t available = std::min<std::size_t>(static_cast<std::size_t>(count), source.Data->size() - std::min(source.Position, source.Data->size()));
-                        StreamPut(target, source.Data->data() + source.Position, available);
+                        // ∑ copied first: two streams of one table file share their bytes, and those move when the target grows
+                        const std::uint8_t* first = source.Data->data() + source.Position;
+                        const std::vector<std::uint8_t> part(first, first + available);
+                        StreamPut(target, part.data(), available);
                         source.Position += available;
                         lua_pushinteger(s, static_cast<lua_Integer>(available));
                         return 1;
