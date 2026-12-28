@@ -8,6 +8,7 @@
 #include "Core/Text.h"
 #include "Layout/Layout.h"
 #include "Lua/LuaEngine.h"
+#include "Table/CheatTable.h"
 #include "Target/Mono.h"
 #include "Target/UnityExplorer.h"
 #include "Generated/IconsFontAwesome5.h"
@@ -1091,6 +1092,38 @@ namespace Manifold::Tests
                 list.Press(ImGuiKey_G, true);
                 const std::string tree = TreeText(table.Roots());
                 CHECK_MSG(tree == "Group(stays goes P(a b))", std::string("all records put into a new group, from ") + (child ? "a record inside a group" : "the first record") + ": " + tree);
+            }
+        }
+
+        // What the menu of a record changes and the table file keeps counts as a change, so quitting asks.
+        void MenuChangesCount()
+        {
+            const auto check = [](const char* what, const std::function<void(TwoRecords&)>& change)
+                {
+                    TwoRecords list;
+                    list.App.Options().TypeSubmenus = false;
+                    const auto saved = [&] { return Table::RecordsToXml({ list.App.Table().FindById(list.Goes) }); };
+                    list.App.Table().SetClean();
+                    const std::string before = saved();
+                    list.ClickLast(ImGuiMouseButton_Right, 1);
+                    change(list);
+                    CHECK_MSG(saved() != before, std::string(what) + " did not change the record");
+                    CHECK_MSG(list.App.Table().Dirty(), std::string(what) + " changed the record, and the table does not count as changed");
+                };
+            check("Show as Hexadecimal", [](TwoRecords& list) { list.Choose(ICON_FA_HASHTAG "  Show as Hexadecimal"); });
+            check("Show as Signed", [](TwoRecords& list) { list.Choose(ICON_FA_MINUS_CIRCLE "  Show as Signed"); });
+            check("Change Type", [](TwoRecords& list) {
+                const int kind = static_cast<int>(Scan::ScanKind::Single);
+                list.Choose(ICON_FA_EXCHANGE_ALT "  Change Type");
+                list.Choose("Float", "##Menu_", &kind);
+            });
+            for (const char* option : { "Hide Children When Deactivated", "Activate Children as Well", "Deactivate Children as Well", "Set Value of Children Too", "Always Hide Children",
+                "Allow Manual Collapse and Expand" })
+            {
+                check(option, [option](TwoRecords& list) {
+                    list.Choose(ICON_FA_SITEMAP "  Group Options");
+                    list.Choose(option, "##Menu_");
+                });
             }
         }
 
@@ -3311,6 +3344,7 @@ namespace Manifold::Tests
             EditsAfterTableDropped();
             EnterInAQuestion();
             GroupingKeepsGroups();
+            MenuChangesCount();
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();
             DissectChildStartEdges();

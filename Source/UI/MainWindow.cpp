@@ -2720,6 +2720,7 @@ namespace Manifold::UI
                 const bool target = !record->ShowHex;
                 for (Table::MemoryRecord* item : selected)
                     item->ShowHex = target;
+                list.Touch();
                 engine.RefreshValues(true);
             }
             break;
@@ -3625,6 +3626,7 @@ namespace Manifold::UI
             {
                 for (auto* target : selected)
                     target->ShowSigned = !record.ShowSigned;
+                engine.Table().Touch();
                 engine.RefreshValues(true);
             }
             if (ImGui::BeginMenu(ICON_FA_EXCHANGE_ALT "  Change Type"))
@@ -3636,6 +3638,7 @@ namespace Manifold::UI
                 {
                     for (auto* target : SelectedRecords())
                         SetRecordType(*target, picked->Choice);
+                    engine.Table().Touch();
                     engine.RefreshValues(true);
                 }
                 ImGui::EndMenu();
@@ -3655,12 +3658,14 @@ namespace Manifold::UI
             return;
         if (ImGui::BeginMenu(ICON_FA_SITEMAP "  Group Options"))
         {
-            ImGui::MenuItem("Hide Children When Deactivated", nullptr, &record.Options.HideChildren);
-            ImGui::MenuItem("Activate Children as Well", nullptr, &record.Options.ActivateChildren);
-            ImGui::MenuItem("Deactivate Children as Well", nullptr, &record.Options.DeactivateChildren);
-            ImGui::MenuItem("Set Value of Children Too", nullptr, &record.Options.RecursiveSetValue);
-            ImGui::MenuItem("Always Hide Children", nullptr, &record.Options.AlwaysHideChildren);
-            ImGui::MenuItem("Allow Manual Collapse and Expand", nullptr, &record.Options.AllowManualExpand);
+            bool changed = ImGui::MenuItem("Hide Children When Deactivated", nullptr, &record.Options.HideChildren);
+            changed |= ImGui::MenuItem("Activate Children as Well", nullptr, &record.Options.ActivateChildren);
+            changed |= ImGui::MenuItem("Deactivate Children as Well", nullptr, &record.Options.DeactivateChildren);
+            changed |= ImGui::MenuItem("Set Value of Children Too", nullptr, &record.Options.RecursiveSetValue);
+            changed |= ImGui::MenuItem("Always Hide Children", nullptr, &record.Options.AlwaysHideChildren);
+            changed |= ImGui::MenuItem("Allow Manual Collapse and Expand", nullptr, &record.Options.AllowManualExpand);
+            if (changed)
+                engine.Table().Touch();
             ImGui::EndMenu();
         }
         if (CommandItem(ICON_FA_FOLDER_PLUS "  Put Selected into a New Group", Command::GroupRecords))
