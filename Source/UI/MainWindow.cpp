@@ -2748,6 +2748,17 @@ namespace Manifold::UI
         case Command::GroupRecords:
             if (record)
             {
+                // ∑ a record goes with the outermost selected group above it, and the new group is not put into one that goes into it
+                const auto outermost = [&list](Table::MemoryRecord* item)
+                    {
+                        for (Table::MemoryRecord* above = item->Parent; above; above = above->Parent)
+                        {
+                            if (list.Selected(above->Id))
+                                item = above;
+                        }
+                        return item;
+                    };
+                record = outermost(record);
                 Table::MemoryRecord* parent = record->Parent;
                 const int index = list.IndexOf(*record);
                 auto group = std::make_unique<Table::MemoryRecord>();
@@ -2756,7 +2767,7 @@ namespace Manifold::UI
                 Table::MemoryRecord& added = list.Add(std::move(group), parent, index);
                 for (Table::MemoryRecord* target : selected)
                 {
-                    if (target != &added && !added.IsDescendantOf(target))
+                    if (target != &added && !added.IsDescendantOf(target) && outermost(target) == target)
                         list.Move(*target, &added, -1);
                 }
             }

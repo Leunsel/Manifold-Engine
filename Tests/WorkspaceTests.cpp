@@ -1066,6 +1066,34 @@ namespace Manifold::Tests
             }
         }
 
+        std::string TreeText(const std::vector<std::unique_ptr<Table::MemoryRecord>>& records)
+        {
+            std::string text;
+            for (const auto& record : records)
+                text += (text.empty() ? "" : " ") + record->Description + (record->Children.empty() ? std::string() : "(" + TreeText(record->Children) + ")");
+            return text;
+        }
+
+        // Put Selected into a New Group: a group that is selected with its records goes as a whole, whichever of them is the current one.
+        void GroupingKeepsGroups()
+        {
+            for (const bool child : { false, true })
+            {
+                TwoRecords list;
+                Table::AddressList& table = list.App.Table();
+                Table::MemoryRecord& group = table.AddGroup("P");
+                table.AddValue("a", "0", Scan::ValueType::FourBytes, &group);
+                table.AddValue("b", "0", Scan::ValueType::FourBytes, &group);
+                list.Draw(3);
+                list.Press(ImGuiKey_DownArrow);
+                list.Press(child ? ImGuiKey_End : ImGuiKey_Home);
+                list.Press(ImGuiKey_A, true);
+                list.Press(ImGuiKey_G, true);
+                const std::string tree = TreeText(table.Roots());
+                CHECK_MSG(tree == "Group(stays goes P(a b))", std::string("all records put into a new group, from ") + (child ? "a record inside a group" : "the first record") + ": " + tree);
+            }
+        }
+
         // O7: a structure renamed in Structure Dissect is still the structure a field's ChildStructStart points into, so the
         // field keeps that offset when the table is saved.
         void RenamedStructureKeepsChildStart()
@@ -3282,6 +3310,7 @@ namespace Manifold::Tests
             HandlerDeletesASelectedRecord();
             EditsAfterTableDropped();
             EnterInAQuestion();
+            GroupingKeepsGroups();
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();
             DissectChildStartEdges();
