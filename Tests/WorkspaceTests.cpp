@@ -1458,6 +1458,73 @@ namespace Manifold::Tests
             }
         }
 
+        struct DissectListNode
+        {
+            virtual ~DissectListNode() = default;
+            DissectListNode* Next = nullptr;
+        };
+
+        // The next of a list of class objects leads to the structure of the class that is there, not to a second one of it.
+        void DissectNextOfAClass()
+        {
+            static DissectListNode node;
+            node.Next = &node;
+            Settings settings;
+            settings.StructureRtti = true;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            const auto finish = [&] {
+                for (int i = 0; i < 300 && (i < 2 || engine.Work().Busy()); ++i)
+                {
+                    ::Sleep(i < 2 ? 0 : 10);
+                    engine.Tick();
+                    frames.Frames(workspace, 1);
+                }
+                frames.Frames(workspace, 2);
+            };
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&node), {});
+            finish();
+            CHECK(frames.Activate(workspace, "##Popup_", "Create"));
+            finish();
+            CHECK(!engine.Structures().Items.empty());
+            if (engine.Structures().Items.empty())
+                return;
+            // only the next stays, so the keys are sure of their row
+            const std::string name = engine.Structures().Items[0]->Name;
+            std::erase_if(engine.Structures().Items[0]->Fields, [](const Table::StructField& field) { return field.Offset != 8; });
+            ++engine.Structures().Generation;
+            frames.Frames(workspace, 2);
+            for (const ImGuiKey key : { ImGuiKey_Home, ImGuiKey_Home, ImGuiKey_RightArrow })
+                frames.Key(workspace, key, "Structure Dissect");
+            finish();
+            const Table::StructDefinition* node0 = engine.Structures().Find(name);
+            const std::string child = node0 && !node0->Fields.empty() ? node0->Fields.front().ChildStructure : "no field";
+            CHECK_MSG(child == name, "the next of " + name + " opened leads to \"" + child + "\"");
+            engine.NewTable();
+        }
+
+        // The next of a linked list points to its own structure: it opens like any other pointer.
+        void DissectOpensAPointerToItsOwnStructure()
+        {
+            struct Node
+            {
+                std::uint64_t Next = 0;
+                std::int32_t Value = 0;
+            };
+            static Node nodes[2];
+            nodes[0].Next = reinterpret_cast<std::uintptr_t>(&nodes[1]);
+            const auto added = DissectAndAdd("own-structure.CT",
+                "<Structure Name=\"Player\"><Elements>"
+                "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"next\" ChildStruct=\"Player\"/>"
+                "<Element Offset=\"8\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"value\"/>"
+                "</Elements></Structure>", reinterpret_cast<std::uintptr_t>(&nodes[0]), { ImGuiKey_Home, ImGuiKey_RightArrow, ImGuiKey_RightArrow, ImGuiKey_DownArrow, ImGuiKey_A });
+            CHECK_MSG(added.size() == 1 && added[0].Name == "value" && added[0].Address == reinterpret_cast<std::uintptr_t>(&nodes[1].Value),
+                "the value below the opened next is not the one of the second node at " + Hex(reinterpret_cast<std::uintptr_t>(&nodes[1].Value)) + ": " + AddedText(added));
+        }
+
         // The hex view with cells of several bytes marks the cell that holds the selected byte, and Enter edits that cell.
         void HexViewEditsTheMarkedCell()
         {
@@ -2778,6 +2845,8 @@ namespace Manifold::Tests
             DissectFillsAfterASave();
             DissectLookupAfterTableReplaced();
             DissectChangesTheTable();
+            DissectNextOfAClass();
+            DissectOpensAPointerToItsOwnStructure();
             HexViewEditsTheMarkedCell();
             HoneypotEdits();
             QuitResumesPausedProcess(target);

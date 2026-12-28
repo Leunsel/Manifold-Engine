@@ -487,7 +487,7 @@ namespace Manifold::UI
                     // ∑ The class starts at the pointer value, so the pointer lands at its start: Cheat Engine sets
                     //   ChildStructStart to the address - the class's start for a class it finds.
                     owner->Fields[index].ChildStructStart = 0;
-                    if (Table::StructDefinition* existing = store.Find(found->Name); existing && existing != owner)
+                    if (const Table::StructDefinition* existing = store.Find(found->Name))
                         child = existing->Name;
                     else
                         child = Guess(found->Name, target, 256).Name;
@@ -1673,7 +1673,7 @@ namespace Manifold::UI
             if (!row.Expanded || field.ChildStructure.empty())
                 continue;
             Table::StructDefinition* child = m_engine.Structures().Find(field.ChildStructure);
-            if (!child || child == &definition)
+            if (!child || (embedded && child == &definition))
                 continue;
             std::vector<std::uint64_t> childBases;
             childBases.reserve(m_blocks[static_cast<std::size_t>(block)].Bases.size());
