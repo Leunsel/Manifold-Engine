@@ -281,6 +281,21 @@ namespace Manifold::Tests
             LuaCheck(engine, "OnActivate clears the table", "return strayed == 'nothing' and 'ok' or 'ran ' .. strayed");
         }
 
+        void RegisterNumbers(Engine& engine)
+        {
+            for (const bool wide : { true, false })
+            {
+                Disasm::RegisterValues registers{};
+                registers.Rax = 10;
+                registers.Rbx = 7;
+                Lua::PushRegisters(engine.Lua().State(), registers, wide);
+                LuaCheck(engine, "registers", wide ? "RAX = RAX / 2 RBX = RBX / 2 return 'ok'" : "EAX = EAX / 2 EBX = EBX / 2 return 'ok'");
+                const bool changed = Lua::PullRegisters(engine.Lua().State(), registers, wide);
+                CHECK_MSG(changed && registers.Rax == 5, "10 / 2 in a register gives " + std::to_string(registers.Rax));
+                CHECK_MSG(registers.Rbx == 7, "7 / 2 is no whole number, the register keeps its value");
+            }
+        }
+
         void Streams(Engine& engine)
         {
             LuaCheck(engine, "streams", R"LUA(
@@ -1802,6 +1817,7 @@ namespace Manifold::Tests
         Assist(engine);
         Extensions(engine);
         Records(engine);
+        RegisterNumbers(engine);
         ClearingHandlers();
         StrictGlobals();
         StrictBreakpoint();

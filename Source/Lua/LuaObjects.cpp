@@ -1892,9 +1892,9 @@ namespace Manifold::Lua
             if (!global)
                 continue;
             PushGlobal(state, global);
-            if (lua_isinteger(state, -1))
+            if (const auto number = ExactInteger(state, -1))
             {
-                const std::uint64_t value = static_cast<std::uint64_t>(lua_tointeger(state, -1));
+                const std::uint64_t value = static_cast<std::uint64_t>(*number);
                 const std::uint64_t old = registers.*name.Field;
                 const std::uint64_t masked = is64Bit ? value : (value & 0xFFFFFFFFull);
                 if (masked != (is64Bit ? old : (old & 0xFFFFFFFFull)))
