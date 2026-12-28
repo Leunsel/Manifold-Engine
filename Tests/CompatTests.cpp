@@ -657,6 +657,36 @@ namespace Manifold::Tests
                 return "ok")LUA");
         }
 
+        void TimerEnabled()
+        {
+            Settings settings;
+            Engine engine(settings);
+            LuaCheck(engine, "timer", R"LUA(
+                fired = 0
+                timer = createTimer(nil, false)
+                timer.Interval = 200
+                timer.OnTimer = function() fired = fired + 1 end
+                timer.Enabled = true
+                return "ok")LUA");
+            const auto fired = [&](const char* before, double now)
+            {
+                std::string count;
+                engine.Lua().Run(before, "timer");
+                engine.Lua().Tick(now);
+                engine.Lua().RunWithResult("return tostring(fired)", "timer", count);
+                return count;
+            };
+            CHECK_EQ(fired("", 100.0), "0");
+            CHECK_EQ(fired("timer.Enabled = true", 100.15), "0");
+            CHECK_MSG(fired("timer.setEnabled(true)", 100.25) == "1", "switching a running timer on again starts its interval anew");
+            CHECK_EQ(fired("timer.setEnabled(false)", 101.0), "1");
+            CHECK_MSG(fired("timer.setEnabled(true)", 102.0) == "1", "a timer switched on again with setEnabled fires at once");
+            CHECK_EQ(fired("", 102.25), "2");
+            CHECK_EQ(fired("timer.Enabled = false", 103.0), "2");
+            CHECK_EQ(fired("timer.Enabled = true", 104.0), "2");
+            CHECK_EQ(fired("", 104.25), "3");
+        }
+
         void CallbackLimit(Engine& engine)
         {
             const int saved = engine.Options().ScriptCallbackLimitMs;
@@ -1782,6 +1812,7 @@ namespace Manifold::Tests
         StructureCallbacks(engine);
         LaterCallbacks(engine);
         TimerArguments();
+        TimerEnabled();
         CallbackLimit(engine);
         DialogTime(engine);
         VisibleRefresh(engine);

@@ -1331,6 +1331,14 @@ namespace Manifold::Lua
             return 1;
         }
 
+        // ∑ Only switching it on starts the interval: a script that sets Enabled over and over kept its timer from ever firing.
+        void SetTimerEnabled(Timer& timer, bool enabled)
+        {
+            if (enabled && !timer.Enabled)
+                timer.NextAt = 0.0;
+            timer.Enabled = enabled;
+        }
+
         int TimerIndex(lua_State* state)
         {
             const int id = CheckId(state, 1, kTimerType);
@@ -1372,7 +1380,7 @@ namespace Manifold::Lua
             static const luaL_Reg kMethods[] = {
                 { "setinterval", [](lua_State* s) -> int { CheckTimer(s, 1).Interval = std::max(1, static_cast<int>(luaL_checkinteger(s, 2))); return 0; } },
                 { "getinterval", [](lua_State* s) -> int { lua_pushinteger(s, CheckTimer(s, 1).Interval); return 1; } },
-                { "setenabled", [](lua_State* s) -> int { CheckTimer(s, 1).Enabled = lua_toboolean(s, 2) != 0; return 0; } },
+                { "setenabled", [](lua_State* s) -> int { SetTimerEnabled(CheckTimer(s, 1), lua_toboolean(s, 2) != 0); return 0; } },
                 { "getenabled", [](lua_State* s) -> int { lua_pushboolean(s, CheckTimer(s, 1).Enabled); return 1; } },
                 { "setontimer", [](lua_State* s) -> int { SetTimerCallback(s, CheckTimer(s, 1), 2); return 0; } },
                 { nullptr, nullptr },
@@ -1399,10 +1407,7 @@ namespace Manifold::Lua
                 timer.NextAt = 0.0;
             }
             else if (key == "enabled")
-            {
-                timer.Enabled = lua_toboolean(state, 3) != 0;
-                timer.NextAt = 0.0;
-            }
+                SetTimerEnabled(timer, lua_toboolean(state, 3) != 0);
             else if (key == "ontimer")
                 SetTimerCallback(state, timer, 3);
             else
