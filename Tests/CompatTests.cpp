@@ -88,6 +88,10 @@ namespace Manifold::Tests
                 if byteTableToWord({ 0, 128 }, true) ~= -32768 then return "signed word " .. tostring(byteTableToWord({ 0, 128 }, true)) end
                 if byteTableToDword({ 255, 255, 255, 255 }) ~= 4294967295 or byteTableToWord({ 0, 128 }) ~= 32768 then return "unsigned default" end
                 return "ok")LUA");
+            LuaCheck(engine, "extended from something else", R"LUA(
+                if byteTableToExtended(extendedToByteTable(1.5)) ~= 1.5 then return "round trip" end
+                if pcall(byteTableToExtended, "abc") then return "took a string" end
+                return "ok")LUA");
             LuaCheck(engine, "module with the loader's file name", R"LUA(
                 package.loaded.oldstyle2 = nil
                 local chunk = assert(loadstring("module(...)\nvalue = 7"))

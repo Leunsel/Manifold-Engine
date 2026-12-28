@@ -409,6 +409,7 @@ namespace Manifold::Lua
 
         int ByteTableToExtended(lua_State* state)
         {
+            luaL_checktype(state, 1, LUA_TTABLE);
             const std::vector<std::uint8_t> bytes = ByteTable(state, 1);
             if (bytes.size() < 10)
             {
