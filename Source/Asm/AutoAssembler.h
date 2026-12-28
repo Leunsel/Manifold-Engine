@@ -105,6 +105,9 @@ namespace Manifold::Asm
 
     inline constexpr std::size_t kMaxLogLines = 400;
 
+    // Whether this brace belongs to an AVX-512 decorator ({k1}, {z}, {1to16}, {rn-sae}) and not to a comment: only behind an instruction
+    // on the same line that can take one. Their names begin with v.
+    bool IsDecoratorBrace(std::string_view text, std::size_t at);
     bool WantsLog(std::string_view script);
     // The steps as an aligned table (line, command, result), one row per step.
     std::string FormatLog(const std::vector<AaLogLine>& steps);

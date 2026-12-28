@@ -340,7 +340,7 @@ namespace Manifold::Asm
                 }
                 if (inBraceComment)
                 {
-                    if (c == '}')
+                    if (c == '}' && !IsDecoratorBrace(text, i))
                         inBraceComment = false;
                     else if (c == '\n')
                         out += '\n';
@@ -373,7 +373,7 @@ namespace Manifold::Asm
                     ++i;
                     continue;
                 }
-                if (c == '{')
+                if (c == '{' && !IsDecoratorBrace(text, i))
                 {
                     if (i + 1 < text.size() && text[i + 1] == '$')
                     {
@@ -411,7 +411,7 @@ namespace Manifold::Asm
                 }
                 if (inBraceComment)
                 {
-                    if (c == '}')
+                    if (c == '}' && !IsDecoratorBrace(lower, i))
                         inBraceComment = false;
                     continue;
                 }
@@ -433,7 +433,7 @@ namespace Manifold::Asm
                     inBlock = true;
                     ++i;
                 }
-                else if (c == '{')
+                else if (c == '{' && !IsDecoratorBrace(lower, i))
                 {
                     if (lower.substr(i, 6) == "{$lua}")
                         return i;
@@ -481,7 +481,7 @@ namespace Manifold::Asm
                 }
                 if (inBraceComment)
                 {
-                    if (c == '}')
+                    if (c == '}' && !IsDecoratorBrace(lower, i))
                         inBraceComment = false;
                     continue;
                 }
@@ -515,7 +515,7 @@ namespace Manifold::Asm
                         found.Unsupported = "{$" + name + "}";
                     i = close == std::string_view::npos ? lower.size() : close;
                 }
-                else if (c == '{')
+                else if (c == '{' && !IsDecoratorBrace(lower, i))
                     inBraceComment = true;
             }
             return found;
@@ -2860,6 +2860,24 @@ namespace Manifold::Asm
             std::vector<std::optional<std::uint64_t>> m_placeAt;     // where each address line of the last layout pass pointed
             std::map<const Statement*, std::pair<std::uint64_t, std::string>> m_reassembled;  // where each reassemble() read and what, for the log
         };
+    }
+
+    bool IsDecoratorBrace(std::string_view text, std::size_t at)
+    {
+        static const std::set<std::string> kDecorators = { "{k0}", "{k1}", "{k2}", "{k3}", "{k4}", "{k5}", "{k6}", "{k7}", "{z}", "{sae}", "{rn-sae}", "{rd-sae}", "{ru-sae}",
+            "{rz-sae}", "{1to2}", "{1to4}", "{1to8}", "{1to16}", "{1to32}", "{1to64}" };
+        static const std::vector<std::string> kInstructions = KnownMnemonics();
+        const std::size_t open = text.rfind('{', at);
+        const std::size_t close = text.find('}', at);
+        if (open == std::string_view::npos || close == std::string_view::npos || !kDecorators.contains(Lower(text.substr(open, close - open + 1))))
+            return false;
+        const std::size_t line = text.rfind('\n', open) + 1;
+        std::string before = Lower(text.substr(line, open - line));
+        for (const std::string& decorator : kDecorators)
+            before = ReplaceAll(before, decorator, " ");
+        std::istringstream words(ReplaceAll(before.substr(before.find_last_of("{}") + 1), "/", " "));
+        return std::any_of(std::istream_iterator<std::string>(words), std::istream_iterator<std::string>(),
+            [](const std::string& word) { return word[0] == 'v' && std::ranges::binary_search(kInstructions, word); });
     }
 
     bool WantsLog(std::string_view script)

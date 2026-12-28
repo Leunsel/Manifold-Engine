@@ -1262,6 +1262,26 @@ namespace Manifold::Tests
             };
 
             {
+                // the braces of AVX-512 ({k1}, {z}, {1to16}, {rn-sae}) are part of the instruction, also in the commented lines around an injection
+                Asm::AaMemory memory;
+                const Asm::AaResult result = Asm::RunAutoAssembler("alloc(cave,$100)\ncave:\nvmovups [rax]{k1},zmm0 { store }\nvaddps zmm0{k1}{z},zmm1,[rax]{1to16}\nvaddps zmm0,zmm1,zmm2,{rn-sae}\n"
+                    "{\n// vmovups zmmword ptr [rax] {k1},zmm0\n// vaddps zmm0 {k1} {z},zmm1,zmm2\n}\nret\n", host, memory, options);
+                Expect(report, result.Ok(), "a script with AVX-512 decorators", AaOutcome(result));
+                const std::string bytes = HexBytes(written(result, cave(memory, "cave"), 19));
+                Expect(report, bytes == "62 F1 7C 49 11 00 62 F1 74 D9 58 00 62 F1 74 18 58 C2 C3", "decorators in a script reach the instruction", bytes);
+                release(memory);
+            }
+            // the same words where no instruction takes them are a comment, as in Cheat Engine, and end the one they stand in
+            for (const auto& [script, bytes] : { std::pair("{z}\nnop\nret\n", "90 C3"), std::pair("nop {k1}\nret\n", "90 C3"), std::pair("nop\n{ key {k1}\nret\n", "90 C3"),
+                     std::pair("nop { a value {k1}\nret\n", "90 C3"), std::pair("vzeroupper { key {k1}\nret\n", "C5 F8 77 C3"), std::pair("vzeroupper { a mask } {k1}\nret\n", "C5 F8 77 C3") })
+            {
+                Asm::AaMemory memory;
+                const Asm::AaResult result = Asm::RunAutoAssembler("alloc(cave,$100)\ncave:\n" + std::string(script), host, memory, options);
+                const std::string got = HexBytes(written(result, cave(memory, "cave"), (std::string_view(bytes).size() + 1) / 3));
+                Expect(report, result.Ok() && got == bytes, "a comment that reads like a decorator", std::string(script) + AaOutcome(result) + " [" + got + "]");
+                release(memory);
+            }
+            {
                 // an implicit label is this run's: the second run of the same memory (the Auto Assemble
                 // window keeps one) put "skip:" at the first run's address and wrote into the old block
                 Asm::AaMemory memory;
