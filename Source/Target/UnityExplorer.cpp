@@ -990,11 +990,26 @@ namespace Manifold::Target
         }
         if (!klass || !Proc())
             return std::make_shared<MonoClassLayout>();
+        if (m_mono.m_paused && m_mono.m_paused())
+        {
+            // ∑ While the debugger holds the game, every call would only wait for its time limit, after each single step again.
+            auto unread = std::make_shared<MonoClassLayout>();
+            {
+                std::lock_guard bridge(m_mono.m_lock);
+                if (const auto known = m_mono.m_handleIndex.find(klass); known != m_mono.m_handleIndex.end())
+                    unread->Name = m_mono.m_classes[static_cast<std::size_t>(known->second)].FullName();
+            }
+            std::lock_guard state(m_stateLock);
+            m_layoutQueued.erase(klass);
+            return unread;
+        }
         const std::size_t mark = m_argsUsed;
+        const std::uint64_t failures = m_mono.FailedCalls();
         MonoBridge::LayoutAccess access;
         access.Exec = [this](const char* function, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3) { return Exec(function, a0, a1, a2, a3); };
         access.Args = [this](std::size_t bytes) { return ArgSpace(bytes); };
         std::shared_ptr<const MonoClassLayout> layout = m_mono.ReadLayout(klass, &access);
+        const bool complete = m_mono.FailedCalls() == failures;
         // ∑ A call that ran into the time limit still uses the page and keeps it.
         {
             std::lock_guard bridge(m_mono.m_lock);
@@ -1003,7 +1018,8 @@ namespace Manifold::Target
         }
         m_argsUsed = mark;
         std::lock_guard state(m_stateLock);
-        m_layouts[klass] = layout;
+        if (complete)
+            m_layouts[klass] = layout;
         m_layoutQueued.erase(klass);
         return layout;
     }

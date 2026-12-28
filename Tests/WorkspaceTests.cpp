@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -3457,6 +3458,56 @@ namespace Manifold::Tests
             CHECK_MSG(shown < 1024 && asked < 1024, "a class whose lists cannot be read, shown 100 times, took " + std::to_string(shown) + " KB of the game's memory, asked for by a script " + std::to_string(asked) + " KB");
         }
 
+        struct LayoutsTag {};
+        struct StateLockTag {};
+        constexpr auto Private(LayoutsTag);
+        constexpr auto Private(StateLockTag);
+        template struct Reach<LayoutsTag, &Target::UnityExplorer::m_layouts>;
+        template struct Reach<StateLockTag, &Target::UnityExplorer::m_stateLock>;
+
+        // Each single step lets the game run for a moment. A shown class that is not read yet may not hold the window for the time limit of a call after each.
+        void SteppingDoesNotHoldTheWindow(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::MonoBridge& bridge = game.App.Mono();
+            std::string text;
+            CHECK(game.App.Lua().RunWithResult("return tostring(manifold.mono.value('Game.Hero:s_main'))", "hero", text).Ok());
+            const std::uint64_t hero = ParseDecimal(text).value_or(0);
+            game.Open(hero, true);
+            {
+                std::lock_guard state(game.Unity().*Private(StateLockTag{}));
+                (game.Unity().*Private(LayoutsTag{})).clear();
+            }
+            (bridge.*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(1000));
+            const Target::Process& process = *game.App.Process();
+            bridge.SetPauseCheck([] { return true; });
+            CHECK(process.Suspend());
+            std::string held;
+            for (int stop = 0; stop <= 4; ++stop)
+            {
+                double longest = 0;
+                for (int i = 0; i < 10; ++i)
+                {
+                    const auto from = std::chrono::steady_clock::now();
+                    game.Shot();
+                    longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+                }
+                if (stop && longest > 500)
+                    held += Format(" step %d: %.0f ms", stop, longest);
+                CHECK(process.Resume());
+                ::Sleep(1);
+                CHECK(process.Suspend());
+            }
+            CHECK_MSG(held.empty(), "with a limit of 1000 ms for a call, a single step holds the window:" + held);
+            const int id = game.Unity().Inspect(hero, true);
+            game.Settle();
+            const auto opened = game.Unity().Inspection(id);
+            CHECK_MSG(opened && opened->Title == "Game.Hero", "an object opened while the debugger holds the game is named \"" + (opened ? opened->Title : "") + "\"");
+            CHECK(process.Resume());
+        }
+
         // The Mono test game has no agent, so its scene list is made here and reading the children of an object fails.
         void UnreadableChildrenKeepTheirCount(const std::filesystem::path& target)
         {
@@ -3933,6 +3984,7 @@ namespace Manifold::Tests
             InspectorEditsTheWholeText(target);
             SceneListWaitsAfterAFailure(target);
             UnreadableListsTakeNoMemory(target);
+            SteppingDoesNotHoldTheWindow(target);
             UnreadableChildrenKeepTheirCount(target);
             ThreadStaticHasNoAddress(target);
             ScriptFormClicks();

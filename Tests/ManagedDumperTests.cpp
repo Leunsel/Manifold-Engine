@@ -935,6 +935,26 @@ namespace Manifold::Tests
             CHECK_MSG(unity.*Private(ExplorerArgsTag{}) != second, name + ": the explorer's next class read gets the memory of a field walk that still runs");
             CHECK(release(second));
 
+            // What the explorer reads while the game stands still is read again once it goes on.
+            const auto stats = bridge.ClassDetails("Game.Stats");
+            CHECK(stats);
+            CHECK(process.Suspend());
+            readLate([&] { load(stats ? stats->Handle : 0); });
+            CHECK(process.Resume());
+            const std::int32_t off = 0;
+            CHECK(process.Write(hold, &off, sizeof(off)).Ok());
+            for (const auto& [which, count] : { std::pair(klass, members), std::pair(stats ? stats->Handle : 0, std::size_t(2)) })
+            {
+                std::size_t shown = 0;
+                for (int i = 0; i < 300 && shown != count; ++i)
+                {
+                    const auto layout = unity.CachedLayout(which);
+                    shown = layout ? layout->Members.size() : 0;
+                    ::Sleep(10);
+                }
+                CHECK_MSG(shown == count, name + ": a class read while the game did not answer keeps " + std::to_string(shown) + " of " + std::to_string(count) + " members for good");
+            }
+
             // Detached while the walk still runs.
             const std::uint64_t iterator = bridge.*Private(LayoutArgsTag{});
             readLate([&] { bridge.LayoutOf(klass, true); });
