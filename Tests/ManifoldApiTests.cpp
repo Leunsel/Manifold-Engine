@@ -2862,6 +2862,20 @@ return M
             CHECK(Lua::FormLuaString("a\"b\\c") == "\"a\\\"b\\\\c\"");
         }
 
+        void UiFormLineAtReturn()
+        {
+            const auto added = [](const std::string& function) { return Lua::FormAddLine(function, "go", "x()").value_or("nothing"); };
+            const struct { const char* Function; const char* Expected; } cases[] = {
+                { "function handlers.go(w)\n  y()\n  return z(function() return 1 end)\nend\n", "function handlers.go(w)\n  y()\n  x()\n  return z(function() return 1 end)\nend\n" },
+                { "function handlers.go(w)\n    return\nend\n", "function handlers.go(w)\n    x()\n    return\nend\n" },
+                { "function handlers.go(w) return w end\n", "function handlers.go(w) x()\n  return w end\n" },
+                { "function handlers.go(w)\n  if w then\n    return\n  end\nend\n", "function handlers.go(w)\n  if w then\n    return\n  end\n  x()\nend\n" },
+                { "function handlers.go(w)\n  y(function() return 1 end)\nend\n", "function handlers.go(w)\n  y(function() return 1 end)\n  x()\nend\n" },
+            };
+            for (const auto& [function, expected] : cases)
+                CHECK_MSG(added(function) == expected, std::string("a line added to\n") + function + "gives\n" + added(function));
+        }
+
         void UiFormUpdates(Engine& engine)
         {
             LuaCheck(engine, "a form with onUpdate", R"LUA(
@@ -3613,6 +3627,7 @@ return M
         UiFormRules(engine);
         UiLayoutOptions(engine);
         UiFormEditing();
+        UiFormLineAtReturn();
         UiFormUpdates(engine);
         UiTrainer(engine);
         UiValueKeys(engine);

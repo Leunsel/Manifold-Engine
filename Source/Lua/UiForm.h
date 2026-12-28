@@ -79,6 +79,7 @@ namespace Manifold::Lua
         std::size_t BodyBegin = 0;
         std::size_t BodyEnd = 0;
         std::size_t End = 0;
+        std::size_t Return = 0; // the function's own last return, 0 without one
         std::string Indent;
         std::string Params;
     };
@@ -190,7 +191,7 @@ namespace Manifold::Lua
     std::optional<std::string> FormReplaceBody(std::string_view script, std::string_view name, std::string_view body);
     // the functions a script defines (function name(...) and function handlers.name(...)), in order
     std::vector<std::string> FormScriptFunctions(std::string_view script);
-    // adds a line at the end of a function's body, indented like its body
+    // adds a line at the end of a function's body (before its last return), indented like its body
     std::optional<std::string> FormAddLine(std::string_view script, std::string_view name, std::string_view line);
     // a Lua string literal for a text
     std::string FormLuaString(std::string_view text);

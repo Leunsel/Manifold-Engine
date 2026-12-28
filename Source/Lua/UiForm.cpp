@@ -2164,12 +2164,15 @@ namespace Manifold::Lua
             if (close >= tokens.size())
                 return std::nullopt;
             int depth = 1;
+            FormFunction found;
             std::size_t at = close + 1;
             for (; at < tokens.size(); ++at)
             {
                 const LuaToken& token = tokens[at];
                 if (token.Kind != W::Word)
                     continue;
+                if (depth == 1 && token.Text == "return")
+                    found.Return = token.Begin;
                 if (token.Text == "function" || token.Text == "do" || token.Text == "if" || token.Text == "repeat")
                     ++depth;
                 else if (token.Text == "end" || token.Text == "until")
@@ -2180,7 +2183,6 @@ namespace Manifold::Lua
             }
             if (at >= tokens.size() || tokens[at].Text != "end")
                 return std::nullopt;
-            FormFunction found;
             found.Begin = begin;
             found.HeaderEnd = tokens[close].End;
             found.Params = std::string(script.substr(tokens[open].End, tokens[close].Begin - tokens[open].End));
@@ -2254,6 +2256,14 @@ namespace Manifold::Lua
         const std::size_t endWord = found->End - 3;
         const std::size_t lineStart = script.rfind('\n', endWord == 0 ? 0 : endWord - 1);
         const std::string indent = found->Indent + "  ";
+        if (found->Return)
+        {
+            const std::size_t row = script.rfind('\n', found->Return) + 1;
+            std::string margin(script.substr(row, found->Return - row));
+            if (!Trim(margin).empty())
+                margin = indent;
+            return std::string(script.substr(0, found->Return)) + std::string(line) + "\n" + margin + std::string(script.substr(found->Return));
+        }
         // ∑ "end" on a line of its own: the new line goes right above it;
         // a one-line function ("function f() end") is opened up first
         const bool own = lineStart != std::string_view::npos && Trim(script.substr(lineStart + 1, endWord - lineStart - 1)).empty() && lineStart >= found->HeaderEnd;
