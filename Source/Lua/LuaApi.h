@@ -41,6 +41,10 @@ namespace Manifold::Lua
     std::vector<std::string> ApiFunctionNames();
     void NoteFunction(const char* name);
 
+    // ∑ A script's strict globals raise an error from the metatable of _G, and outside a protected call that ends the program:
+    //   PushGlobal gives nil then, StoreGlobal goes past the metatable.
+    void PushGlobal(lua_State* state, const char* name);
+    void StoreGlobal(lua_State* state, const char* name);
     void PushTimer(lua_State* state, int id);
     void PushRecord(lua_State* state, const Table::MemoryRecord* record);
     void PushAddressList(lua_State* state);

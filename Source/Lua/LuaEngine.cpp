@@ -122,6 +122,27 @@ namespace Manifold::Lua
         }
     }
 
+    void PushGlobal(lua_State* state, const char* name)
+    {
+        lua_pushcfunction(state, [](lua_State* s) -> int { lua_getglobal(s, lua_tostring(s, 1)); return 1; });
+        lua_pushstring(state, name);
+        if (lua_pcall(state, 1, 1, 0) != LUA_OK)
+        {
+            lua_pop(state, 1);
+            lua_pushnil(state);
+        }
+    }
+
+    void StoreGlobal(lua_State* state, const char* name)
+    {
+        lua_pushglobaltable(state);
+        lua_insert(state, -2);
+        lua_pushstring(state, name);
+        lua_insert(state, -2);
+        lua_rawset(state, -3);
+        lua_pop(state, 1);
+    }
+
     int CustomType::ByteCount() const
     {
         std::int32_t count = 0;
@@ -438,19 +459,19 @@ namespace Manifold::Lua
     void LuaEngine::SetScriptGlobals(const Table::MemoryRecord* record, bool syntaxCheck)
     {
         lua_pushboolean(m_state, syntaxCheck);
-        lua_setglobal(m_state, "syntaxcheck");
+        StoreGlobal(m_state, "syntaxcheck");
         if (!record)
             return;
         PushRecord(m_state, record);
-        lua_setglobal(m_state, "memrec");
+        StoreGlobal(m_state, "memrec");
     }
 
     ScriptGlobals LuaEngine::SaveScriptGlobals()
     {
         ScriptGlobals saved;
-        lua_getglobal(m_state, "syntaxcheck");
+        PushGlobal(m_state, "syntaxcheck");
         saved.SyntaxCheck = luaL_ref(m_state, LUA_REGISTRYINDEX);
-        lua_getglobal(m_state, "memrec");
+        PushGlobal(m_state, "memrec");
         saved.Record = luaL_ref(m_state, LUA_REGISTRYINDEX);
         return saved;
     }
@@ -463,7 +484,7 @@ namespace Manifold::Lua
                     lua_pushnil(m_state);
                 else
                     lua_rawgeti(m_state, LUA_REGISTRYINDEX, reference);
-                lua_setglobal(m_state, name);
+                StoreGlobal(m_state, name);
                 luaL_unref(m_state, LUA_REGISTRYINDEX, reference);
             };
         restore(saved.SyntaxCheck, "syntaxcheck");
@@ -487,7 +508,7 @@ namespace Manifold::Lua
     bool LuaEngine::BeforeActivation(Table::MemoryRecord& record, bool active)
     {
         std::string error;
-        lua_getglobal(m_state, "onMemRecPreExecute");
+        PushGlobal(m_state, "onMemRecPreExecute");
         if (lua_isfunction(m_state, -1))
         {
             PushRecord(m_state, &record);
@@ -537,7 +558,7 @@ namespace Manifold::Lua
                 lua_pop(m_state, 1);
             }
         }
-        lua_getglobal(m_state, "onMemRecPostExecute");
+        PushGlobal(m_state, "onMemRecPostExecute");
         if (!lua_isfunction(m_state, -1))
         {
             lua_pop(m_state, 1);
@@ -1279,10 +1300,10 @@ namespace Manifold::Lua
         {
             lua_pushnil(m_state);
         }
-        lua_setglobal(m_state, "process");
+        StoreGlobal(m_state, "process");
         const std::uint32_t id = process ? Raw(process->Id()) : 0;
         std::string error;
-        lua_getglobal(m_state, "onOpenProcess");
+        PushGlobal(m_state, "onOpenProcess");
         if (lua_isfunction(m_state, -1))
         {
             const int reference = luaL_ref(m_state, LUA_REGISTRYINDEX);
@@ -1321,7 +1342,7 @@ namespace Manifold::Lua
     void LuaEngine::OnProcessClosed()
     {
         lua_pushnil(m_state);
-        lua_setglobal(m_state, "process");
+        StoreGlobal(m_state, "process");
         DispatchEvent("processClosed");
     }
 

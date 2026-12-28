@@ -156,6 +156,43 @@ namespace Manifold::Tests
                 return "ok")LUA");
         }
 
+        // ∑ "strict.lua", which many scripts carry: reading or setting a global nobody declared is an error.
+        void StrictGlobals()
+        {
+            Settings settings;
+            Engine engine(settings);
+            engine.Lua().Run("__manifoldHeadless = true", "headless");
+            LuaCheck(engine, "strict globals", R"LUA(
+                local record = getAddressList().createMemoryRecord()
+                record.Description = "strict"
+                record.Script = "{$lua}\nif syntaxcheck then return end\nif memrec.Description ~= 'strict' then error('memrec') end\n{$asm}\n[ENABLE]\n[DISABLE]\n"
+                setmetatable(_G, {
+                  __newindex = function(_, name) error("assign to undeclared variable '" .. name .. "'", 2) end,
+                  __index = function(_, name) error("variable '" .. name .. "' is not declared", 2) end })
+                return "ok")LUA");
+            const Status on = engine.SetActive(*engine.Table().FindByDescription("strict"), true);
+            CHECK_MSG(on && engine.Table().FindByDescription("strict")->Active, "a script of a table with strict globals: " + on.Text);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            LuaCheck(engine, "the process with strict globals", "return rawget(_G, 'process') and 'ok' or 'no process'");
+            engine.CloseProcess();
+
+            Settings other;
+            Engine library(other);
+            LuaCheck(library, "callbacks from the metatable of _G", R"LUA(
+                called = ""
+                local callbacks = {}
+                for _, name in ipairs({ "onMemRecPreExecute", "onMemRecPostExecute", "onOpenProcess" }) do
+                  callbacks[name] = function() called = called .. name .. " " end
+                end
+                setmetatable(_G, { __index = callbacks })
+                local record = getAddressList().createMemoryRecord()
+                record.Description, record.IsGroupHeader = "group", true
+                return "ok")LUA");
+            CHECK(library.SetActive(*library.Table().FindByDescription("group"), true).Ok() && library.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            library.CloseProcess();
+            LuaCheck(library, "the callbacks", "return called == 'onMemRecPreExecute onMemRecPostExecute onOpenProcess ' and 'ok' or 'callbacks from the metatable of _G that were called: ' .. called");
+        }
+
         void Streams(Engine& engine)
         {
             LuaCheck(engine, "streams", R"LUA(
@@ -1541,6 +1578,7 @@ namespace Manifold::Tests
         Assist(engine);
         Extensions(engine);
         Records(engine);
+        StrictGlobals();
         Streams(engine);
         Forms(engine);
         CustomTypes(engine);
