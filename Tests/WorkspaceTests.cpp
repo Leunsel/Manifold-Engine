@@ -1318,6 +1318,26 @@ namespace Manifold::Tests
             }
         }
 
+        // The hex view with cells of several bytes marks the cell that holds the selected byte, and Enter edits that cell.
+        void HexViewEditsTheMarkedCell()
+        {
+            alignas(16) static std::int32_t values[8] = {};
+            values[0] = 100;
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenMemoryViewer(reinterpret_cast<std::uintptr_t>(&values[0]) + 1, true);
+            frames.Frames(workspace, 5);
+            frames.Press(workspace, InnerWindow("##hexarea"), ImGuiKey_6, ImGuiMod_Ctrl);
+            frames.Key(workspace, ImGuiKey_Enter, "##hexarea");
+            frames.Frames(workspace, 2);
+            TypeOver(frames, workspace, "7");
+            CHECK_MSG(values[0] == 7 && values[1] == 0, "7 typed into the marked cell of 4 bytes, which held 100: it holds " + std::to_string(values[0]) + " and the next one " + std::to_string(values[1]));
+        }
+
         // #6: the plain copy edited in the scan results and in Structure Dissect moves the hidden value along.
         void HoneypotEdits()
         {
@@ -2615,6 +2635,7 @@ namespace Manifold::Tests
             DissectDeletesTheSelectedFields();
             DissectUndoAfterTableReplaced();
             DeleteStructuresAfterDrop();
+            HexViewEditsTheMarkedCell();
             HoneypotEdits();
             QuitResumesPausedProcess(target);
             ReopenedWindowsKeepTheirIds();

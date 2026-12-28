@@ -2270,13 +2270,14 @@ namespace Manifold::UI
             HexMenu(m_hexSelected);
             ImGui::EndPopup();
         }
+        const std::uint64_t cell = m_hexSelected & ~static_cast<std::uint64_t>(valueSize - 1);
         if (m_hexEditing)
         {
             ImGui::OpenPopup("##hexvalue");
             m_hexEditing = false;
             m_valueBuffer.clear();
             std::vector<std::uint8_t> bytes(static_cast<std::size_t>(valueSize));
-            if (process.ReadExact(m_hexSelected, bytes.data(), bytes.size()))
+            if (process.ReadExact(cell, bytes.data(), bytes.size()))
             {
                 const Scan::ValueType type = m_hexDisplay == 5 ? Scan::ValueType::Float : m_hexDisplay == 6 ? Scan::ValueType::Double :
                                              valueSize == 2 ? Scan::ValueType::TwoBytes : valueSize == 8 ? Scan::ValueType::EightBytes : Scan::ValueType::FourBytes;
@@ -2297,7 +2298,7 @@ namespace Manifold::UI
                 Scan::ValueFormat format;
                 format.Hex = m_hexDisplay >= 1 && m_hexDisplay <= 3;
                 if (const auto bytes = Scan::ParseValue(type, m_valueBuffer, format))
-                    m_workspace.Report(WriteBytes(m_hexSelected, *bytes, "Value"));
+                    m_workspace.Report(WriteBytes(cell, *bytes, "Value"));
                 else
                     m_workspace.Report(Status::Fail(ErrorCode::ScanBadValue, m_valueBuffer));
                 ImGui::CloseCurrentPopup();
