@@ -26,6 +26,7 @@
 #include "Scan/TypeCatalog.h"
 #include "Scan/ValueType.h"
 #include "Table/CheatTable.h"
+#include "Target/PdbSymbols.h"
 
 #include <algorithm>
 #include <cstring>
@@ -47,6 +48,15 @@ namespace Manifold::Tests
 {
     namespace
     {
+        void NoSymbolsToWaitFor()
+        {
+            Target::PdbSymbols symbols;
+            const auto start = std::chrono::steady_clock::now();
+            CHECK(!symbols.WaitUntilLoaded(1500));
+            const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+            CHECK_MSG(waited < 500, "waited " + std::to_string(waited) + " ms of 1500 for symbols that nothing loads");
+        }
+
         void ValueTypes()
         {
             Scan::ValueFormat format;
@@ -2675,6 +2685,7 @@ hostileRan = true
         DiagnosticsInfo();
         CreditsList();
         LicensesBuiltIn();
+        NoSymbolsToWaitFor();
         return Totals().Failures - before;
     }
 }
