@@ -487,6 +487,7 @@ namespace Manifold::Lua
         void FinishTask(Task& task, int status, int results);
         static void TaskHook(lua_State* state, lua_Debug* debug);
         static void CallHook(lua_State* state, lua_Debug* debug);
+        static int DialogCall(lua_State* state);
         bool GuardedCall(int arguments, int results, int handler);
 
         Engine& m_engine;

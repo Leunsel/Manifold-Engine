@@ -4,6 +4,7 @@
 #include "App/Settings.h"
 #include "Core/Text.h"
 #include "Lua/DocRegistry.h"
+#include "Lua/InputBox.h"
 #include "Lua/LuaApi.h"
 #include "Lua/LuaCompatGaps.h"
 #include "Lua/LuaDocs.h"
@@ -663,6 +664,82 @@ namespace Manifold::Tests
                 if value ~= 500000500000 then return "ordinary code after the limit" end
                 return "ok")LUA");
             engine.Options().ScriptCallbackLimitMs = saved;
+        }
+
+        void DialogTime(Engine& engine)
+        {
+            const int saved = engine.Options().ScriptCallbackLimitMs;
+            engine.Options().ScriptCallbackLimitMs = 250;
+            int wait = 300;
+            const auto answer = [&] { std::this_thread::sleep_for(std::chrono::milliseconds(wait)); };
+            Lua::DialogProvider user;
+            user.AskText = [&](const std::string&, const std::string&, const std::string&) { answer(); return std::optional<std::string>("typed"); };
+            user.Message = [&](const std::string&, const std::string&, Lua::MessageKind, const std::vector<int>&) { answer(); return static_cast<int>(Lua::ResultYes); };
+            user.Select = [&](const std::string&, const std::string&, const std::vector<std::string>&, bool) { answer(); return std::pair<int, std::string>(0, "a"); };
+            Lua::SetDialogProvider(user);
+            LuaCheck(engine, "dialogs in a timer", R"LUA(
+                dialogDone, dialogLoops = "", 0
+                for name, open in pairs({
+                  inputQuery = function() return inputQuery("Search", "Name", "") == "typed" end,
+                  showMessage = function() showMessage("Hello") return true end,
+                  messageDialog = function() return messageDialog("Sure?", mtConfirmation, mbYes, mbNo) == mrYes end,
+                  __manifoldShowSelectionList = function() return __manifoldShowSelectionList("Pick", "One", { "a" }, false) == 0 end }) do
+                  createTimer(1, function()
+                    local answered = open()
+                    local sum = 0
+                    for i = 1, 200000 do sum = sum + i end
+                    dialogDone = dialogDone .. (answered and name or "no " .. name) .. " "
+                  end)
+                end
+                createTimer(1, function() showMessage("Hello") while true do dialogLoops = dialogLoops + 1 end end)
+                asking = getAddressList().createMemoryRecord()
+                asking.Description, asking.IsGroupHeader = "asking", true
+                asking.OnActivate = function(_, before)
+                  if before then handlerAnswer = messageDialog("Sure?", mtConfirmation, mbYes, mbNo) end
+                  return true
+                end
+                createTimer(1, function()
+                  asking.Active = true
+                  local sum = 0
+                  for i = 1, 200000 do sum = sum + i end
+                  handlerDone = true
+                end)
+                return "ok")LUA");
+            const auto run = [&]
+            {
+                for (int i = 0; i < 3; ++i)
+                {
+                    engine.Lua().Tick(engine.Now());
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            };
+            run();
+            wait = 1;
+            LuaCheck(engine, "a loop of dialogs in a handler", R"LUA(
+                handlerRounds = 0
+                asking.OnDeactivate = function()
+                  while handlerRounds < 5000 do
+                    showMessage("again")
+                    for i = 1, 200000 do end
+                    handlerRounds = handlerRounds + 1
+                  end
+                  return true
+                end
+                createTimer(1, function() asking.Active = false end)
+                return "ok")LUA");
+            run();
+            LuaCheck(engine, "the record that asks", "asking.destroy() return 'ok'");
+            Lua::ClearDialogProvider();
+            engine.Options().ScriptCallbackLimitMs = saved;
+            LuaCheck(engine, "after the dialogs", R"LUA(
+                for _, name in ipairs({ "inputQuery", "showMessage", "messageDialog", "__manifoldShowSelectionList" }) do
+                  if not dialogDone:find(name .. " ", 1, true) or dialogDone:find("no " .. name, 1, true) then return "the callback did not go on after " .. name .. ": " .. dialogDone end
+                end
+                if dialogLoops == 0 then return "the endless loop did not start" end
+                if handlerAnswer ~= mrYes then return "the handler did not ask" end
+                if not handlerDone then return "the callback did not go on after a dialog in OnActivate" end
+                if handlerRounds == 0 or handlerRounds >= 5000 then return "the loop of dialogs in a handler ran " .. handlerRounds .. " rounds" end
+                return "ok")LUA");
         }
 
         void SymbolCallbacks(Engine& engine)
@@ -1682,6 +1759,7 @@ namespace Manifold::Tests
         StructureCallbacks(engine);
         LaterCallbacks(engine);
         CallbackLimit(engine);
+        DialogTime(engine);
         VisibleRefresh(engine);
         SymbolIndex(engine);
         ExportNames();

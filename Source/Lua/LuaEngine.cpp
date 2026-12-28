@@ -219,6 +219,18 @@ namespace Manifold::Lua
         luaL_error(state, "stopped after %d ms: a callback has to return quickly, so long work belongs in createThread (Settings → Scripts sets the limit)", engine->m_callLimit);
     }
 
+    // ∑ The time a dialog waits for the user is not the callback's. The function runs in this same C frame, so its errors keep
+    //   their name and line.
+    int LuaEngine::DialogCall(lua_State* state)
+    {
+        const double opened = CallClock();
+        const int results = lua_tocfunction(state, lua_upvalueindex(1))(state);
+        LuaEngine& engine = EngineOf(state);
+        if (engine.m_callDeadline > 0.0)
+            engine.m_callDeadline += CallClock() - opened;
+        return results;
+    }
+
     LuaEngine::TimeLimit::TimeLimit(LuaEngine& engine, int milliseconds, const char* reason) : m_engine(engine)
     {
         if (milliseconds <= 0 || engine.m_callDeadline > 0.0)
@@ -248,9 +260,11 @@ namespace Manifold::Lua
             m_callDeadline = CallClock() + limit / 1000.0;
         }
         const int status = lua_pcall(m_state, arguments, results, handler);
-        m_callDeadline = previous;
         if (previous <= 0.0)
+        {
+            m_callDeadline = previous;
             lua_sethook(m_state, &LuaEngine::CallHook, LUA_MASKCOUNT, kCallHookInstructions);
+        }
         return status == LUA_OK;
     }
 
@@ -259,6 +273,12 @@ namespace Manifold::Lua
         RegisterApi(*this, m_state);
         RegisterMonoApi(*this, m_state);
         RegisterCompat(*this, m_state);
+        for (const char* dialog : { "showMessage", "messageDialog", "inputQuery", "__manifoldShowSelectionList", "__manifoldFileDialog", "__manifoldFolderDialog", "__manifoldColorDialog" })
+        {
+            lua_getglobal(m_state, dialog);
+            lua_pushcclosure(m_state, &LuaEngine::DialogCall, 1);
+            lua_setglobal(m_state, dialog);
+        }
         RegisterManifoldApi(*this, m_state);
         RunCompatScripts(*this);
         TraceAutorunWrites(m_state);
