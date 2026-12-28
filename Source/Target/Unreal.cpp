@@ -483,7 +483,8 @@ namespace Manifold::Target
         const std::size_t cut = text.rfind('_');
         if (cut != std::string_view::npos && cut + 1 < text.size() && std::all_of(text.begin() + static_cast<std::ptrdiff_t>(cut) + 1, text.end(), [](char c) { return c >= '0' && c <= '9'; }))
         {
-            const auto suffix = cut + 11 >= text.size() ? ParseDecimal(text.substr(cut + 1)) : std::nullopt;
+            // ∑ Unreal splits no number with leading zeros off: "Hero_01" is a name of its own.
+            const auto suffix = cut + 11 >= text.size() && (text[cut + 1] != '0' || cut + 2 == text.size()) ? ParseDecimal(text.substr(cut + 1)) : std::nullopt;
             if (suffix && *suffix >= 0 && *suffix < 0xFFFFFFFFll)
             {
                 base = std::string(text.substr(0, cut));

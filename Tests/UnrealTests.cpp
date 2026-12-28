@@ -344,6 +344,9 @@ namespace Manifold::Tests
             const auto numbered = runtime.FindName("Actor_5");
             CHECK(actorName.has_value() && numbered.has_value() && *numbered == (*actorName | (6ull << 32)));
             CHECK(!runtime.FindName("Actor_4294967296").has_value());
+            CHECK(actorName && runtime.FindName("Actor_0") == (*actorName | (1ull << 32)));
+            const auto padded = runtime.FindName("Actor_05");
+            CHECK_MSG(!padded, "the name Actor_05 is taken for " + runtime.NameFromParts(static_cast<std::uint32_t>(padded.value_or(0)), static_cast<std::uint32_t>(padded.value_or(0) >> 32)).value_or("?"));
             CHECK(!runtime.FindName("Actor_99999999999999999999").has_value());
             CHECK(!runtime.FindName("NoSuchNameAnywhere_3").has_value());
 
