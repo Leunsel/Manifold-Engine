@@ -8,6 +8,7 @@
 #include "Table/CheatTable.h"
 #include "Table/RecordCheck.h"
 #include "Table/RecordPath.h"
+#include "UI/TypePicker.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -694,6 +695,22 @@ local s = getAddressList().getMemoryRecordByID(99)
             CHECK_EQ(shown, std::string("2"));
             writes(shown.c_str(), 1);
         }
+
+        // A frozen record changed to a smaller type holds the smaller value, not all bytes it was frozen with.
+        void FreezeFollowsSmallerType()
+        {
+            Settings settings;
+            settings.FreezeIntervalMs = 0;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            std::vector<std::uint8_t> bytes = { 1, 2, 3, 4 };
+            Table::MemoryRecord& record = engine.Table().AddValue("record", Hex(reinterpret_cast<std::uintptr_t>(bytes.data())), Scan::ValueType::FourBytes);
+            CHECK(engine.SetActive(record, true).Ok());
+            UI::SetRecordType(record, { Scan::ScanKind::Single, Scan::ValueType::Byte, {} });
+            std::fill(bytes.begin(), bytes.end(), std::uint8_t{ 9 });
+            engine.Tables().UpdateFreezes();
+            CHECK_MSG(bytes == (std::vector<std::uint8_t>{ 1, 9, 9, 9 }), "01 frozen as 4 bytes, changed to a byte, the game wrote 09 09 09 09: " + HexBytes(bytes));
+        }
     }
 
     int RunRecordDebugTests()
@@ -712,6 +729,7 @@ local s = getAddressList().getMemoryRecordByID(99)
         RemoveSwitchesOffBelow();
         IncreaseThroughCustomType();
         DropDownValueBeforeDescription();
+        FreezeFollowsSmallerType();
         return Totals().Failures - before;
     }
 }

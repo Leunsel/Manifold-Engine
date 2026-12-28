@@ -470,21 +470,29 @@ namespace Manifold
                 ResolveRecord(record);
                 if (!record.AddressOk)
                     return;
+                const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName);
+                std::span<const std::uint8_t> frozen = record.FrozenBytes;
+                // ∑ The type can have changed since the bytes were taken. A text or byte array is held as typed, also when it is longer than its record.
+                if (custom || (record.Type != Scan::ValueType::String && record.Type != Scan::ValueType::ByteArray))
+                {
+                    const int size = custom ? custom->ByteCount() : record.Size(m_engine.Session().Process()->PointerSize());
+                    frozen = frozen.first(std::min(frozen.size(), static_cast<std::size_t>(std::max(1, size))));
+                }
                 if (record.Freeze != Table::FreezeMode::Normal)
                 {
-                    std::vector<std::uint8_t> current(record.FrozenBytes.size());
+                    std::vector<std::uint8_t> current(frozen.size());
                     if (!m_engine.Session().Process()->ReadExact(record.ResolvedAddress, current.data(), current.size()))
                         return;
                     const auto now = Scan::AsDouble(record.Type, current, record.ShowSigned);
-                    const auto frozen = Scan::AsDouble(record.Type, record.FrozenBytes, record.ShowSigned);
-                    if (now && frozen)
+                    const auto held = Scan::AsDouble(record.Type, frozen, record.ShowSigned);
+                    if (now && held)
                     {
-                        if (record.Freeze == Table::FreezeMode::AllowIncrease && *now > *frozen)
+                        if (record.Freeze == Table::FreezeMode::AllowIncrease && *now > *held)
                         {
                             record.FrozenBytes = current;
                             return;
                         }
-                        if (record.Freeze == Table::FreezeMode::AllowDecrease && *now < *frozen)
+                        if (record.Freeze == Table::FreezeMode::AllowDecrease && *now < *held)
                         {
                             record.FrozenBytes = current;
                             return;
@@ -492,7 +500,7 @@ namespace Manifold
                     }
                 }
                 const bool answered = record.ObscuredAt != 0 && record.ObscuredAt == record.ResolvedAddress;
-                if (const Status written = WriteBytes(record, record.FrozenBytes); !written && answered)
+                if (const Status written = WriteBytes(record, frozen); !written && answered)
                 {
                     record.Active = false;
                     m_engine.Notify(LogLevel::Warning, "\"" + record.Description + "\" is no longer frozen: " + written.Text);
