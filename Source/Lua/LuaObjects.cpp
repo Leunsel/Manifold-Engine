@@ -1296,11 +1296,29 @@ namespace Manifold::Lua
             }
         }
 
+        int CallWithArguments(lua_State* state)
+        {
+            const int arguments = static_cast<int>(lua_tointeger(state, lua_upvalueindex(1)));
+            luaL_checkstack(state, arguments + 1, "timer arguments");
+            for (int i = 0; i <= arguments; ++i)
+                lua_pushvalue(state, lua_upvalueindex(2 + i));
+            lua_call(state, arguments, 0);
+            return 0;
+        }
+
         int CreateTimer(lua_State* state)
         {
             LuaEngine& engine = EngineOf(state);
             if (lua_isnumber(state, 1) && lua_isfunction(state, 2))
             {
+                if (const int arguments = lua_gettop(state) - 2; arguments > 0)
+                {
+                    if (arguments > 250)  // a closure holds 255 values
+                        return luaL_error(state, "createTimer passes at most 250 arguments on");
+                    lua_pushinteger(state, arguments);
+                    lua_insert(state, 2);
+                    lua_pushcclosure(state, &CallWithArguments, arguments + 2);
+                }
                 const int id = engine.AddTimer(static_cast<int>(lua_tointeger(state, 1)), true);
                 Timer& timer = *engine.FindTimer(id);
                 timer.OneShot = true;

@@ -641,6 +641,22 @@ namespace Manifold::Tests
             CHECK_MSG(compared > 1000, "export addresses compared with dbghelp: " + std::to_string(compared));
         }
 
+        void TimerArguments()
+        {
+            Settings settings;
+            Engine engine(settings);
+            LuaCheck(engine, "timer arguments", R"LUA(
+                createTimer(1, function(...) given = table.pack(...) end, "first", nil, 7, nil)
+                plain = createTimer(1, function(...) alone = table.pack(...) end)
+                return "ok")LUA");
+            engine.Lua().Tick(100.0);
+            engine.Lua().Tick(101.0);
+            LuaCheck(engine, "timer arguments given", R"LUA(
+                if alone.n ~= 1 or alone[1] ~= plain then return "without arguments the function gets the timer" end
+                if given.n ~= 4 or given[1] ~= "first" or given[2] ~= nil or given[3] ~= 7 then return "the function got " .. given.n .. " arguments, the first is " .. tostring(given[1]) end
+                return "ok")LUA");
+        }
+
         void CallbackLimit(Engine& engine)
         {
             const int saved = engine.Options().ScriptCallbackLimitMs;
@@ -1765,6 +1781,7 @@ namespace Manifold::Tests
         CustomTypes(engine);
         StructureCallbacks(engine);
         LaterCallbacks(engine);
+        TimerArguments();
         CallbackLimit(engine);
         DialogTime(engine);
         VisibleRefresh(engine);
