@@ -6,6 +6,7 @@
 #include "Asm/MnemonicDocs.h"
 #include "Core/Text.h"
 #include "Disasm/CheatEngineExtra.h"
+#include "Disasm/CodeDissect.h"
 #include "Disasm/Disassembler.h"
 #include "Lua/LuaEngine.h"
 #include "Target/CodeMap.h"
@@ -1096,6 +1097,43 @@ namespace Manifold::Tests
 
     namespace
     {
+        // The address in a lea of a global moves with its module: it is shown by its place there, and the text means the same address again.
+        void LoadedAddresses(Engine& engine, const Target::ModuleInfo& module, const Target::Symbols& symbols)
+        {
+            Asm::AssembleOptions options;
+            options.Resolve = [&](std::string_view text) -> Asm::SymbolValue
+                {
+                    if (const auto value = symbols.Resolve(text))
+                        return { Asm::SymbolState::Known, *value };
+                    return {};
+                };
+            int count = 0;
+            int bare = 0;
+            int lost = 0;
+            std::string sample;
+            for (const Disasm::CodeSpan& span : Disasm::ExecutableSpans(*engine.Process(), { module }))
+            {
+                for (std::uint64_t at = span.Start; at < span.End;)
+                {
+                    const Disasm::Instruction plain = engine.Disassembler().Read(*engine.Process(), at);
+                    options.Address = at;
+                    at = plain.Next();
+                    const auto loaded = plain.Mnemonic == "lea" ? ParseHex(plain.Operands.substr(plain.Operands.find('[') + 1, plain.Operands.size() - plain.Operands.find('[') - 2)) : std::nullopt;
+                    if (!loaded || !module.Contains(*loaded))
+                        continue;
+                    const std::string shown = engine.Disassembler().Read(*engine.Process(), plain.Address, &symbols).Text();
+                    const Asm::AssembleResult again = Asm::Assemble(shown, options);
+                    const std::string back = again.Ok ? engine.Disassembler().Decode(plain.Address, again.Bytes.data(), again.Bytes.size()).Text() : again.Message;
+                    ++count;
+                    bare += shown == plain.Text();
+                    if (back != plain.Text() && ++lost <= 3)
+                        sample += "\n    \"" + shown + "\" at " + Hex(plain.Address) + " is " + plain.Text() + ", assembled again: " + back;
+                }
+            }
+            CHECK_MSG(count > 100 && bare == 0, std::to_string(bare) + " of " + std::to_string(count) + " lea of a global show a bare address");
+            CHECK_MSG(lost == 0, std::to_string(lost) + " of " + std::to_string(count) + " lea of a global mean something else when assembled again:" + sample);
+        }
+
         // A program with its PDB beside it, whose path in the program is only a file name.
         void PdbBesideProgram(Engine& engine)
         {
@@ -1112,6 +1150,10 @@ namespace Manifold::Tests
             Target::PdbSymbols pdb;
             CHECK(pdb.Begin(process->Handle(), { *module }, false) && pdb.WaitUntilLoaded(60000));
             CHECK_MSG(pdb.Resolve("main").has_value(), "the PDB beside TestTarget.exe was not read");
+            Target::Symbols symbols;
+            symbols.Attach(process);
+            symbols.SetSymbolProvider([&](std::string_view name) { return pdb.Resolve(name); }, [&](std::uint64_t address) { return pdb.Describe(address); });
+            LoadedAddresses(engine, *module, symbols);
             pdb.End();
             ::FreeLibrary(mapped);
             process->RefreshModules();
@@ -1140,6 +1182,14 @@ namespace Manifold::Tests
                 CHECK_MSG(engine.Evaluate(shown + "+4") == address + 4, shown + "+4 is read back as " + Hex(engine.Evaluate(shown + "+4").value_or(0)));
                 CHECK_EQ(engine.Evaluate(stem + ".exe+10").value_or(0), module->Base + 0x10);
                 CHECK_EQ(engine.Evaluate(stem + "+10").value_or(0), module->Base + 0x10);
+                // a managed name, and a name that two places have
+                Target::Symbols symbols;
+                symbols.Attach(engine.Process());
+                symbols.SetSymbolProvider([&](std::string_view name) { return name == "Twice" ? std::optional(module->Base) : std::nullopt; }, [](std::uint64_t at) -> std::optional<std::string>
+                    {
+                        return at & 0x10 ? std::optional<std::string>("Player:Hit") : at & 0x20 ? std::optional<std::string>("Twice") : std::nullopt;
+                    });
+                LoadedAddresses(engine, *module, symbols);
             }
             if (mapped)
                 ::FreeLibrary(mapped);

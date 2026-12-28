@@ -425,10 +425,14 @@ namespace Manifold::Disasm
         }
         if (symbols)
         {
-            const auto replace = [&](std::uint64_t value)
+            const auto replace = [&](std::uint64_t value, bool loaded = false)
                 {
                     const std::string written = Hex(value);
-                    const std::string name = symbols->DescribeForAssembly(value);
+                    // ∑ Not the name of a PDB or a managed program: several places can share it, or it is not read back. The bare number always was.
+                    std::string name = loaded ? symbols->RegisteredName(value).value_or(symbols->ModuleOffset(value)) : symbols->DescribeForAssembly(value);
+                    // Nothing but the + and the two quotes: the module's name is one word and needs none.
+                    if (loaded && std::ranges::count_if(name, [](char c) { return !Target::Symbols::IsNameChar(c); }) == 3)
+                        name = ReplaceAll(name, "\"", "");
                     if (name == written)
                         return;
                     std::size_t at = result.Operands.find(written);
@@ -451,6 +455,10 @@ namespace Manifold::Disasm
                 replace(*result.Target);
             for (ZyanU8 i = 0; i < instruction.operand_count_visible; ++i)
             {
+                // ∑ lea reads no memory, so result.Memory leaves its operand out; the address is named like the one of a mov.
+                ZyanU64 target = 0;
+                if (operands[i].type == ZYDIS_OPERAND_TYPE_MEMORY && operands[i].mem.type == ZYDIS_MEMOP_TYPE_AGEN && ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instruction, &operands[i], address, &target)))
+                    replace(target, true);
                 if (operands[i].type != ZYDIS_OPERAND_TYPE_IMMEDIATE)
                     continue;
                 if (operands[i].imm.is_relative)
