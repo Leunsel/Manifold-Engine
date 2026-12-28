@@ -507,6 +507,9 @@ namespace Manifold::Lua
 
     bool LuaEngine::BeforeActivation(Table::MemoryRecord& record, bool active)
     {
+        // ∑ A handler may clear or replace the table, and the record goes with it: from then on only its id is used.
+        const int id = record.Id;
+        const std::uint64_t identity = m_engine.Table().Identity();
         std::string error;
         PushGlobal(m_state, "onMemRecPreExecute");
         if (lua_isfunction(m_state, -1))
@@ -520,7 +523,9 @@ namespace Manifold::Lua
         {
             lua_pop(m_state, 1);
         }
-        if (!PushExtra(m_state, record.Id, active ? "onactivate" : "ondeactivate"))
+        if (m_engine.Table().Identity() != identity || !m_engine.Table().FindById(id))
+            return false;
+        if (!PushExtra(m_state, id, active ? "onactivate" : "ondeactivate"))
             return true;
         if (!lua_isfunction(m_state, -1))
         {
@@ -542,6 +547,8 @@ namespace Manifold::Lua
 
     void LuaEngine::AfterActivation(Table::MemoryRecord& record, bool active, bool succeeded)
     {
+        const int id = record.Id;
+        const std::uint64_t identity = m_engine.Table().Identity();
         std::string error;
         if (succeeded && PushExtra(m_state, record.Id, active ? "onactivate" : "ondeactivate"))
         {
@@ -558,6 +565,8 @@ namespace Manifold::Lua
                 lua_pop(m_state, 1);
             }
         }
+        if (m_engine.Table().Identity() != identity || !m_engine.Table().FindById(id))
+            return;
         PushGlobal(m_state, "onMemRecPostExecute");
         if (!lua_isfunction(m_state, -1))
         {

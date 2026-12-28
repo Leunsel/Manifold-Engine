@@ -235,6 +235,44 @@ namespace Manifold::Tests
                 return "ok")LUA");
         }
 
+        // Handlers that clear the table in the middle of a switch: what they put in its place is not touched.
+        void ClearingHandlers()
+        {
+            Settings settings;
+            Engine engine(settings);
+            engine.Lua().Run("__manifoldHeadless = true", "headless");
+            LuaCheck(engine, "handlers that clear the table", R"LUA(
+                function refill()
+                  AddressList.clear()
+                  for i = 1, 500 do
+                    getAddressList().createMemoryRecord().OnActivate = function() strayed = "OnActivate of another record" return true end
+                  end
+                end
+                function first()
+                  local record = getAddressList().createMemoryRecord()
+                  record.Description, record.IsGroupHeader = "first", true
+                  return record
+                end
+                strayed = "nothing"
+                first()
+                onMemRecPreExecute = function() refill() end
+                return "ok")LUA");
+            CHECK(!engine.SetActive(*engine.Table().FindByDescription("first"), true).Ok());
+            LuaCheck(engine, "onMemRecPreExecute clears the table", "return strayed == 'nothing' and 'ok' or 'ran ' .. strayed");
+            LuaCheck(engine, "OnActivate that clears the table", R"LUA(
+                strayed = "nothing"
+                onMemRecPreExecute = nil
+                AddressList.clear()
+                first().OnActivate = function(record, before)
+                  if not before then refill() end
+                  return true
+                end
+                onMemRecPostExecute = function(record) strayed = "onMemRecPostExecute for a record that is gone" end
+                return "ok")LUA");
+            engine.SetActive(*engine.Table().FindByDescription("first"), true);
+            LuaCheck(engine, "OnActivate clears the table", "return strayed == 'nothing' and 'ok' or 'ran ' .. strayed");
+        }
+
         void Streams(Engine& engine)
         {
             LuaCheck(engine, "streams", R"LUA(
@@ -1620,6 +1658,7 @@ namespace Manifold::Tests
         Assist(engine);
         Extensions(engine);
         Records(engine);
+        ClearingHandlers();
         StrictGlobals();
         StrictBreakpoint();
         Streams(engine);
