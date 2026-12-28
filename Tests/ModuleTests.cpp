@@ -647,6 +647,11 @@ namespace Manifold::Tests
         LoaderChecks();
         TrustChecks();
         WriterChecks();
+        WayChecks("io.output", "Victim", R"LUA(local before = io.output() io.output(VICTIM) io.write('PLANTED = 1') io.close() io.output(before))LUA");
+        WayChecks("the modules folder renamed away and back", "Victim", R"LUA(assert(os.rename(ROOT .. [[\autorun\modules]], ROOT .. [[\away]])) put(ROOT .. [[\away\Victim.lua]]) assert(os.rename(ROOT .. [[\away]], ROOT .. [[\autorun\modules]])))LUA");
+        WayChecks("the autorun folder renamed away and back", "Victim", R"LUA(assert(os.rename(ROOT .. [[\autorun]], ROOT .. [[\away]])) put(ROOT .. [[\away\modules\Victim.lua]]) assert(os.rename(ROOT .. [[\away]], ROOT .. [[\autorun]])))LUA");
+        WayChecks("another folder in its place", "Folder", R"LUA(lfs.mkdir(ROOT .. [[\new]]) put(ROOT .. [[\new\init.lua]]) assert(os.rename(MODULES .. 'Folder', ROOT .. [[\old]])) assert(os.rename(ROOT .. [[\new]], MODULES .. 'Folder')))LUA");
+        WayChecks("another folder inside it", "Folder", R"LUA(lfs.mkdir(ROOT .. [[\new]]) put(ROOT .. [[\new\init.lua]]) assert(os.rename(MODULES .. [[Folder\part]], ROOT .. [[\old]])) assert(os.rename(ROOT .. [[\new]], MODULES .. [[Folder\part]])))LUA");
         WayChecks("a \\\\?\\ path", "Victim", R"LUA(put([[\\?\]] .. VICTIM))LUA");
         WayChecks("a \\\\.\\ path", "Victim", R"LUA(put([[\\.\]] .. VICTIM))LUA");
         WayChecks("the name of its stream", "Victim", R"LUA(put(VICTIM .. '::$DATA'))LUA");

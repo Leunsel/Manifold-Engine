@@ -370,6 +370,7 @@ namespace Manifold::Lua
     void TraceAutorunWrites(lua_State* state)
     {
         TraceWrite(state, "io", "open", 0);
+        TraceWrite(state, "io", "output", 1);
         TraceWrite(state, "os", "remove", 1);
         TraceWrite(state, "os", "rename", 2);
     }
@@ -901,6 +902,12 @@ namespace Manifold::Lua
         if (error)
             return;
         const std::string file = FileKey(full);
+        const bool moved = std::filesystem::is_directory(full, error);
+        for (const Module& module : m_modules)
+        {
+            if (moved && Inside(FileKey(module.Entry), file))
+                NoteScriptWrite(state, function, WideToUtf8(module.Entry.wstring()));
+        }
         const bool direct = Inside(file, FileKey(m_autorunFolder));
         const std::string target = direct ? file : PathKey(full);
         const std::string folder = direct ? FileKey(m_autorunFolder) : PathKey(m_autorunFolder);
@@ -922,7 +929,7 @@ namespace Manifold::Lua
         const Module* writer = ModuleOfSource(source);
         Module* owner = nullptr;
         const bool code = EqualsNoCase(WideToUtf8(full.extension().wstring()), ".lua");
-        if (code)
+        if (code || moved)
         {
             for (Module& module : m_modules)
             {
