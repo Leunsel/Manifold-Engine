@@ -138,9 +138,14 @@ namespace Manifold
             return Status::Fail(ErrorCode::WriteFailed, Hex(write->Address) + " (the edit belongs to a process that is no longer open)");
         if (BlockedBy(*write))
             return Status::Fail(ErrorCode::WriteFailed, Hex(write->Address) + " (another edit overlaps these bytes: redo the earlier one or undo the later one first)");
+        // ∑ What is there now, not what the first write found: an earlier edit may have been redone in between.
+        std::vector<std::uint8_t> original(write->Written.size());
+        if (!ReadClean(process, write->Address, original.data(), original.size()))
+            return Status::Fail(ErrorCode::ReadFailed, Hex(write->Address));
         const Status status = Put(process, write->Address, write->Written);
         if (status)
         {
+            write->Original = std::move(original);
             write->Undone = false;
             ++m_revision;
         }

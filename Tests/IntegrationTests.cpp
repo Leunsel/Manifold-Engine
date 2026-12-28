@@ -895,6 +895,21 @@ namespace Manifold::Tests
             history.Clear(generation);
             CHECK(history.Entries().empty() && !history.Find(*last));
 
+            // two edits of the same byte, both undone and redone: undoing the later one leaves the earlier one in place
+            WriteHistory redone;
+            const std::uint8_t one = 1;
+            const std::uint8_t two = 2;
+            CHECK(redone.Write(process, generation, at + 0x60, std::span<const std::uint8_t>(&one, 1), "Hex typing").Ok());
+            const int firstEdit = redone.LastId();
+            CHECK(redone.Undo(process, generation, firstEdit).Ok());
+            CHECK(redone.Write(process, generation, at + 0x60, std::span<const std::uint8_t>(&two, 1), "Hex typing").Ok());
+            const int secondEdit = redone.LastId();
+            CHECK(redone.Undo(process, generation, secondEdit).Ok());
+            CHECK(redone.Redo(process, generation, firstEdit).Ok() && redone.Redo(process, generation, secondEdit).Ok() && redone.Undo(process, generation, secondEdit).Ok());
+            std::uint8_t left = 0xFF;
+            CHECK(process.ReadExact(at + 0x60, &left, 1) && !redone.Find(firstEdit)->Undone);
+            CHECK_MSG(left == 1, "the redone edit was undone, the earlier edit wrote 01 and still counts as applied: " + Hex(left, 2));
+
             WriteHistory order;
             const std::uint64_t spot = at + 0x40;
             const std::uint8_t nops[2] = { 0x90, 0x90 };
