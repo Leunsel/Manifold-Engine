@@ -188,6 +188,7 @@ namespace Manifold::UI
         std::set<std::string> m_childLookups;
         bool m_renameOpen = false;
         std::string m_renameText;
+        std::uint64_t m_renameTable = 0;
         std::string m_editPath;
         std::string m_editText;
         std::set<std::string> m_selected;

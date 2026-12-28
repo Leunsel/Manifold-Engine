@@ -1018,6 +1018,7 @@ namespace Manifold::UI
         {
             ImGui::OpenPopup("##renamestructure");
             m_renameOpen = false;
+            m_renameTable = m_engine.Table().Identity();
         }
         if (ImGui::BeginPopup("##renamestructure"))
         {
@@ -1026,7 +1027,7 @@ namespace Manifold::UI
                 ImGui::SetKeyboardFocusHere();
             if (InputText("##rename", m_renameText, ImGuiInputTextFlags_EnterReturnsTrue))
             {
-                if (Table::StructDefinition* current = Current(); current && !m_renameText.empty() && !m_engine.Structures().Find(m_renameText))
+                if (Table::StructDefinition* current = Current(); current && m_engine.Table().Identity() == m_renameTable && !m_renameText.empty() && !m_engine.Structures().Find(m_renameText))
                 {
                     for (const auto& item : m_engine.Structures().Items)
                     {

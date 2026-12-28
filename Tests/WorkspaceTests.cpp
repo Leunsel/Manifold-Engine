@@ -1525,6 +1525,37 @@ namespace Manifold::Tests
                 "the value below the opened next is not the one of the second node at " + Hex(reinterpret_cast<std::uintptr_t>(&nodes[1].Value)) + ": " + AddedText(added));
         }
 
+        // The name typed into Rename is for the structure of the table it was opened for.
+        void DissectRenameAfterDrop()
+        {
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            CHECK(engine.LoadTable(WritePlayer("rename-a.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"a0\"/>"), false).Ok());
+            workspace.OpenStructure(0, "Player");
+            frames.Frames(workspace, 5);
+            frames.Frame([&] {
+                for (ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (candidate->WasActive && !candidate->ParentWindow && std::string(candidate->Name).find("Structure Dissect") != std::string::npos)
+                    {
+                        ImGui::FocusWindow(candidate);
+                        ImGui::ActivateItemByID(ImHashStr(ICON_FA_I_CURSOR, 0, ImHashStr("Rename the Structure", 0, candidate->ID)));
+                    }
+                }
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 3);
+            CHECK_MSG(ShowsWindow("##Popup_"), "Rename the Structure opened nothing");
+            workspace.DropFiles({ WritePlayer("rename-b.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"b0\"/>") }, false);
+            frames.Frames(workspace, 2);
+            CHECK_EQ(PlayerFields(engine), "b0");
+            TypeOver(frames, workspace, "Renamed");
+            CHECK_MSG(PlayerFields(engine) == "b0" && !engine.Table().Dirty(), "Rename, opened for one table, renamed the structure of the table opened meanwhile: " + PlayerFields(engine));
+        }
+
         // The hex view with cells of several bytes marks the cell that holds the selected byte, and Enter edits that cell.
         void HexViewEditsTheMarkedCell()
         {
@@ -2909,6 +2940,7 @@ namespace Manifold::Tests
             DissectChangesTheTable();
             DissectNextOfAClass();
             DissectOpensAPointerToItsOwnStructure();
+            DissectRenameAfterDrop();
             HexViewEditsTheMarkedCell();
             HexViewKeysWithoutASelection();
             HexViewCopiesUpToUnreadableMemory();
