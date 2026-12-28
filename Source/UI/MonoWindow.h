@@ -133,6 +133,7 @@ namespace Manifold::UI
         int m_editInspection = 0;
         int m_editMember = -1;
         std::string m_editText;
+        std::string m_editBefore;
         bool m_editFocus = false;
         int m_callInspection = 0;
         int m_callMember = -1;

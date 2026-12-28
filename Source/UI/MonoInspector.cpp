@@ -27,6 +27,14 @@ namespace Manifold::UI
             return std::string(dot == std::string_view::npos ? name : name.substr(dot + 1));
         }
 
+        // A write takes the quotes off a text and the word null for a null reference. A text that had them before the edit keeps them.
+        std::string Written(const std::string& text, const std::string& before)
+        {
+            const auto quoted = [](const std::string& part) { return part.size() >= 2 && part.front() == '"' && part.back() == '"'; };
+            const bool keep = Trim(text) == "null" ? text == before : quoted(text) && quoted(before);
+            return keep ? "\"" + text + "\"" : text;
+        }
+
         // The text to start editing from: no quotes around a string, the name
         // of an enum value without its number.
         std::string EditText(const Target::MonoShown& shown, const Target::MonoTypeInfo& type)
@@ -586,7 +594,7 @@ namespace Manifold::UI
             const bool submitted = InputText("##edit", m_editText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
             if (submitted)
             {
-                unity.SetMember(inspection.Id, member, m_editText);
+                unity.SetMember(inspection.Id, member, info.Type.Code == Target::MonoTypeCode::String ? Written(m_editText, m_editBefore) : m_editText);
                 m_editMember = -1;
             }
             else if (ImGui::IsItemDeactivated())
@@ -641,6 +649,7 @@ namespace Manifold::UI
             m_editInspection = inspection.Id;
             m_editMember = member;
             m_editText = editText();
+            m_editBefore = shown.Null ? std::string() : m_editText;
             m_editFocus = true;
         }
         if (editable)
@@ -654,6 +663,7 @@ namespace Manifold::UI
                 m_editInspection = inspection.Id;
                 m_editMember = member;
                 m_editText = editText();
+                m_editBefore = shown.Null ? std::string() : m_editText;
                 m_editFocus = true;
             }
             if (info.Kind == Target::MonoMemberKind::Field && !info.Literal && (info.Static || inspection.Object))

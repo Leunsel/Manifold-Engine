@@ -1987,18 +1987,21 @@ namespace Manifold::Tests
         struct PropertiesTag {};
         struct TreeTag {};
         struct OpenStaticsTag {};
+        struct EditMemberTag {};
         constexpr auto Private(OpenObjectTag);
         constexpr auto Private(FilterTag);
         constexpr auto Private(FieldsTag);
         constexpr auto Private(PropertiesTag);
         constexpr auto Private(TreeTag);
         constexpr auto Private(OpenStaticsTag);
+        constexpr auto Private(EditMemberTag);
         template struct Reach<OpenObjectTag, &UI::MonoWindow::OpenObject>;
         template struct Reach<FilterTag, &UI::MonoWindow::m_memberFilter>;
         template struct Reach<FieldsTag, &UI::MonoWindow::m_showFields>;
         template struct Reach<PropertiesTag, &UI::MonoWindow::m_showProperties>;
         template struct Reach<TreeTag, &Target::UnityExplorer::m_tree>;
         template struct Reach<OpenStaticsTag, &UI::MonoWindow::OpenStatics>;
+        template struct Reach<EditMemberTag, &UI::MonoWindow::m_editMember>;
 
         // The test target as a Unity game, opened with its classes read, and the Mono window over it.
         struct UnityGame
@@ -2162,45 +2165,94 @@ namespace Manifold::Tests
             game.Open(health, false);
             (*game.Window).*Private(FilterTag{}) = "label";
             ImGuiIO& io = ImGui::GetIO();
-            const auto edit = [&](const std::string& before, const char* what, bool refused = false)
+            const auto key = [&](ImGuiKey pressed)
                 {
-                    settle([&] { unity.SetMember(id, label, before); });
+                    for (const bool down : { true, false })
+                    {
+                        io.AddKeyEvent(pressed, down);
+                        game.Frames.Frame([&] { game.Window->Draw(); });
+                    }
+                };
+            // Opens the edit box with a double-click or the menu, does what is asked and presses Enter.
+            const auto enter = [&](const std::function<void()>& act, bool opens = true, bool menu = false)
+                {
+                    settle([] {}); // far enough from the last click to be no part of it
+                    game.Draw([&] { unity.Refresh(id + 1, true); }); // the window's own inspection of it
+                    if (!game.PointAtValue())
+                        return;
+                    const auto click = [&](ImGuiMouseButton button, std::initializer_list<bool> states)
+                        {
+                            for (const bool down : states)
+                            {
+                                io.AddMouseButtonEvent(button, down);
+                                game.Frames.Frame([&] { ImGui::SetNextWindowSize(ImVec2(1500.0f, 950.0f)); game.Window->Draw(); });
+                            }
+                        };
+                    if (menu)
+                    {
+                        click(ImGuiMouseButton_Right, { false, true, false, false });
+                        const ImVector<ImGuiPopupData>& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+                        CHECK_MSG(popups.Size == 1 && popups[0].Window, "no menu on the value");
+                        if (popups.Size != 1 || !popups[0].Window)
+                            return;
+                        // "Change..." is the second item
+                        io.AddMousePosEvent(popups[0].Window->Pos.x + 40.0f, popups[0].Window->DC.CursorStartPos.y + ImGui::GetTextLineHeightWithSpacing() * 1.5f);
+                        click(ImGuiMouseButton_Left, { false, true, false });
+                    }
+                    else
+                        click(ImGuiMouseButton_Left, { false, true, false, true, false });
+                    game.Draw();
+                    CHECK_MSG(((*game.Window).*Private(EditMemberTag{}) >= 0) == opens, opens ? "the edit box did not open" : "a text that is not whole can be edited");
+                    act();
+                    game.Draw();
+                    key(ImGuiKey_Enter);
+                    game.Settle();
+                    game.Draw();
+                };
+            // Types '!' behind the text, or only opens the edit box and presses Enter.
+            const auto edit = [&](const std::string& before, const char* what, bool refused = false, bool type = true)
+                {
+                    settle([&] { unity.SetMember(id, label, "\"" + before + "\""); });
                     const std::wstring wide = Utf8ToWide(before);
                     const std::int32_t length = static_cast<std::int32_t>(wide.size());
                     const std::uint64_t text = game.App.Process()->ReadPointer(field).value_or(0);
                     CHECK(game.App.Process()->Write(text + 0x10, &length, sizeof(length)).Ok() && game.App.Process()->Write(text + 0x14, wide.data(), wide.size() * 2).Ok());
                     CHECK_MSG(inGame() == before, std::string(what) + ": the text did not get into the game: " + unity.State().Error);
-                    game.Draw([&] { unity.Refresh(id + 1, true); }); // the window's own inspection of it
-                    if (!game.PointAtValue())
-                        return;
-                    for (const bool down : { false, true, false, true, false })
-                    {
-                        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
-                        game.Frames.Frame([&] { ImGui::SetNextWindowSize(ImVec2(1500.0f, 950.0f)); game.Window->Draw(); });
-                    }
-                    game.Draw();
-                    const auto key = [&](ImGuiKey pressed)
+                    enter([&]
                         {
-                            for (const bool down : { true, false })
+                            if (type)
                             {
-                                io.AddKeyEvent(pressed, down);
-                                game.Frames.Frame([&] { game.Window->Draw(); });
+                                key(ImGuiKey_End);
+                                io.AddInputCharacter('!');
                             }
-                        };
-                    key(ImGuiKey_End);
-                    io.AddInputCharacter('!');
-                    game.Draw();
-                    key(ImGuiKey_Enter);
-                    game.Settle();
-                    game.Draw();
+                        }, !refused);
                     const std::string after = inGame();
-                    CHECK_MSG(after == before + (refused ? "" : "!"), std::string(what) + ": '!' behind a text of " + std::to_string(before.size()) + " characters left " +
+                    CHECK_MSG(type || after == before, std::string(what) + ": Enter without a change turned |" + before + "| into |" + after + "|");
+                    CHECK_MSG(!type || after == before + (refused ? "" : "!"), std::string(what) + ": '!' behind a text of " + std::to_string(before.size()) + " characters left " +
                         std::to_string(after.size()) + " in the game, ending in " + after.substr(after.size() - std::min<std::size_t>(after.size(), 8)));
                 };
             (*game.Window).*Private(PropertiesTag{}) = false;
             edit("A short text", "a field");
             edit("A" + std::string(300, 'x') + "END", "a field");
             edit("A line\nand " + std::string(5000, 'x') + "END", "a field");
+            for (const char* text : { "\"said\"", "null", " null ", "\"\"", "\"", "plain" })
+            {
+                edit(text, "a field", false, false);
+                edit(text, "a field");
+            }
+            settle([&] { unity.SetMember(id, label, "\"\"said\"\""); });
+            enter([&] { key(ImGuiKey_End); key(ImGuiKey_LeftArrow); io.AddInputCharacter('!'); });
+            CHECK_MSG(inGame() == "\"said!\"", "'!' in front of the closing quote left |" + inGame() + "|");
+            const auto reference = [&] { return game.App.Process()->ReadPointer(field).value_or(1); };
+            enter([&] { io.AddInputCharactersUTF8("null"); });
+            CHECK_MSG(reference() == 0, "null typed over a text is not a null reference: |" + inGame() + "|");
+            for (const bool menu : { false, true })
+                enter([] {}, true, menu);
+            CHECK_MSG(reference() == 0, "Enter without a change made a text of a null reference: |" + inGame() + "|");
+            // behind another edit, so that nothing kept from that one fits this text
+            settle([&] { unity.SetMember(id, label, "\"\"said\"\""); });
+            enter([] {}, true, true);
+            CHECK_MSG(inGame() == "\"said\"", "\"Change...\" and Enter left |" + inGame() + "|");
             (*game.Window).*Private(FieldsTag{}) = false;
             (*game.Window).*Private(PropertiesTag{}) = true;
             edit("A short text", "a property");
@@ -2211,6 +2263,11 @@ namespace Manifold::Tests
             edit(dots + "...", "a property");
             // the target hands out 1,024 characters of a getter's text, so there is no whole text to start from
             edit("A" + std::string(1500, 'x') + "END", "a property", true);
+            for (const char* text : { "\"said\"", "null", " null ", "\"\"", "\"", "plain" })
+            {
+                edit(text, "a property", false, false);
+                edit(text, "a property");
+            }
         }
 
         // What a paused game does not answer fails once and then waits for the user, instead of failing again on every frame.
