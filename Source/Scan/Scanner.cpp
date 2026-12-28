@@ -64,6 +64,14 @@ namespace Manifold::Scan
             std::uint64_t ReadEnd = 0;
         };
 
+        // ∑ A value or pattern may run on into the next region if that is searched too: regions are split where the protection changes,
+        //   not where the data does.
+        void ReadInto(const Target::RegionInfo& region, std::uint64_t valueSize, std::vector<WorkChunk>& chunks)
+        {
+            for (auto chunk = chunks.rbegin(); chunk != chunks.rend() && chunk->ReadEnd == region.Base; ++chunk)
+                chunk->ReadEnd = std::min(chunk->Base + chunk->Size + valueSize - 1, region.End());
+        }
+
         bool PassesFilter(const Target::RegionInfo& region, const ScanOptions& options)
         {
             if (!region.Readable())
@@ -1507,6 +1515,7 @@ namespace Manifold::Scan
                 const std::uint64_t regionEnd = std::min(region.End(), stop);
                 if (regionEnd <= regionStart)
                     continue;
+                ReadInto(region, static_cast<std::uint64_t>(valueSize), chunks);
                 for (std::uint64_t at = regionStart; at < regionEnd; at += kChunkBytes)
                 {
                     WorkChunk chunk;
@@ -2278,6 +2287,7 @@ namespace Manifold::Scan
                 continue;
             const std::uint64_t regionStart = std::max(region.Base, start);
             const std::uint64_t regionEnd = std::min(region.End(), stop);
+            ReadInto(region, size, chunks);
             for (std::uint64_t at = regionStart; at < regionEnd; at += kChunkBytes)
             {
                 WorkChunk chunk;

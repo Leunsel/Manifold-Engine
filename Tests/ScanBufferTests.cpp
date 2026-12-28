@@ -659,6 +659,63 @@ namespace Manifold::Tests
             }
         }
 
+        // A value or pattern that runs from one region into the next is found, also when the two differ in protection.
+        void AcrossRegions(const std::shared_ptr<Target::Process>& process)
+        {
+            Pages pages;
+            CHECK(pages.Data != nullptr);
+            if (!pages.Data)
+                return;
+            const std::size_t at = Pages::kPage - 4;
+            for (std::size_t i = 0; i < Pages::kPage + 8; ++i)
+                pages.Data[at + i] = static_cast<std::uint8_t>(i < 8 ? i + 1 : 20 + i % 200);
+            const std::string wide(reinterpret_cast<const char*>(pages.Data + at), Pages::kPage + 8);
+            Pattern pattern;
+            pattern.Bytes.assign(pages.Data + at, pages.Data + at + 8);
+            pattern.Mask.assign(8, 0xFF);
+            for (const DWORD protect : { DWORD(PAGE_READWRITE), DWORD(PAGE_EXECUTE_READWRITE), DWORD(PAGE_READONLY) })
+            {
+                CHECK(pages.Middle(protect));
+                const std::vector<std::uint64_t> hits = FindPattern(*process, pattern, pages.At(0), pages.At(3 * Pages::kPage), PatternFilter{}, 0);
+                CHECK_MSG(hits.size() == 1 && hits.front() == pages.At(at), Format("pattern into a page of protection %02lX: %zu hits", protect, hits.size()));
+                ScanOptions options;
+                options.Writable = Tristate::Any;
+                options.Start = pages.At(0);
+                options.Stop = pages.At(3 * Pages::kPage);
+                options.Type = ValueType::EightBytes;
+                options.Hex = true;
+                options.Value = "0807060504030201";
+                Scanner scanner;
+                ScanRecord record;
+                const bool first = scanner.Start(process, options, true) && Wait(scanner);
+                CHECK_MSG(first && scanner.Count() == 1 && scanner.Record(0, record) && record.Address == pages.At(at),
+                    Format("8 bytes into a page of protection %02lX: %llu results", protect, static_cast<unsigned long long>(scanner.Count())));
+                CHECK_MSG(first && NextCount(process, scanner, options, Compare::Unchanged) == 1, Format("8 bytes into a page of protection %02lX: lost by the next scan", protect));
+                options.Mode = Compare::Unknown;
+                Scanner unknown;
+                const bool snapshot = unknown.Start(process, options, true) && Wait(unknown);
+                CHECK_MSG(snapshot && NextCount(process, unknown, options, Compare::Exact) == 1, Format("8 bytes into a page of protection %02lX: not found after an unknown value", protect));
+                // over three regions
+                options.Mode = Compare::Exact;
+                options.Type = ValueType::String;
+                options.Hex = false;
+                options.Value = wide;
+                CHECK_MSG(scanner.Start(process, options, true) && Wait(scanner) && scanner.Count() == 1,
+                    Format("%zu bytes over a page of protection %02lX: %llu results", wide.size(), protect, static_cast<unsigned long long>(scanner.Count())));
+            }
+            // a page the filter leaves out ends the read
+            CHECK(pages.Middle(PAGE_READONLY));
+            ScanOptions options;
+            options.Start = pages.At(0);
+            options.Stop = pages.At(3 * Pages::kPage);
+            options.Type = ValueType::EightBytes;
+            options.Hex = true;
+            options.Value = "0807060504030201";
+            Scanner scanner;
+            CHECK_MSG(scanner.Start(process, options, true) && Wait(scanner) && scanner.Count() == 0, Format("8 bytes into a page that is not scanned: %llu results", static_cast<unsigned long long>(scanner.Count())));
+            CHECK(pages.Middle(PAGE_READWRITE));
+        }
+
         int RunScanBufferTests()
         {
             const int before = Totals().Failures;
@@ -677,6 +734,7 @@ namespace Manifold::Tests
             MiddlePageFailsAfterListing(process);
             NextScanOfOtherLength(process);
             TruncatedFindsRoundedFloats(process);
+            AcrossRegions(process);
             return Totals().Failures - before;
         }
     }
