@@ -221,10 +221,11 @@ namespace Manifold::Table
             if (oldSiblings[i].get() == &record)
                 oldIndex = static_cast<int>(i);
         }
+        const bool sameParent = record.Parent == newParent;
         std::unique_ptr<MemoryRecord> taken = Take(record);
         if (!taken)
             return false;
-        if (record.Parent == newParent && oldIndex >= 0 && index > oldIndex)
+        if (sameParent && oldIndex >= 0 && index > oldIndex)
             --index;
         taken->Parent = newParent;
         auto& siblings = newParent ? newParent->Children : m_roots;

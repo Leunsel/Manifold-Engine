@@ -1089,6 +1089,38 @@ data:
         }
     }
 
+    // A record dropped before or after another one, with the call the address list makes, lands right there.
+    void RecordDrops()
+    {
+        int wrong = 0;
+        std::string example;
+        for (int from = 0; from < 7; ++from)
+        {
+            for (int to = 0; to < 7; ++to)
+            {
+                for (const int after : { 0, 1 })
+                {
+                    Table::AddressList list;
+                    Table::MemoryRecord& one = list.AddGroup("One");
+                    Table::MemoryRecord& two = list.AddGroup("Two");
+                    std::vector<Table::MemoryRecord*> records = { &one, &two };
+                    for (Table::MemoryRecord* parent : { &one, &one, &one, &two, static_cast<Table::MemoryRecord*>(nullptr) })
+                        records.push_back(&list.AddValue("Value " + std::to_string(records.size()), "1000", Scan::ValueType::FourBytes, parent));
+                    Table::MemoryRecord& moved = *records[static_cast<std::size_t>(from)];
+                    Table::MemoryRecord& anchor = *records[static_cast<std::size_t>(to)];
+                    if (from == to || anchor.IsDescendantOf(&moved))
+                        continue;
+                    CHECK(list.Move(moved, anchor.Parent, list.IndexOf(anchor) + after));
+                    if (moved.Parent == anchor.Parent && list.IndexOf(moved) == list.IndexOf(anchor) + (after ? 1 : -1))
+                        continue;
+                    if (++wrong == 1)
+                        example = moved.Description + (after ? " after " : " before ") + anchor.Description;
+                }
+            }
+        }
+        CHECK_MSG(wrong == 0, std::to_string(wrong) + " drops land at the wrong place, the first one: " + example);
+    }
+
     void RecordIndex()
     {
         Table::AddressList list;
@@ -2669,6 +2701,7 @@ hostileRan = true
         SoundDecoding();
         FolderMigration();
         RecordIndex();
+        RecordDrops();
         ProfilerZones();
         HostileXml();
         HighRecordIds();
