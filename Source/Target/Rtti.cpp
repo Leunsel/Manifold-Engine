@@ -39,7 +39,7 @@ namespace Manifold::Target
         ReloadImages();
     }
 
-    void RttiRuntime::ReloadImages()
+    void RttiRuntime::ReloadImages(bool keepMisses)
     {
         m_process->RefreshModules();
         auto list = std::make_shared<std::vector<Image>>();
@@ -84,11 +84,13 @@ namespace Manifold::Target
             m_classes.clear();
             m_symbols.clear();
         }
+        // A name that is not there costs a search of every module: only looking for one does not make it look again.
+        if (changed || !keepMisses || list->size() != m_images->size())
+            m_misses.clear();
+        m_tables.clear();
         m_images = std::move(list);
         m_main = std::move(main);
         m_imagesAt = ::GetTickCount64();
-        m_tables.clear();
-        m_misses.clear();
     }
 
     RttiRuntime::ImageList RttiRuntime::Images() const
@@ -363,8 +365,11 @@ namespace Manifold::Target
                 return found->second;
         }
         RttiClassPtr type;
-        if (table % static_cast<std::uint64_t>(m_pointer) == 0 && ImageOf(table, quick))
+        if (table % static_cast<std::uint64_t>(m_pointer) == 0)
         {
+            // ∑ Not remembered: the module that holds it can be loaded later.
+            if (!ImageOf(table, quick))
+                return nullptr;
             const auto locator = ReadPointer(table - static_cast<std::uint64_t>(m_pointer));
             if (locator && InImage(*locator))
                 type = Locator(*locator);
@@ -550,6 +555,9 @@ namespace Manifold::Target
         const std::string name(text);
         if (name.empty())
             return nullptr;
+        // ∑ A class that is not known yet can be in a module loaded since the list was read.
+        if (const std::lock_guard lock(m_lock); !m_classes.contains(name) && ::GetTickCount64() - m_imagesAt >= kImageReloadMs)
+            ReloadImages(true);
         std::vector<std::string> candidates;
         std::uint64_t knownDescriptor = 0;
         std::vector<Image> images;

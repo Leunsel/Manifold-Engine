@@ -99,7 +99,7 @@ namespace Manifold::Target
 
         const std::shared_ptr<Process>& ProcessHandle() const { return m_process; }
         int PointerSize() const { return m_pointer; }
-        void ReloadImages();
+        void ReloadImages(bool keepMisses = false);
 
         RttiClassPtr Locator(std::uint64_t address);
         RttiClassPtr TableClass(std::uint64_t table, bool quick = false);

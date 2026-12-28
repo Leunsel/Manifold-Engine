@@ -644,6 +644,45 @@ namespace Manifold::Tests
             }
         };
 
+        // A module that is loaded after the first look at RTTI (TestTarget.exe as an image of this process).
+        void LateModule(Engine& engine, const std::filesystem::path& targetPath)
+        {
+            RttiRuntime byAddress(engine.Process());
+            RttiRuntime byName(engine.Process());
+            CHECK(!byName.FindClass("CoverSquare"));
+            const HMODULE mapped = ::LoadLibraryExW(targetPath.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+            CHECK(mapped != nullptr);
+            if (!mapped)
+                return;
+            RttiRuntime fresh(engine.Process());
+            const auto known = fresh.Primary("CoverSquare");
+            CHECK(known.has_value());
+            const std::uint64_t table = known ? known->first : 0;
+            CHECK(!byAddress.TableClass(table));
+            ::Sleep(2100);
+            const auto type = byAddress.TableClass(table);
+            CHECK_MSG(type && type->Name == "CoverSquare", "a class looked at right after its module was loaded stays unknown");
+            CHECK_MSG(byName.FindClass("CoverSquare"), "a class looked for before its module was loaded is not found by name");
+            // A vtable that is filled in after the first look, as in a packed program, while no module comes or goes.
+            auto* slot = reinterpret_cast<std::uint64_t*>(table - 8);
+            DWORD old = 0;
+            CHECK(table && ::VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old));
+            if (old)
+            {
+                const std::uint64_t locator = std::exchange(*slot, 0);
+                RttiRuntime early(engine.Process());
+                CHECK(!early.TableClass(table) && !early.FindClass("CoverSquare"));
+                *slot = locator;
+                ::VirtualProtect(slot, sizeof(*slot), old, &old);
+                ::Sleep(2100);
+                CHECK(!early.TableClass(0x10000));  // an address in no module: the list is read again
+                CHECK_MSG(early.FindClass("CoverSquare"), "a class whose vtable was filled in after the first look is not found by name");
+                CHECK_MSG(early.TableClass(table), "a class whose vtable was filled in after the first look stays unknown");
+            }
+            ::FreeLibrary(mapped);
+            engine.Process()->RefreshModules();
+        }
+
         void All(Engine& engine, Settings& settings, const Fake& fake, const char* label)
         {
             Synthetic(engine, fake, label);
@@ -707,6 +746,7 @@ namespace Manifold::Tests
                 FakeRtti::Builder builder;
                 CHECK(builder.Build());
                 All(engine, settings, Widen(builder.Fake), "own process");
+                LateModule(engine, target.parent_path() / L"TestTarget.exe");
                 engine.CloseProcess();
                 WithoutProcess(engine);
             }
