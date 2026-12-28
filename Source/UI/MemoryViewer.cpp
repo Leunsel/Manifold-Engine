@@ -2919,10 +2919,14 @@ namespace Manifold::UI
             if (ImGui::MenuItem("16 Bytes as a C Array"))
             {
                 std::uint8_t bytes[16]{};
-                if (m_engine.Process()->ReadExact(address, bytes, sizeof(bytes)))
+                std::size_t count = sizeof(bytes);
+                // ∑ As HexCopy does: shortly before unreadable memory, the bytes that are left of the page.
+                if (!m_engine.Process()->ReadExact(address, bytes, count))
+                    count = std::min<std::size_t>(count, 0x1000 - static_cast<std::size_t>(address & 0xFFF));
+                if (m_engine.Process()->ReadExact(address, bytes, count))
                 {
                     std::string array = "{ ";
-                    for (std::size_t i = 0; i < sizeof(bytes); ++i)
+                    for (std::size_t i = 0; i < count; ++i)
                         array += (i ? ", 0x" : "0x") + Hex(bytes[i], 2);
                     ImGui::SetClipboardText((array + " }").c_str());
                 }

@@ -1633,6 +1633,25 @@ namespace Manifold::Tests
                 const std::string last = copied(end - 3);
                 CHECK_MSG(last == "1D 1E 1F", "Ctrl+C on the third byte before unreadable memory copied " + last);
                 CHECK_EQ(copied(end), "nothing");
+                const auto array = [&](std::uint64_t address) {
+                    clipboard = "nothing";
+                    workspace.OpenMemoryViewer(address, true);
+                    frames.Frames(workspace, 5);
+                    frames.Frame([&] {
+                        ImGuiWindow* hex = ImGui::FindWindowByName(InnerWindow("##hexarea").c_str());
+                        ImGui::FocusWindow(hex);
+                        ImGui::OpenPopupEx(ImHashStr("##hexmenu", 0, hex->ID));
+                        workspace.Draw();
+                    });
+                    frames.Frames(workspace, 2);
+                    CHECK(frames.Activate(workspace, "##Popup_", ICON_FA_COPY "  Copy"));
+                    CHECK(frames.Activate(workspace, "##Menu_", "16 Bytes as a C Array"));
+                    return clipboard;
+                };
+                CHECK_EQ(array(end - 16), "{ 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }");
+                const std::string lastArray = array(end - 3);
+                CHECK_MSG(lastArray == "{ 0x1D, 0x1E, 0x1F }", "16 Bytes as a C Array on the third byte before unreadable memory copied " + lastArray);
+                CHECK_EQ(array(end), "nothing");
             }
             ImGui::GetPlatformIO().Platform_SetClipboardTextFn = nullptr;
             ::VirtualFree(memory, 0, MEM_RELEASE);
