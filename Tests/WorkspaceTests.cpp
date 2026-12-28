@@ -1318,6 +1318,146 @@ namespace Manifold::Tests
             }
         }
 
+        struct DissectNode
+        {
+            virtual ~DissectNode() = default;
+            DissectNode* Next = nullptr;
+            std::int32_t Value = 7;
+        };
+
+        // The fields of a new structure come in after its name. Saved in between, the table on disk has none of them, so it must count as changed.
+        void DissectFillsAfterASave()
+        {
+            static DissectNode node;
+            Settings settings;
+            settings.StructureRtti = true;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            const auto finish = [&] {
+                for (int i = 0; i < 300 && (i < 2 || engine.Work().Busy()); ++i)
+                {
+                    ::Sleep(i < 2 ? 0 : 10);
+                    engine.Tick();
+                    frames.Frames(workspace, 1);
+                }
+                frames.Frames(workspace, 2);
+            };
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&node), {});
+            finish();
+            CHECK(frames.Activate(workspace, "##Popup_", "Create"));
+            CHECK(engine.Structures().Items.size() == 1);
+            if (engine.Structures().Items.size() != 1)
+                return;
+            const std::size_t saved = engine.Structures().Items[0]->Fields.size();
+            CHECK(engine.SaveTable(TestFolder() / "fill-after-save.CT", true).Ok());
+            finish();
+            const std::size_t now = engine.Structures().Items[0]->Fields.size();
+            CHECK_MSG(now == saved || engine.Table().Dirty(), "the file has " + std::to_string(saved) + " fields of the structure, the table " + std::to_string(now) + ", and it counts as saved");
+            engine.NewTable();
+        }
+
+        // A pointer opened in one table asks for the class of its target in the background: the answer leaves the next table alone.
+        void DissectLookupAfterTableReplaced()
+        {
+            alignas(16) static std::uint8_t block[0x200] = {};
+            static std::uintptr_t pointer = 0;
+            pointer = reinterpret_cast<std::uintptr_t>(&block[0]);
+            Settings settings;
+            settings.StructureRtti = true;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            const auto finish = [&] {
+                for (int i = 0; i < 300 && (i < 2 || engine.Work().Busy()); ++i)
+                {
+                    ::Sleep(i < 2 ? 0 : 10);
+                    engine.Tick();
+                    frames.Frames(workspace, 1);
+                }
+                frames.Frames(workspace, 2);
+            };
+            const std::filesystem::path path = WritePlayer("lookup-after-open.CT", "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\"/>");
+            CHECK(engine.LoadTable(path, false).Ok());
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&pointer), "Player");
+            frames.Frames(workspace, 5);
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_RightArrow, "Structure Dissect");
+            CHECK(engine.LoadTable(path, false).Ok());
+            finish();
+            CHECK_MSG(engine.Structures().Items.size() == 1 && !engine.Table().Dirty(), "a pointer opened in the table before left the one just opened with " +
+                std::to_string(engine.Structures().Items.size()) + " structures instead of 1, " + (engine.Table().Dirty() ? "changed" : "not changed"));
+            engine.NewTable();
+        }
+
+        // What Structure Dissect does to the structures is a change of the table, so quitting asks to save it.
+        void DissectChangesTheTable()
+        {
+            for (const bool all : { false, true })
+            {
+                for (const bool menu : { false, true })
+                {
+                    Settings settings;
+                    Engine engine(settings);
+                    UiFrames frames;
+                    FakeShell shell;
+                    Workspace workspace(engine, shell);
+                    CHECK(engine.LoadTable(WritePlayer("delete-structure.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"a0\"/>"), false).Ok());
+                    workspace.OpenStructure(0, "Player");
+                    frames.Frames(workspace, 5);
+                    AskToDeleteStructures(frames, workspace, all, menu);
+                    CHECK(!engine.Table().Dirty());
+                    frames.Key(workspace, ImGuiKey_Enter);
+                    frames.Frames(workspace, 2);
+                    CHECK(engine.Structures().Items.empty());
+                    CHECK_MSG(engine.Table().Dirty(), std::string("the table counts as saved after ") + (all ? "Delete All Structures" : "Delete the Structure") + (menu ? " in the menu" : " in the toolbar"));
+                }
+            }
+            // a pointer without a child structure is opened: one is guessed, at once or after the lookup of the class
+            alignas(16) static std::uint8_t block[0x200] = {};
+            static std::uintptr_t pointer = 0;
+            pointer = reinterpret_cast<std::uintptr_t>(&block[0]);
+            for (const bool rtti : { false, true })
+            {
+                Settings settings;
+                settings.StructureRtti = rtti;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                CHECK(engine.LoadTable(WritePlayer("guess-child.CT", "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"weapon\"/>"), false).Ok());
+                workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&pointer), "Player");
+                frames.Frames(workspace, 5);
+                frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+                CHECK(!engine.Table().Dirty());
+                const auto finish = [&] {
+                    for (int i = 0; i < 300 && (i < 2 || engine.Work().Busy()); ++i)
+                    {
+                        ::Sleep(i < 2 ? 0 : 10);
+                        engine.Tick();
+                        frames.Frames(workspace, 1);
+                    }
+                };
+                frames.Key(workspace, ImGuiKey_RightArrow, "Structure Dissect");
+                finish();
+                CHECK_EQ(engine.Structures().Items.size(), std::size_t{ 2 });
+                CHECK_MSG(engine.Table().Dirty(), std::string("the table counts as saved after a child structure was guessed for an opened pointer, ") + (rtti ? "with" : "without") + " RTTI");
+                engine.Table().SetClean();
+                frames.Press(workspace, InnerWindow("Structure Dissect"), ImGuiKey_N, ImGuiMod_Ctrl);
+                frames.Frames(workspace, 2);
+                CHECK(frames.Activate(workspace, "##Popup_", "Create"));
+                finish();
+                CHECK_EQ(engine.Structures().Items.size(), std::size_t{ 3 });
+                CHECK_MSG(engine.Table().Dirty(), std::string("the table counts as saved after a new structure was defined, ") + (rtti ? "with" : "without") + " RTTI");
+                engine.NewTable();
+            }
+        }
+
         // The hex view with cells of several bytes marks the cell that holds the selected byte, and Enter edits that cell.
         void HexViewEditsTheMarkedCell()
         {
@@ -2635,6 +2775,9 @@ namespace Manifold::Tests
             DissectDeletesTheSelectedFields();
             DissectUndoAfterTableReplaced();
             DeleteStructuresAfterDrop();
+            DissectFillsAfterASave();
+            DissectLookupAfterTableReplaced();
+            DissectChangesTheTable();
             HexViewEditsTheMarkedCell();
             HoneypotEdits();
             QuitResumesPausedProcess(target);

@@ -468,9 +468,11 @@ namespace Manifold::UI
         const std::string fieldName = field.Name;
         const int offset = field.Offset;
         const std::uint64_t base = ChildBase(field, target);
-        LookupName(target, false, [this, parentName, fieldName, offset, target, base, path](std::optional<Lua::StructureLookup> found)
+        LookupName(target, false, [this, parentName, fieldName, offset, target, base, path, table = m_engine.Table().Identity()](std::optional<Lua::StructureLookup> found)
             {
                 m_childLookups.erase(path);
+                if (m_engine.Table().Identity() != table)
+                    return;
                 Table::StructureStore& store = m_engine.Structures();
                 Table::StructDefinition* owner = store.Find(parentName);
                 if (!owner)
@@ -496,6 +498,7 @@ namespace Manifold::UI
                 }
                 owner->Fields[index].ChildStructure = child;
                 ++store.Generation;
+                m_engine.Table().Touch();
             });
     }
 
@@ -550,6 +553,7 @@ namespace Manifold::UI
         for (int suffix = 2; store.Find(unique); ++suffix)
             unique = name + " " + std::to_string(suffix);
         Table::StructDefinition& definition = store.Add(unique);
+        m_engine.Table().Touch();
         if (!m_engine.HasProcess())
             return definition;
         const bool mono = address && m_engine.MonoPresent();
@@ -588,6 +592,7 @@ namespace Manifold::UI
                     Table::GuessFields(*engine.Process(), *live, address, 0, size);
                 }
                 ++engine.Structures().Generation;
+                engine.Table().Touch();
             };
         auto scripts = [&engine, definition, address, finish]()
             {
@@ -1221,6 +1226,7 @@ namespace Manifold::UI
                             m_engine.Structures().Remove(*target);
                         if (m_structure == name)
                             m_structure.clear();
+                        m_engine.Table().Touch();
                     }, "Delete");
             }
             if (DangerMenuItem(ICON_FA_BROOM "  Delete All Structures", nullptr, !m_engine.Structures().Items.empty()))
@@ -1233,6 +1239,7 @@ namespace Manifold::UI
                         m_engine.Structures().Clear();
                         m_structure.clear();
                         m_expanded.clear();
+                        m_engine.Table().Touch();
                     }, "Delete all");
             }
             ImGui::EndMenu();
@@ -1530,6 +1537,7 @@ namespace Manifold::UI
                         m_engine.Structures().Remove(*target);
                     if (m_structure == name)
                         m_structure.clear();
+                    m_engine.Table().Touch();
                 }, "Delete");
         }
         ImGui::EndDisabled();
@@ -1545,6 +1553,7 @@ namespace Manifold::UI
                     m_engine.Structures().Clear();
                     m_structure.clear();
                     m_expanded.clear();
+                    m_engine.Table().Touch();
                 }, "Delete all");
         }
         ImGui::EndDisabled();
