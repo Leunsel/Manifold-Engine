@@ -144,6 +144,13 @@ namespace Manifold::Tests
                 if memoryrecord_getDescription(mr) ~= "colon" then return "legacy global" end
                 mr.Type = vtSingle
                 if mr.VarType ~= vtSingle then return "type" end
+                registerCustomTypeLua("Records test", 2, function(a, b) return a * 256 + b end, function(v) return v // 256, v % 256 end)
+                mr.CustomTypeName = "Records test"
+                if mr.Type ~= vtCustom then return "custom type" end
+                mr.Type = vtCustom
+                if mr.CustomTypeName ~= "Records test" then return "vtCustom dropped the custom type" end
+                mr.Type = vtDword
+                if mr.Type ~= vtDword or mr.CustomTypeName ~= "" then return "Type = vtDword left " .. mr.Type .. " " .. mr.CustomTypeName end
                 return "ok")LUA");
             LuaCheck(engine, "activation hook", R"LUA(
                 local group = getAddressList().createMemoryRecord()

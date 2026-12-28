@@ -240,6 +240,8 @@ namespace Manifold::Lua
             const bool group = record.Kind == Table::RecordKind::Group;
             if (!group)
                 record.Kind = Table::RecordKind::Value;
+            if (value != 13)
+                record.CustomTypeName.clear();
             switch (value)
             {
             case 0: record.Type = Scan::ValueType::Byte; break;
