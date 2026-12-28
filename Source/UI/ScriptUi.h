@@ -104,6 +104,7 @@ namespace Manifold::UI
         const Lua::ScriptControl* m_hit = nullptr;
         int m_hitPopup = 0;
         int m_hitWheel = 0;
+        bool m_hitDisabled = false;
         std::map<int, ImVec2> m_mins;
         std::set<ImGuiID> m_surfaces;
         ImGuiID m_background = 0;

@@ -3488,6 +3488,60 @@ namespace Manifold::Tests
                 "the menu of a thread static offers an address in the shared storage");
         }
 
+        // A workspace that draws what its scripts make.
+        struct ScriptStage
+        {
+            Settings Options;
+            Engine App{ Options };
+            UiFrames Drawn;
+            FakeShell Host;
+            Workspace Window{ App, Host };
+
+            void Frames(int count)
+            {
+                for (int i = 0; i < count; ++i)
+                {
+                    App.Tick();
+                    Drawn.Frames(Window, 1);
+                }
+            }
+
+            void Run(const std::string& script)
+            {
+                const Status ran = App.Lua().Run(script, "script stage");
+                CHECK_MSG(ran.Ok(), ran.Text);
+                Frames(3);
+            }
+
+            std::string Read(const std::string& expression)
+            {
+                std::string result;
+                CHECK(App.Lua().RunWithResult("return tostring(" + expression + ")", "script stage", result).Ok());
+                return result;
+            }
+
+            // The mouse on a point of a script form, from the corner of its client area.
+            void Point(const std::string& form, float x, float y)
+            {
+                for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (window->Active && !window->ParentWindow && std::string(window->Name).rfind(form + "###scriptform", 0) == 0)
+                        ImGui::GetIO().AddMousePosEvent(window->DC.CursorStartPos.x + x, window->DC.CursorStartPos.y + y);
+                }
+                Frames(2);
+            }
+
+            void Click(const std::string& form, float x, float y, ImGuiMouseButton button = ImGuiMouseButton_Left)
+            {
+                Point(form, x, y);
+                for (const bool down : { true, false })
+                {
+                    ImGui::GetIO().AddMouseButtonEvent(button, down);
+                    Frames(2);
+                }
+            }
+        };
+
         // The `format` of a number or slider comes from a script or a form file and reaches printf.
         void ScriptFormats()
         {
@@ -3533,6 +3587,102 @@ namespace Manifold::Tests
             }
             for (const char* wrong : { "100%", "%% %", "%d %", "%s", "%% %s", "%d %s", "%d %n", "%d %d" })
                 shows(whole, wrong, "7");
+        }
+
+        void ScriptFormClicks()
+        {
+            ScriptStage stage;
+            stage.Run(R"LUA(
+                got = ''
+                local form = createForm(false)
+                form.Caption, form.Width, form.Height = 'Clicks', 500, 400
+                local function place(control, name, top)
+                    control.Left, control.Top, control.Width, control.Height = 10, top, 100, 40
+                    control.OnClick = function() got = got .. name .. ' ' end
+                    return control
+                end
+                local label = createLabel(form)
+                label.AutoSize, label.Caption = false, 'a label'
+                place(label, 'label', 10)
+                local panel = place(createPanel(form), 'panel', 60)
+                place(createImage(form), 'image', 110)
+                place(createPaintBox(form), 'paintbox', 160)
+                place(createButton(form), 'button', 210)
+                place(createEdit(form), 'edit', 260)
+                local menu = createPopupMenu(form)
+                local item = createMenuItem(menu)
+                item.Caption = 'an entry'
+                menu.Items.add(item)
+                menu.OnPopup = function() got = got .. 'menu ' end
+                panel.PopupMenu = menu
+                form.show())LUA");
+            const auto after = [&](const char* what, const std::string& expected)
+                {
+                    const std::string got = stage.Read("got");
+                    CHECK_MSG(got == expected, std::string(what) + ": the handlers got \"" + got + "\", not \"" + expected + "\"");
+                    stage.Run("got = ''");
+                };
+            stage.Click("Clicks", 20.0f, 25.0f);
+            after("a click on a label", "label ");
+            stage.Click("Clicks", 20.0f, 75.0f);
+            after("a click on a panel", "panel ");
+            stage.Click("Clicks", 20.0f, 125.0f);
+            after("a click on an image", "image ");
+            stage.Click("Clicks", 20.0f, 175.0f);
+            after("a click on a paint box", "paintbox ");
+            stage.Click("Clicks", 20.0f, 225.0f);
+            after("a click on a button", "button ");
+            stage.Click("Clicks", 20.0f, 275.0f);
+            stage.Click("Clicks", 20.0f, 25.0f);
+            after("a click on a label while an edit has the keyboard", "label ");
+            stage.Point("Clicks", 20.0f, 75.0f);
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            stage.Frames(2);
+            stage.Point("Clicks", 20.0f, 25.0f);
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            stage.Frames(2);
+            after("pressed on a panel, let go on a label", "");
+            stage.Click("Clicks", 20.0f, 75.0f, ImGuiMouseButton_Right);
+            after("a right click on a panel with a PopupMenu", "menu ");
+        }
+
+        // Disabled controls, and one that is enabled on a disabled panel.
+        void ScriptFormDisabled()
+        {
+            ScriptStage stage;
+            stage.Run(R"LUA(
+                got = ''
+                local form = createForm(false)
+                form.Caption, form.Width, form.Height = 'Disabled', 500, 400
+                local menu = createPopupMenu(form)
+                local item = createMenuItem(menu)
+                item.Caption = 'an entry'
+                menu.Items.add(item)
+                menu.OnPopup = function() got = got .. 'menu ' end
+                local panel, inner = createPanel(form), nil
+                inner = createLabel(panel)
+                for i, control in ipairs({ createLabel(form), panel, inner }) do
+                    control.AutoSize, control.Caption = false, 'text'
+                    control.Left, control.Top, control.Width, control.Height = 10, i * 50 - 40, 100, 40
+                    control.OnClick = function() got = got .. 'click ' end
+                    control.OnDblClick = control.OnClick
+                    control.PopupMenu = menu
+                    control.Enabled = control == inner
+                end
+                inner.Left, inner.Top = 50, 0
+                form.show())LUA");
+            const auto after = [&](const char* what)
+                {
+                    CHECK_MSG(stage.Read("got").empty(), std::string(what) + " ran \"" + stage.Read("got") + "\"");
+                    stage.Run("got = ''");
+                };
+            for (const auto& [what, x, y] : { std::tuple("a disabled label", 20.0f, 25.0f), { "a disabled panel", 20.0f, 75.0f }, { "a label on a disabled panel", 80.0f, 75.0f } })
+            {
+                stage.Click("Disabled", x, y);
+                after(what);
+                stage.Click("Disabled", x, y, ImGuiMouseButton_Right);
+                after(what);
+            }
         }
 
         int RunWorkspaceTests(const std::filesystem::path& target)
@@ -3585,6 +3735,8 @@ namespace Manifold::Tests
             SceneListWaitsAfterAFailure(target);
             UnreadableChildrenKeepTheirCount(target);
             ThreadStaticHasNoAddress(target);
+            ScriptFormClicks();
+            ScriptFormDisabled();
             ScriptFormats();
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             return Totals().Failures - before;

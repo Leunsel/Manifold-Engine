@@ -414,7 +414,7 @@ namespace Manifold::UI
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             const ImVec2 available = ImGui::GetContentRegionAvail();
             client = ImVec2(std::floor(available.x / s), std::floor(available.y / s));
-            const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+            const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
             m_hit = nullptr;
             m_hitPopup = 0;
             m_hitWheel = 0;
@@ -535,7 +535,7 @@ namespace Manifold::UI
         if (hit->Cursor == kCursorHand)
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         const bool passive = Passive(hit->Kind) || !hit->Unsupported.empty();
-        const bool free = passive && overSurface;
+        const bool free = passive && overSurface && !m_hitDisabled;
         if (free && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             state.Pressed = hitId;
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
@@ -726,6 +726,7 @@ namespace Manifold::UI
             m_hit = &control;
             m_hitPopup = popup;
             m_hitWheel = wheel;
+            m_hitDisabled = !control.Enabled || (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled); // or its parent
         }
         Lua::LuaEngine& lua = m_engine.Lua();
         ImDrawList* draw = ImGui::GetWindowDrawList();
