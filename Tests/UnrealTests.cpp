@@ -1208,6 +1208,67 @@ namespace Manifold::Tests
                 CHECK(!runtime.ResolveSymbol("Actor_Current_Nope"));
             }
         }
+        // The entries of an enum are 12 or 16 bytes wide. With 5 or 9 of 12 bytes, every fourth place of 16 bytes meets an
+        // entry, the last one among them. The array of the next enum lies behind it. The wide one ends with aliases behind its _MAX.
+        for (const int width : { 12, 16 })
+        {
+            for (const int count : { 5, 9 })
+            {
+                FakeUnreal::Builder builder;
+                CHECK(builder.Build());
+                const Fake fake = Widen(builder.Fake);
+                alignas(16) std::uint8_t arrays[2 * 16 * 9] = {};
+                const std::size_t block = static_cast<std::size_t>((count * width + 15) & ~15);
+                for (int i = 0; i < 2 * count; ++i)
+                {
+                    const int at = i % count;
+                    const std::string name = std::string(i < count ? "ETeam" : "EOther") + (at == (width == 12 ? count - 1 : 3) ? "_MAX" : "::V" + std::to_string(at));
+                    const std::uint32_t entry[3] = { builder.Name(name), 0, static_cast<std::uint32_t>(at) };
+                    std::memcpy(arrays + (i < count ? 0 : block) + static_cast<std::size_t>(at * width), entry, sizeof(entry));
+                }
+                const std::uintptr_t data = reinterpret_cast<std::uintptr_t>(arrays);
+                const std::int32_t counts[2] = { count, count };
+                const std::uintptr_t slot = static_cast<std::uintptr_t>(fake.Mode) + FakeUnreal::kNative.EnumNames;
+                std::memcpy(reinterpret_cast<void*>(slot), &data, sizeof(data));
+                std::memcpy(reinterpret_cast<void*>(slot + sizeof(data)), counts, sizeof(counts));
+                builder.LoadClass(1500, "LateBlueprint_C"); // lets the game know of the new names
+                Target::UnrealRuntime runtime;
+                CHECK(runtime.Resolve(engine.Process(), Target::UnrealConfig{}, true, nullptr).Ok());
+                const auto entries = runtime.EnumEntries(fake.Mode);
+                std::string wrong = entries.size() == static_cast<std::size_t>(count) ? "" : std::to_string(entries.size()) + " entries";
+                for (std::size_t i = 0; i < entries.size(); ++i)
+                {
+                    if (!entries[i].Name.starts_with("ETeam") || entries[i].Value != static_cast<std::int64_t>(i))
+                        wrong += " [" + std::to_string(i) + "] = " + std::to_string(entries[i].Value);
+                }
+                CHECK_MSG(wrong.empty(), "an enum with " + std::to_string(count) + " entries of " + std::to_string(width) + " bytes: " + wrong);
+            }
+        }
+        {
+            // The names of an enum need not share a prefix; these are 12 bytes wide.
+            FakeUnreal::Builder builder;
+            CHECK(builder.Build());
+            const Fake fake = Widen(builder.Fake);
+            alignas(16) std::uint8_t array[0x100] = {};
+            const char* names[] = { "Idle", "Walk", "Run", "Jump", "Moves_MAX" };
+            for (std::uint32_t i = 0; i < 5; ++i)
+            {
+                const std::uint32_t entry[3] = { builder.Name(names[i]), 0, i };
+                std::memcpy(array + i * 12, entry, sizeof(entry));
+            }
+            const std::uintptr_t data = reinterpret_cast<std::uintptr_t>(array);
+            const std::int32_t counts[2] = { 5, 5 };
+            const std::uintptr_t slot = static_cast<std::uintptr_t>(fake.Mode) + FakeUnreal::kNative.EnumNames;
+            std::memcpy(reinterpret_cast<void*>(slot), &data, sizeof(data));
+            std::memcpy(reinterpret_cast<void*>(slot + sizeof(data)), counts, sizeof(counts));
+            builder.LoadClass(1500, "LateBlueprint_C"); // lets the game know of the new names
+            Target::UnrealRuntime runtime;
+            CHECK(runtime.Resolve(engine.Process(), Target::UnrealConfig{}, true, nullptr).Ok());
+            std::string read;
+            for (const auto& entry : runtime.EnumEntries(fake.Mode))
+                read += " " + entry.Name + "=" + std::to_string(entry.Value);
+            CHECK_MSG(read == " Idle=0 Walk=1 Run=2 Jump=3 Moves_MAX=4", "5 entries of 12 bytes without a common prefix:" + read);
+        }
         BigChains(engine);
         LuaFieldChains(engine);
         {

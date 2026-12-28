@@ -662,8 +662,10 @@ namespace Manifold::Target
         const std::uint64_t pointer = static_cast<std::uint64_t>(m_pointer);
         // ∑ Most enums carry a generated ..._MAX entry, but not always last (UE 5.7's EBlendableLocation keeps
         //   deprecated aliases after BL_MAX) and not always at all (EBakeCurvatureTypeMode ends with Gaussian).
-        //   Every name must decode, and one ends with MAX or all share one "Type::" or "XX_" prefix.
-        const auto names = [&](std::uint64_t first, std::uint64_t stride, int count)
+        //   Every name must decode, and one ends with MAX or all share one "Type::" or "XX_" prefix. Too wide a stride can
+        //   still meet the MAX and decode what lies between as names, so a stride where every name is of the enum goes first,
+        //   then one where no entry reads as "None", which is what the zeros between the names give.
+        const auto names = [&](std::uint64_t first, std::uint64_t stride, int count, int strict = 0)
             {
                 const std::string head = NameAt(first).value_or("");
                 std::size_t cut = head.find("::");
@@ -674,12 +676,13 @@ namespace Manifold::Target
                 for (int i = 0; i < count; ++i)
                 {
                     const auto name = NameAt(first + static_cast<std::uint64_t>(i) * stride);
-                    if (!name || name->empty())
+                    if (!name || name->empty() || (strict && (*name == "None" || name->starts_with("None_"))))
                         return false;
-                    max = max || EndsWith(Upper(*name), "MAX");
-                    shared = shared && name->starts_with(prefix);
+                    const bool last = EndsWith(Upper(*name), "MAX");
+                    max = max || last;
+                    shared = shared && (last || name->starts_with(prefix));
                 }
-                return max || shared;
+                return shared || (max && strict < 2);
             };
         // ∑ UE3's UEnum is UField + TArray<FName> Names, so the stride is 8 and the value is the position. Wider strides
         //   could read past the array and still decode ("None" for zeros), so UE3 only tries 8.
@@ -692,12 +695,12 @@ namespace Manifold::Target
             if (!data || !count || !max || *count <= 0 || *count > 4096 || *max < *count)
                 continue;
             int stride = 0;
-            for (const int candidate : strides)
+            for (const int strict : { 2, 1, 0 })
             {
-                if (names(data, static_cast<std::uint64_t>(candidate), *count))
+                for (const int candidate : strides)
                 {
-                    stride = candidate;
-                    break;
+                    if (!stride && names(data, static_cast<std::uint64_t>(candidate), *count, strict))
+                        stride = candidate;
                 }
             }
             if (!stride)
