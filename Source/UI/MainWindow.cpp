@@ -173,6 +173,15 @@ namespace Manifold::UI
     void MainWindow::Draw()
     {
         SetLegacyCodeEditor(m_engine.Options().LegacyCodeEditor);
+        if (const std::uint64_t table = m_engine.Table().Identity(); m_editTable != table)
+        {
+            // ∑ the new table can have records of the same IDs
+            m_editTable = table;
+            m_inlineEdit = -1;
+            m_valueTargets.clear();
+            m_descriptionTarget = kNoRecord;
+            ImGui::ClosePopupsExceptModals();
+        }
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->Pos);
         ImGui::SetNextWindowSize(viewport->Size);
@@ -3697,6 +3706,8 @@ namespace Manifold::UI
         const std::vector<Table::DropDownEntry>& entries = first ? m_engine.DropDownOf(*first) : noEntries;
         if (!BeginModal("Change value##main", ICON_FA_EDIT, "Change Value", ImVec2(entries.empty() ? 380.0f : 440.0f, 0.0f)))
             return;
+        if (m_valueTargets.empty())
+            ImGui::CloseCurrentPopup();
         Muted(m_valueTargets.size() == 1 && first ? first->Description : std::to_string(m_valueTargets.size()) + " records");
         bool apply = false;
         if (!entries.empty())
@@ -4005,6 +4016,8 @@ namespace Manifold::UI
         }
         if (!BeginModal("Description##main", ICON_FA_I_CURSOR, "Change Description", ImVec2(380.0f, 0.0f)))
             return;
+        if (m_descriptionTarget == kNoRecord)
+            ImGui::CloseCurrentPopup();
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
         ImGui::SetNextItemWidth(-1.0f);

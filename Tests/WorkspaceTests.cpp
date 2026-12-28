@@ -954,6 +954,71 @@ namespace Manifold::Tests
             CHECK_MSG(changed == 0, "Change Type wrote into the place of a selected record that OnTypeChange had deleted, new records changed: " + std::to_string(changed));
         }
 
+        // An edit begun in one table, another table dropped, then Enter: the new table's record of the same ID stays as it is.
+        void EditsAfterTableDropped()
+        {
+            static volatile std::int32_t values[2];
+            const auto table = [](const char* name, int index)
+                {
+                    const std::filesystem::path path = TestFolder() / name;
+                    std::ofstream(path, std::ios::binary) << "<CheatTable><CheatEntries><CheatEntry><ID>1</ID><Description>\"" << name << "\"</Description><VariableType>4 Bytes</VariableType><Address>"
+                        << Hex(reinterpret_cast<std::uintptr_t>(&values[index])) << "</Address></CheatEntry></CheatEntries></CheatTable>";
+                    return path;
+                };
+            const std::filesystem::path a = table("edit-a.CT", 0);
+            const std::filesystem::path b = table("edit-b.CT", 1);
+            struct Edit { const char* Name; ImGuiKey Key; bool Ctrl; };
+            for (const Edit& edit : { Edit{ "Change Value", ImGuiKey_Enter, false }, Edit{ "the value in place", ImGuiKey_F2, false }, Edit{ "Change Description", ImGuiKey_Enter, true } })
+            {
+                TwoRecords list;
+                values[0] = 11;
+                values[1] = 22;
+                CHECK(list.App.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                CHECK(list.App.LoadTable(a, false).Ok());
+                list.App.RefreshValues(true);
+                list.App.Table().Select(1, false);
+                list.Draw(3);
+                list.Press(edit.Key, edit.Ctrl);
+                list.Draw(3);
+                ImGui::GetIO().AddInputCharactersUTF8("99");
+                list.Draw(2);
+                CHECK_MSG(ImGui::GetIO().WantTextInput, std::string(edit.Name) + " did not open");
+                list.Space.DropFiles({ b }, false);
+                list.Draw(3);
+                list.Frames.Key(list.Space, ImGuiKey_Enter);
+                list.Draw(3);
+                const Table::MemoryRecord* record = list.App.Table().FindById(1);
+                CHECK_MSG(record && record->Description == "edit-b.CT", std::string(edit.Name) + ", begun in the last table, named the new table's record " + (record ? record->Description : std::string("(none)")));
+                CHECK_MSG(values[1] == 22, std::string(edit.Name) + ", begun in the last table, wrote " + std::to_string(values[1]) + " to the new table's record");
+                CHECK_MSG(!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup), std::string(edit.Name) + " stayed open for the new table");
+            }
+            // the types that a double-click opens, and the menu of a record
+            for (const bool types : { true, false })
+            {
+                TwoRecords list;
+                CHECK(list.App.LoadTable(a, false).Ok());
+                list.Draw(3);
+                list.ClickLast(types ? ImGuiMouseButton_Left : ImGuiMouseButton_Right, types ? 3 : 1, types ? 2 : 1);
+                CHECK_MSG(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup), types ? "the types did not open" : "the menu did not open");
+                list.Space.DropFiles({ b }, false);
+                list.Draw(3);
+                if (types)
+                {
+                    ImGui::GetIO().AddInputCharactersUTF8("Float");
+                    list.Draw(3);
+                    list.Frames.Key(list.Space, ImGuiKey_Enter);
+                    list.Draw(2);
+                    const Table::MemoryRecord* record = list.App.Table().FindById(1);
+                    CHECK_MSG(record && record->Type == Scan::ValueType::FourBytes, "the types opened in the last table changed the type of the new table's record");
+                }
+                else if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
+                {
+                    list.Choose(ICON_FA_CUT "  Cut");
+                }
+                CHECK_MSG(list.App.Table().Count() == 1, "Cut in the menu opened in the last table took the new table's record");
+            }
+        }
+
         // O7: a structure renamed in Structure Dissect is still the structure a field's ChildStructStart points into, so the
         // field keeps that offset when the table is saved.
         void RenamedStructureKeepsChildStart()
@@ -3168,6 +3233,7 @@ namespace Manifold::Tests
             RowOfADeletedRecord();
             HandlerDeletesItsRecord();
             HandlerDeletesASelectedRecord();
+            EditsAfterTableDropped();
             RenamedStructureKeepsChildStart();
             DissectFollowsChildStart();
             DissectChildStartEdges();
