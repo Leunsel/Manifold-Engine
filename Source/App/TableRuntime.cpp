@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <compare>
 #include <cstdio>
 #include <cstring>
 #include <future>
@@ -354,8 +355,12 @@ namespace Manifold
                 Scan::ObscuredDecode(*obscured, Scan::ObscuredLayoutOf(obscured->Kind, m_engine.Session().Process()->PointerSize()), bytes.data(), plain, false);
                 number = Scan::AsDouble(obscured->Plain, plain, true);
             }
+            // ∑ A double holds whole numbers up to 2^53, and its text from 1e17 on ("1e+17") is none a whole number is read from.
+            const auto whole = custom->Float || delta != std::trunc(delta) ? std::nullopt : ParseDecimal(text);
+            const std::string next = whole ? std::to_string(static_cast<std::int64_t>(static_cast<std::uint64_t>(*whole) + static_cast<std::uint64_t>(std::llround(delta))))
+                                           : Format("%.17g", number.value_or(0.0) + delta);
             std::vector<std::uint8_t> converted;
-            if (!number || !m_engine.Lua().CustomFromText(*custom, Format("%.17g", *number + delta), record.ResolvedAddress, converted))
+            if (!number || !m_engine.Lua().CustomFromText(*custom, next, record.ResolvedAddress, converted))
                 return Status::Fail(ErrorCode::ScanBadValue, record.Description);
             const Status written = m_engine.Session().Process()->Write(record.ResolvedAddress, converted);
             if (written && record.Active)
@@ -365,7 +370,14 @@ namespace Manifold
         const auto value = Scan::AsDouble(record.Type, bytes, record.ShowSigned);
         if (!value)
             return Status::Fail(ErrorCode::ScanBadValue, record.Description);
-        const std::vector<std::uint8_t> next = Scan::FromDouble(record.Type, *value + delta, m_engine.Session().Process()->PointerSize());
+        std::vector<std::uint8_t> next = Scan::FromDouble(record.Type, *value + delta, m_engine.Session().Process()->PointerSize());
+        if (record.Type == Scan::ValueType::EightBytes)
+        {
+            std::uint64_t whole = 0;
+            std::memcpy(&whole, bytes.data(), sizeof(whole));
+            whole += static_cast<std::uint64_t>(std::llround(delta));
+            std::memcpy(next.data(), &whole, sizeof(whole));
+        }
         const Status written = WriteBytes(record, next);
         if (written && record.Active)
             record.FrozenBytes = next;
@@ -485,18 +497,14 @@ namespace Manifold
                         return;
                     const auto now = Scan::AsDouble(record.Type, current, record.ShowSigned);
                     const auto held = Scan::AsDouble(record.Type, frozen, record.ShowSigned);
-                    if (now && held)
+                    std::partial_ordering moved = now && held ? *now <=> *held : std::partial_ordering::unordered;
+                    // ∑ Above 2^53 a double is the same for neighbouring whole numbers; compared from the highest byte down they differ.
+                    if (moved == 0 && !custom && record.Type == Scan::ValueType::EightBytes)
+                        moved = std::lexicographical_compare_three_way(current.rbegin(), current.rend(), frozen.rbegin(), frozen.rend());
+                    if (record.Freeze == Table::FreezeMode::AllowIncrease ? moved > 0 : moved < 0)
                     {
-                        if (record.Freeze == Table::FreezeMode::AllowIncrease && *now > *held)
-                        {
-                            record.FrozenBytes = current;
-                            return;
-                        }
-                        if (record.Freeze == Table::FreezeMode::AllowDecrease && *now < *held)
-                        {
-                            record.FrozenBytes = current;
-                            return;
-                        }
+                        record.FrozenBytes = current;
+                        return;
                     }
                 }
                 std::uint64_t whole = 0;

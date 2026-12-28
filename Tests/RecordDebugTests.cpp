@@ -743,6 +743,42 @@ local s = getAddressList().getMemoryRecordByID(99)
                 name.Active = false;
             }
         }
+
+        // Increase, Decrease and Allow Increase count 8-byte numbers one by one, also above 2^53, where a double skips some.
+        void EightBytesStayExact()
+        {
+            Settings settings;
+            settings.FreezeIntervalMs = 0;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            std::vector<std::uint64_t> value(1);
+            Table::MemoryRecord& record = engine.Table().AddValue("id", Hex(reinterpret_cast<std::uintptr_t>(value.data())), Scan::ValueType::EightBytes);
+            const auto adds = [&](std::uint64_t from, double delta, bool sign, std::uint64_t wanted)
+                {
+                    value[0] = from;
+                    record.ShowSigned = sign;
+                    CHECK(engine.AddToRecord(record, delta).Ok());
+                    CHECK_MSG(value[0] == wanted, Format("%llu %+g is %llu, wanted %llu", from, delta, value[0], wanted));
+                };
+            adds(76561198000000001ull, 1, true, 76561198000000002ull);
+            adds(76561198000000001ull, -2, false, 76561197999999999ull);
+            adds(10000000000000000000ull, 1, false, 10000000000000000001ull);
+            adds(5, -7, true, static_cast<std::uint64_t>(-2ll));
+            for (const bool sign : { true, false })
+            {
+                record.ShowSigned = sign;
+                value[0] = 76561198000000001ull;
+                CHECK(engine.SetActive(record, true).Ok());
+                record.Freeze = Table::FreezeMode::AllowIncrease;
+                value[0] = 76561198000000002ull;
+                engine.Tables().UpdateFreezes();
+                CHECK_MSG(value[0] == 76561198000000002ull, Format("Allow Increase, the game added 1 to 76561198000000001: %llu", value[0]));
+                value[0] = 76561198000000001ull;
+                engine.Tables().UpdateFreezes();
+                CHECK_MSG(value[0] == 76561198000000002ull, Format("Allow Increase, the game took 1 from 76561198000000002: %llu", value[0]));
+                record.Active = false;
+            }
+        }
     }
 
     int RunRecordDebugTests()
@@ -763,6 +799,7 @@ local s = getAddressList().getMemoryRecordByID(99)
         DropDownValueBeforeDescription();
         FreezeFollowsSmallerType();
         FreezeWritesOnlyTheValue();
+        EightBytesStayExact();
         return Totals().Failures - before;
     }
 }

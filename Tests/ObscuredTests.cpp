@@ -390,6 +390,14 @@ namespace Manifold::Tests
             float increased = 0.0f;
             ObscuredDecode(TypeOf(ObscuredKind::Float), ObscuredLayoutOf(ObscuredKind::Float, 8), page + 0x8A00, reinterpret_cast<std::uint8_t*>(&increased), false);
             CHECK_MSG(increased == 100002.5f, Format("100000 increased ten times by 0.25 is %.4f", increased));
+            // a whole number of 8 bytes is added to digit by digit
+            place(0x8A80, Make(ObscuredKind::Long, Plain<std::int64_t>(100000000000000001), 0x2468, false));
+            Table::MemoryRecord& id = engine.Table().AddValue("id", Hex(base + 0x8A80), ValueType::FourBytes);
+            id.CustomTypeName = "ACTk ObscuredLong";
+            const Status added = engine.AddToRecord(id, 1.0);
+            std::int64_t one = 0;
+            ObscuredDecode(TypeOf(ObscuredKind::Long), ObscuredLayoutOf(ObscuredKind::Long, 8), page + 0x8A80, reinterpret_cast<std::uint8_t*>(&one), false);
+            CHECK_MSG(added.Ok() && one == 100000000000000002, Format("100000000000000001 increased by 1 is %lld %s", one, added.Text.c_str()));
             // a script's own type of this name is read by the script's function
             CHECK(engine.Lua().Run("registerCustomTypeLua('ACTk ObscuredFloat', 1, function(a) return a / 2 end, function(v) return math.floor(v * 2) end, true)", "own type").Ok());
             page[0x8B00] = 20;
