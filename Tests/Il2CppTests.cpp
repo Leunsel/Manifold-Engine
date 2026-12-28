@@ -85,10 +85,13 @@ namespace Manifold::Tests
         };
         struct ExpandNodeTag {};
         struct ExpandSceneTag {};
+        struct ControlTag {};
         constexpr auto Private(ExpandNodeTag);
         constexpr auto Private(ExpandSceneTag);
+        constexpr auto Private(ControlTag);
         template struct Reach<ExpandNodeTag, &Target::UnityExplorer::DoExpandNode>;
         template struct Reach<ExpandSceneTag, &Target::UnityExplorer::DoExpandScene>;
+        template struct Reach<ControlTag, &Target::RemoteCall::m_control>;
 
         std::uint64_t ReadValue(const Target::Process& process, std::uint64_t address)
         {
@@ -1026,6 +1029,19 @@ namespace Manifold::Tests
             std::vector<Target::RemoteCall::DrainItem> limited;
             CHECK(started && call.Drain(methods, klass, limited, 0, 0, 2).Ok());
             CHECK_EQ(limited.size(), 2u);
+
+            // Windows stores the request for a call twice, see the control block: here the second store comes after the call has run.
+            const std::uint64_t iterator = call.Scratch(8);
+            const std::uint64_t control = call.*Private(ControlTag{});
+            const std::uint64_t again = 1;
+            std::uint64_t first = 0;
+            std::uint64_t second = 0;
+            CHECK(started && iterator && call.Call(methods, klass, iterator, first).Ok());
+            CHECK(process.Write(control, &again, sizeof(again)).Ok());
+            CHECK(Until([&] { return ReadValue(process, control) == 0; }, 3000));
+            CHECK_MSG(ReadValue(process, control + 0x30) == first, "the result of a call asked for twice changed");
+            CHECK(call.Call(methods, klass, iterator, second).Ok());
+            CHECK_MSG(byOffset.size() == 4 && first == byOffset[0].Item && second == byOffset[1].Item, "a call asked for twice ran twice: the next step of the iterator skipped a method");
             call.Stop();
         }
 

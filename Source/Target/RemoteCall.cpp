@@ -21,6 +21,9 @@ namespace Manifold::Target
     {
         // Control block the worker polls. Request: 0 idle, 1 call, 2 stop; the
         // worker writes Result and sets Request back to 0 when a call returns.
+        // ∑ Windows stores the 8 bytes of Request twice. A call that returned in
+        //   between (1,749 of 48.7 million writes) was made again, a free of the
+        //   same memory too. So the worker takes the function out of the block.
         // Stopped is written last when the worker leaves: 1 after a stop
         // request, 2 when the host process was gone (also its exit code).
         // Idle, it waits on the wake event and the host process handle, both
@@ -142,13 +145,17 @@ namespace Manifold::Target
             e.Bytes({ 0x45, 0x31, 0xDB });             // xor r11d, r11d
             e.Jump(0xE9, "loop");                      // jmp loop
             e.Label("call");
+            e.Bytes({ 0x31, 0xC0 });                   // xor eax, eax
+            e.Bytes({ 0x48, 0x87, 0x46, 0x08 });       // xchg rax, [rsi+0x08] func, taken once
+            e.Bytes({ 0x48, 0x85, 0xC0 });             // test rax, rax
+            e.Jump(0x84, "called");                    // jz called
             e.Bytes({ 0x48, 0x8B, 0x4E, 0x10 });       // mov rcx, [rsi+0x10] a0
             e.Bytes({ 0x48, 0x8B, 0x56, 0x18 });       // mov rdx, [rsi+0x18] a1
             e.Bytes({ 0x4C, 0x8B, 0x46, 0x20 });       // mov r8,  [rsi+0x20] a2
             e.Bytes({ 0x4C, 0x8B, 0x4E, 0x28 });       // mov r9,  [rsi+0x28] a3
-            e.Bytes({ 0x48, 0x8B, 0x46, 0x08 });       // mov rax, [rsi+0x08] func
             e.Bytes({ 0xFF, 0xD0 });                   // call rax
             e.Bytes({ 0x48, 0x89, 0x46, 0x30 });       // mov [rsi+0x30], rax result
+            e.Label("called");
             e.Bytes({ 0xB8, 0x01, 0x00, 0x00, 0x00 }); // mov eax, 1
             e.Bytes({ 0x31, 0xC9 });                   // xor ecx, ecx
             e.Bytes({ 0xF0, 0x48, 0x0F, 0xB1, 0x0E }); // lock cmpxchg [rsi], rcx  request 1 -> 0, a stop sent meanwhile stays
@@ -377,15 +384,19 @@ namespace Manifold::Target
                 "xor ebx,ebx",
                 "jmp poll",
                 "invoke:",
+                "xor eax,eax",
+                Format("xchg dword ptr [esi+0x%X],eax", kFuncOffset),
+                "test eax,eax",
+                "jz called",
                 Format("push dword ptr [esi+0x%X]", kFuncOffset + 0x20),
                 Format("push dword ptr [esi+0x%X]", kFuncOffset + 0x18),
                 Format("push dword ptr [esi+0x%X]", kFuncOffset + 0x10),
                 Format("push dword ptr [esi+0x%X]", kFuncOffset + 0x08),
-                Format("mov eax,[esi+0x%X]", kFuncOffset),
                 "call eax",
                 "mov esp,ebp",
                 Format("mov [esi+0x%X],eax", kResultOffset),
                 Format("mov dword ptr [esi+0x%X],0", kResultOffset + 4),
+                "called:",
                 "mov eax,1",
                 "xor ecx,ecx",
                 "lock cmpxchg [esi],ecx",
