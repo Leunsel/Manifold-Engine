@@ -1268,6 +1268,56 @@ namespace Manifold::Tests
             CHECK_MSG(PlayerFields(engine) == "b10", "Ctrl+Z after another table was opened gave its structure Player the fields \"" + PlayerFields(engine) + "\" instead of \"b10\"");
         }
 
+        // Delete the Structure (or all of them) picked in Structure Dissect, in the toolbar or in the menu; the question is open then.
+        void AskToDeleteStructures(UiFrames& frames, Workspace& workspace, bool all, bool menu)
+        {
+            frames.Frame([&] {
+                for (ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (candidate->WasActive && !candidate->ParentWindow && std::string(candidate->Name).find("Structure Dissect") != std::string::npos)
+                    {
+                        ImGui::FocusWindow(candidate);
+                        ImGui::ActivateItemByID(menu ? ImHashStr("Structures", 0, ImHashStr("##MenuBar", 0, candidate->ID))
+                            : ImHashStr(all ? ICON_FA_BROOM : ICON_FA_TRASH, 0, ImHashStr(all ? "Delete All Structures" : "Delete the Structure", 0, candidate->ID)));
+                    }
+                }
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 2);
+            if (menu)
+                CHECK(frames.Activate(workspace, "##Menu_", all ? ICON_FA_BROOM "  Delete All Structures" : ICON_FA_TRASH "  Delete the Structure"));
+            frames.Frames(workspace, 2);
+            CHECK_MSG(ShowsWindow("Confirm##workspace"), std::string(all ? "Delete All Structures" : "Delete the Structure") + (menu ? " in the menu" : " in the toolbar") + " did not ask");
+        }
+
+        // The question names the structures of the table it was asked for: another table opened before the answer keeps its own.
+        void DeleteStructuresAfterDrop()
+        {
+            for (const bool all : { false, true })
+            {
+                for (const bool menu : { false, true })
+                {
+                    Settings settings;
+                    Engine engine(settings);
+                    UiFrames frames;
+                    FakeShell shell;
+                    Workspace workspace(engine, shell);
+                    CHECK(engine.LoadTable(WritePlayer("delete-structure-a.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"a0\"/>"), false).Ok());
+                    workspace.OpenStructure(0, "Player");
+                    frames.Frames(workspace, 5);
+                    AskToDeleteStructures(frames, workspace, all, menu);
+                    workspace.DropFiles({ WritePlayer("delete-structure-b.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"b0\"/>") }, false);
+                    frames.Frames(workspace, 3);
+                    CHECK_EQ(PlayerFields(engine), "b0");
+                    frames.Key(workspace, ImGuiKey_Enter);
+                    frames.Frames(workspace, 2);
+                    CHECK_MSG(!ShowsWindow("Confirm##workspace"), "Enter did not answer the question");
+                    CHECK_MSG(PlayerFields(engine) == "b0", std::string(all ? "Delete All Structures" : "Delete the Structure") + (menu ? " in the menu" : " in the toolbar") +
+                        ", asked for one table, deleted the structure of the table opened meanwhile: " + PlayerFields(engine));
+                }
+            }
+        }
+
         // #6: the plain copy edited in the scan results and in Structure Dissect moves the hidden value along.
         void HoneypotEdits()
         {
@@ -2564,6 +2614,7 @@ namespace Manifold::Tests
             DissectDeleteTwice();
             DissectDeletesTheSelectedFields();
             DissectUndoAfterTableReplaced();
+            DeleteStructuresAfterDrop();
             HoneypotEdits();
             QuitResumesPausedProcess(target);
             ReopenedWindowsKeepTheirIds();

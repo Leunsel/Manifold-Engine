@@ -1213,8 +1213,10 @@ namespace Manifold::UI
             if (DangerMenuItem(ICON_FA_TRASH "  Delete the Structure", nullptr, current != nullptr))
             {
                 const std::string name = current->Name;
-                m_workspace.Confirm("Delete Structure", "Delete the structure \"" + name + "\"?", [this, name]()
+                m_workspace.Confirm("Delete Structure", "Delete the structure \"" + name + "\"?", [this, name, table = m_engine.Table().Identity()]()
                     {
+                        if (m_engine.Table().Identity() != table)
+                            return;
                         if (Table::StructDefinition* target = m_engine.Structures().Find(name))
                             m_engine.Structures().Remove(*target);
                         if (m_structure == name)
@@ -1224,8 +1226,10 @@ namespace Manifold::UI
             if (DangerMenuItem(ICON_FA_BROOM "  Delete All Structures", nullptr, !m_engine.Structures().Items.empty()))
             {
                 const std::size_t count = m_engine.Structures().Items.size();
-                m_workspace.Confirm("Delete All Structures", "Delete all " + std::to_string(count) + (count == 1 ? " structure?" : " structures?"), [this]()
+                m_workspace.Confirm("Delete All Structures", "Delete all " + std::to_string(count) + (count == 1 ? " structure?" : " structures?"), [this, table = m_engine.Table().Identity()]()
                     {
+                        if (m_engine.Table().Identity() != table)
+                            return;
                         m_engine.Structures().Clear();
                         m_structure.clear();
                         m_expanded.clear();
@@ -1518,8 +1522,10 @@ namespace Manifold::UI
         if (IconButton(ICON_FA_TRASH, "Delete the Structure", true) && current)
         {
             const std::string name = current->Name;
-            m_workspace.Confirm("Delete Structure", "Delete the structure \"" + name + "\"?", [this, name]()
+            m_workspace.Confirm("Delete Structure", "Delete the structure \"" + name + "\"?", [this, name, table = m_engine.Table().Identity()]()
                 {
+                    if (m_engine.Table().Identity() != table)
+                        return;
                     if (Table::StructDefinition* target = m_engine.Structures().Find(name))
                         m_engine.Structures().Remove(*target);
                     if (m_structure == name)
@@ -1532,8 +1538,10 @@ namespace Manifold::UI
         if (IconButton(ICON_FA_BROOM, "Delete All Structures", true))
         {
             const std::size_t count = m_engine.Structures().Items.size();
-            m_workspace.Confirm("Delete All Structures", "Delete all " + std::to_string(count) + (count == 1 ? " structure?" : " structures?"), [this]()
+            m_workspace.Confirm("Delete All Structures", "Delete all " + std::to_string(count) + (count == 1 ? " structure?" : " structures?"), [this, table = m_engine.Table().Identity()]()
                 {
+                    if (m_engine.Table().Identity() != table)
+                        return;
                     m_engine.Structures().Clear();
                     m_structure.clear();
                     m_expanded.clear();
