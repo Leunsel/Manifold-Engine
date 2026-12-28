@@ -2041,6 +2041,7 @@ Impl.strings = {
     if source and source.items then
       for i, line in ipairs(source.items) do
         d.items[i] = line
+        d.data[i] = source.data[i]
       end
     end
     stringsChanged(self, d)
@@ -2111,9 +2112,9 @@ Impl.strings = {
   loadfromfile = function(self, path)
     local file = io.open(path, "rb")
     if not file then
-      error("Unable to open file \"" .. tostring(path) .. "\"")
 )MLUA"),
-            std::string_view(R"MLUA(    end
+            std::string_view(R"MLUA(      error("Unable to open file \"" .. tostring(path) .. "\"")
+    end
     local text = file:read("a")
     file:close()
     if text:sub(1, 3) == "\239\187\191" then
@@ -2130,6 +2131,20 @@ Impl.strings = {
     file:close()
   end,
 }
+local function copiesTo(name)
+  return function(self, d, value)
+    if not inherits(value, "strings") then
+      d.props[name] = value
+      return
+    end
+    if not inherits(self[name], "strings") then
+      d.props[name] = nil
+    end
+    if not rawequal(value, self[name]) then
+      self[name].assign(value)
+    end
+  end
+end
 ExtraParents.stringlist = "strings"
 Defaults.stringlist = { sorted = false, duplicates = 0, casesensitive = false }
 
@@ -2158,6 +2173,7 @@ Get.memo = {
   caption = function(self, d) return Get.memo.text(self, d) end,
 }
 Set.memo = {
+  lines = copiesTo("lines"),
   text = function(self, d, value) self.Lines.Text = value end,
   caption = function(self, d, value) self.Lines.Text = value end,
 }
@@ -2203,6 +2219,7 @@ end
 Defaults.combobox = { items = function(self) return new("stringlist", self) end, itemindex = -1, style = 0, dropdowncount = 8, readonly = false }
 Get.combobox = { text = listText, caption = listText }
 Set.combobox = {
+  items = copiesTo("items"),
   text = function(self, d, value)
     d.props.text = tostring(value)
     local found = self.Items.indexOf(tostring(value))
@@ -2220,6 +2237,7 @@ Set.combobox = {
 Impl.combobox = { clear = function(self) self.Items.clear() D[self].props.itemindex = -1 D[self].props.text = "" end }
 
 Defaults.listbox = { items = function(self) return new("stringlist", self) end, itemindex = -1, multiselect = false }
+Set.listbox = { items = copiesTo("items") }
 Get.listbox = { text = listText, selcount = function(self, d) return (d.props.itemindex or -1) >= 0 and 1 or 0 end }
 Indexed.listbox = {
   selected = {
@@ -2229,6 +2247,7 @@ Indexed.listbox = {
 }
 Impl.listbox = { clear = function(self) self.Items.clear() D[self].props.itemindex = -1 end, getitemindex = function(self) return D[self].props.itemindex or -1 end, setitemindex = function(self, v) D[self].props.itemindex = v end }
 
+Set.radiogroup = { items = copiesTo("items") }
 Defaults.radiogroup = { items = function(self) return new("stringlist", self) end, itemindex = -1, columns = 1 }
 Defaults.checkbox = { checked = false, state = 0, allowgrayed = false }
 local function luaShowOnPrint()
@@ -2400,7 +2419,8 @@ Get.menuitem = {
     if not parent then
       return -1
     end
-    for i, item in ipairs(parent.items) do
+)MLUA"),
+            std::string_view(R"MLUA(    for i, item in ipairs(parent.items) do
       if rawequal(item, self) then
         return i - 1
       end
@@ -2422,8 +2442,7 @@ Set.menuitem = {
       return
     end
     removeValue(parent.items, self)
-)MLUA"),
-            std::string_view(R"MLUA(    table.insert(parent.items, math.max(1, math.min((tonumber(value) or 0) + 1, #parent.items + 1)), self)
+    table.insert(parent.items, math.max(1, math.min((tonumber(value) or 0) + 1, #parent.items + 1)), self)
   end,
 }
 IndexGet.menuitem = function(self, d, i) return d.items[i + 1] end
@@ -2562,6 +2581,7 @@ Get.listitem = {
   end,
   owner = function(self, d) return d.listOwner end,
 }
+Set.listitem = { subitems = copiesTo("subitems") }
 Impl.listitem = {
   delete = function(self) local d = D[self] if d.listOwner then removeValue(D[d.listOwner].items, self) end end,
   makevisible = noop,
@@ -2753,7 +2773,8 @@ Indexed.treenode = {
 }
 local function sibling(self, delta)
   local d = D[self]
-  local list = d.parentNode and D[d.parentNode].children or D[d.tree].roots
+)MLUA"),
+            std::string_view(R"MLUA(  local list = d.parentNode and D[d.parentNode].children or D[d.tree].roots
   for i, node in ipairs(list) do
     if rawequal(node, self) then
       return list[i + delta]
@@ -2766,8 +2787,7 @@ Impl.treenode = {
   delete = function(self) removeNode(self) end,
   deletechildren = function(self) local d = D[self] for i = #d.children, 1, -1 do removeNode(d.children[i]) end end,
   expand = function(self, recursive)
-)MLUA"),
-            std::string_view(R"MLUA(    local function open(node, deep)
+    local function open(node, deep)
       D[node].props.expanded = true
       if deep then
         for _, child in ipairs(D[node].children) do
@@ -3106,7 +3126,8 @@ getMainForm = getMainForm or function() return mainForm end
 
 local application = new("application")
 do
-  local p = D[application].props
+)MLUA"),
+            std::string_view(R"MLUA(  local p = D[application].props
   p.title = "Cheat Engine 7.5"
   p.mainform = mainForm
   p.icon = new("icon", application)
@@ -3121,8 +3142,7 @@ getLuaEngine = getLuaEngine or function()
     return luaEngineForm
   end
   luaEngineForm = new("tfrmluaengine")
-)MLUA"),
-            std::string_view(R"MLUA(  local p = D[luaEngineForm].props
+  local p = D[luaEngineForm].props
   p.name = "frmLuaEngine"
   p.caption = "Lua Engine"
   local function child(name, class, parent)
@@ -3530,7 +3550,8 @@ local function constrain(d, w, h)
     w = math.max(w, num(s.minwidth))
     h = math.max(h, num(s.minheight))
   end
-  return math.max(0, math.floor(w + 0.5)), math.max(0, math.floor(h + 0.5))
+)MLUA"),
+            std::string_view(R"MLUA(  return math.max(0, math.floor(w + 0.5)), math.max(0, math.floor(h + 0.5))
 end
 
 local function autoSizeOf(control, d)
@@ -3550,8 +3571,7 @@ local function autoSizeOf(control, d)
     return w, h
   end
   if kind == "checkbox" then
-)MLUA"),
-            std::string_view(R"MLUA(    local w, h = measure(control, controlText(control, d))
+    local w, h = measure(control, controlText(control, d))
     return w + 21, math.max(h, 17)
   end
   if kind == "edit" or kind == "combobox" then
@@ -3916,7 +3936,8 @@ end
 Impl.canvas.polygon = function(self, points, ...) canvasPoly(self, true, points, ...) end
 Impl.canvas.polyline = function(self, points, ...) canvasPoly(self, false, points, ...) end
 Impl.canvas.textout = function(self, x, y, text)
-  local native = rawget(_G, "__manifoldCanvasText")
+)MLUA"),
+            std::string_view(R"MLUA(  local native = rawget(_G, "__manifoldCanvasText")
   if not native then
     return
   end
@@ -3928,8 +3949,7 @@ end
 Impl.canvas.textrect = function(self, rect, x, y, text) Impl.canvas.textout(self, x, y, text) end
 Impl.canvas.draw = function(self, x, y, graphic)
   local native = rawget(_G, "__manifoldCanvasDraw")
-)MLUA"),
-            std::string_view(R"MLUA(  if not native or not isObject(graphic) then
+  if not native or not isObject(graphic) then
     return
   end
   local source = graphic.Canvas
@@ -4264,7 +4284,8 @@ __manifoldFormSet = function(id, field, value)
     d.props.state = value == "1" and 1 or 0
   elseif field == "text" then
     if d.class == "memo" then
-      local lines = control.Lines
+)MLUA"),
+            std::string_view(R"MLUA(      local lines = control.Lines
       D[lines].items = splitLines(value)
     else
       d.props.text = tostring(value or "")
@@ -4280,8 +4301,7 @@ __manifoldFormSet = function(id, field, value)
   elseif field == "width" or field == "height" then
     local size = math.max(0, tonumber(value) or 0)
     d.props[field] = size
-)MLUA"),
-            std::string_view(R"MLUA(    d.base = d.base or {}
+    d.base = d.base or {}
     d.base[field] = size
     if d.parent then
       realign(d.parent, nil)

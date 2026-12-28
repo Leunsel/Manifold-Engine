@@ -1220,6 +1220,39 @@ namespace Manifold::Tests
                 return "ok")LUA");
         }
 
+        void StringListsAssigned(Engine& engine)
+        {
+            LuaCheck(engine, "Items and Lines from one list", R"LUA(
+                local form = createForm(false)
+                local list = createStringlist()
+                local first, second, combo, memo, group = createListBox(form), createListBox(form), createComboBox(form), createMemo(form), createRadioGroup(form)
+                list.addObject("one", 11)
+                first.Items = list
+                combo.Items = list
+                memo.Lines = list
+                group.Items = list
+                list.clear()
+                list.add("two")
+                list.add("three")
+                second.Items = list
+                list.destroy()
+                if first.Items.Count ~= 1 or first.Items[0] ~= "one" then return "first list box: " .. first.Items.Text end
+                if first.Items.Objects[0] ~= 11 then return "object " .. tostring(first.Items.Objects[0]) end
+                if combo.Items.Count ~= 1 or combo.Items[0] ~= "one" then return "combo box: " .. combo.Items.Text end
+                if memo.Lines.Count ~= 1 or memo.Text ~= "one" then return "memo: " .. memo.Text end
+                if group.Items.Count ~= 1 or group.Items[0] ~= "one" then return "radio group: " .. group.Items.Text end
+                if second.Items.Count ~= 2 or second.Items[1] ~= "three" then return "second list box: " .. second.Items.Text end
+                memo.Lines = memo.Lines
+                if memo.Text ~= "one" then return "assigned to itself: " .. memo.Text end
+                local changes = 0
+                memo.OnChange = function() changes = changes + 1 end
+                memo.Lines = second.Items
+                memo.Lines.add("four")
+                if memo.Lines.Count ~= 3 or second.Items.Count ~= 2 or changes ~= 2 then return "memo after another box: " .. memo.Text .. " " .. changes end
+                form.destroy()
+                return "ok")LUA");
+        }
+
         void BrokenFormTakesThePrint(Engine& engine)
         {
             LuaCheck(engine, "print goes into a memo that is then assigned wrongly", R"LUA(
@@ -1237,6 +1270,22 @@ namespace Manifold::Tests
             engine.Lua().Console().Visit(0, engine.Lua().Console().Count(), [&](std::size_t, const Lua::ConsoleEntry& entry) { told += entry.PlainText() + "\n"; });
             CHECK_MSG(told.find("Broken") != std::string::npos, "with print taken by the script, the Lua output says of a form that is not shown: " + told);
             LuaCheck(engine, "print put back", "print = printBefore wellForm.destroy() brokenForm.destroy() return 'ok'");
+        }
+
+        void SubItemsAssigned(Engine& engine)
+        {
+            LuaCheck(engine, "SubItems from one list", R"LUA(
+                local form, list = createForm(false), createStringlist()
+                local view = createListView(form)
+                local first, second = view.Items.add(), view.Items.add()
+                list.add("one")
+                first.SubItems = list
+                list.clear()
+                list.add("two")
+                second.SubItems = list
+                local text = first.SubItems[0]
+                form.destroy()
+                return text == "one" and "ok" or "the first row shows " .. tostring(text))LUA");
         }
 
         void ScriptLayout(Engine& engine)
@@ -1963,7 +2012,9 @@ namespace Manifold::Tests
         ScriptForms(engine);
         BrokenFormAlone(engine);
         StringListEdits(engine);
+        StringListsAssigned(engine);
         BrokenFormTakesThePrint(engine);
+        SubItemsAssigned(engine);
         ScriptLayout(engine);
         PaintBoxCanvas(engine);
         ScriptSettings(engine);

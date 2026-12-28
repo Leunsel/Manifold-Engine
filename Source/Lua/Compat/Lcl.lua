@@ -698,6 +698,7 @@ Impl.strings = {
     if source and source.items then
       for i, line in ipairs(source.items) do
         d.items[i] = line
+        d.data[i] = source.data[i]
       end
     end
     stringsChanged(self, d)
@@ -786,6 +787,20 @@ Impl.strings = {
     file:close()
   end,
 }
+local function copiesTo(name)
+  return function(self, d, value)
+    if not inherits(value, "strings") then
+      d.props[name] = value
+      return
+    end
+    if not inherits(self[name], "strings") then
+      d.props[name] = nil
+    end
+    if not rawequal(value, self[name]) then
+      self[name].assign(value)
+    end
+  end
+end
 ExtraParents.stringlist = "strings"
 Defaults.stringlist = { sorted = false, duplicates = 0, casesensitive = false }
 
@@ -814,6 +829,7 @@ Get.memo = {
   caption = function(self, d) return Get.memo.text(self, d) end,
 }
 Set.memo = {
+  lines = copiesTo("lines"),
   text = function(self, d, value) self.Lines.Text = value end,
   caption = function(self, d, value) self.Lines.Text = value end,
 }
@@ -859,6 +875,7 @@ end
 Defaults.combobox = { items = function(self) return new("stringlist", self) end, itemindex = -1, style = 0, dropdowncount = 8, readonly = false }
 Get.combobox = { text = listText, caption = listText }
 Set.combobox = {
+  items = copiesTo("items"),
   text = function(self, d, value)
     d.props.text = tostring(value)
     local found = self.Items.indexOf(tostring(value))
@@ -876,6 +893,7 @@ Set.combobox = {
 Impl.combobox = { clear = function(self) self.Items.clear() D[self].props.itemindex = -1 D[self].props.text = "" end }
 
 Defaults.listbox = { items = function(self) return new("stringlist", self) end, itemindex = -1, multiselect = false }
+Set.listbox = { items = copiesTo("items") }
 Get.listbox = { text = listText, selcount = function(self, d) return (d.props.itemindex or -1) >= 0 and 1 or 0 end }
 Indexed.listbox = {
   selected = {
@@ -885,6 +903,7 @@ Indexed.listbox = {
 }
 Impl.listbox = { clear = function(self) self.Items.clear() D[self].props.itemindex = -1 end, getitemindex = function(self) return D[self].props.itemindex or -1 end, setitemindex = function(self, v) D[self].props.itemindex = v end }
 
+Set.radiogroup = { items = copiesTo("items") }
 Defaults.radiogroup = { items = function(self) return new("stringlist", self) end, itemindex = -1, columns = 1 }
 Defaults.checkbox = { checked = false, state = 0, allowgrayed = false }
 local function luaShowOnPrint()
@@ -1217,6 +1236,7 @@ Get.listitem = {
   end,
   owner = function(self, d) return d.listOwner end,
 }
+Set.listitem = { subitems = copiesTo("subitems") }
 Impl.listitem = {
   delete = function(self) local d = D[self] if d.listOwner then removeValue(D[d.listOwner].items, self) end end,
   makevisible = noop,
