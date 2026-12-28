@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <windows.h>
+#include <winioctl.h>
 
 namespace Manifold::Tests
 {
@@ -180,6 +181,60 @@ namespace Manifold::Tests
             }
             CHECK(superseded == 1 && duplicates == 1 && builtIn == 2);
             CHECK(Get(clash, "Alpha").Shape == Autorun::Shape::File && Get(clash, "Beta").Shape == Autorun::Shape::Folder);
+        }
+
+        // A junction that leads to itself: Windows gives up on it (ERROR_CANT_RESOLVE_FILENAME).
+        bool LoopAt(const std::filesystem::path& path)
+        {
+            struct MountPoint
+            {
+                DWORD Tag = IO_REPARSE_TAG_MOUNT_POINT;
+                WORD DataBytes = 0;
+                WORD Reserved = 0;
+                WORD NameOffset = 0;
+                WORD NameBytes = 0;
+                WORD PrintOffset = 0;
+                WORD PrintBytes = 0;
+                wchar_t Path[600] = L"";
+            } point;
+            const std::wstring target = L"\\??\\" + path.wstring();
+            if (!::CreateDirectoryW(path.c_str(), nullptr) || target.size() > 500)
+                return false;
+            target.copy(point.Path, target.size());
+            point.NameBytes = static_cast<WORD>(target.size() * sizeof(wchar_t));
+            point.PrintOffset = static_cast<WORD>(point.NameBytes + sizeof(wchar_t));
+            point.DataBytes = static_cast<WORD>(point.PrintOffset + sizeof(wchar_t) + 8);
+            const HANDLE folder = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            DWORD done = 0;
+            const BOOL made = ::DeviceIoControl(folder, FSCTL_SET_REPARSE_POINT, &point, point.DataBytes + 8u, nullptr, 0, &done, nullptr);
+            ::CloseHandle(folder);
+            return made != FALSE;
+        }
+
+        void LoopChecks(const char* where)
+        {
+            Tree tree("loop");
+            tree.Put("Loose.lua", "");
+            tree.Put("modules/Before.lua", "");
+            tree.Put("modules/Folder/init.lua", "");
+            tree.Put("modules/Folder/zz.lua", "return 1");
+            const std::filesystem::path loop = (tree.Autorun() / where).make_preferred();
+            CHECK_MSG(LoopAt(loop), where);
+            std::string found = "ended with an exception";
+            std::string hash;
+            try
+            {
+                const std::vector<Module> modules = Autorun::Scan(tree.Autorun());
+                found = Names(modules);
+                hash = Get(modules, "Folder").Hash;
+            }
+            catch (const std::exception& error)
+            {
+                found += std::string(": ") + error.what();
+            }
+            CHECK_MSG(found == "Loose Before Folder", std::string("a junction that leads to itself at autorun/") + where + ": the scan " + found);
+            ::RemoveDirectoryW(loop.c_str());
+            CHECK_MSG(hash == Get(Autorun::Scan(tree.Autorun()), "Folder").Hash, "the junction changes what the hash of the module covers");
         }
 
         void OrderChecks()
@@ -519,6 +574,8 @@ namespace Manifold::Tests
         const int before = Totals().Failures;
         HeaderChecks();
         ScanChecks();
+        for (const char* where : { "loop", "modules/loop", "modules/Folder/loop" })
+            LoopChecks(where);
         OrderChecks();
         StoreChecks();
         LoaderChecks();

@@ -152,7 +152,7 @@ namespace Manifold::Autorun
             std::vector<std::filesystem::path> scripts;
             for (const auto& entry : std::filesystem::directory_iterator(from, error))
             {
-                if (entry.is_regular_file() && IsLua(entry.path()))
+                if (entry.is_regular_file(error) && IsLua(entry.path()))
                     scripts.push_back(entry.path());
             }
             std::sort(scripts.begin(), scripts.end());
@@ -166,11 +166,11 @@ namespace Manifold::Autorun
             for (const auto& entry : std::filesystem::directory_iterator(from, error))
             {
                 const std::filesystem::path& path = entry.path();
-                if (entry.is_regular_file() && IsLua(path))
+                if (entry.is_regular_file(error) && IsLua(path))
                 {
                     modules.push_back(Make(Shape::File, path, path, category, folder));
                 }
-                else if (entry.is_directory())
+                else if (entry.is_directory(error))
                 {
                     std::error_code ignored;
                     const std::filesystem::path init = path / L"init.lua";
@@ -351,7 +351,8 @@ namespace Manifold::Autorun
         std::error_code error;
         for (std::filesystem::recursive_directory_iterator it(module.Root, error), end; !error && it != end; it.increment(error))
         {
-            if (!it->is_regular_file() || !IsLua(it->path()))
+            std::error_code ignored;
+            if (!it->is_regular_file(ignored) || !IsLua(it->path()))
                 continue;
             std::string relative = Lower(RelativeText(it->path(), module.Root));
             std::replace(relative.begin(), relative.end(), '\\', '/');
