@@ -499,6 +499,27 @@ namespace Manifold
                         }
                     }
                 }
+                std::uint64_t whole = 0;
+                if (!custom && record.Type == Scan::ValueType::Binary)
+                {
+                    frozen = frozen.first(std::min(frozen.size(), sizeof(whole)));
+                    std::uint64_t held = 0;
+                    std::memcpy(&held, frozen.data(), frozen.size());
+                    if (!m_engine.Session().Process()->ReadExact(record.ResolvedAddress, &whole, frozen.size()))
+                        return;
+                    const std::uint64_t mask = (record.BitLength >= 64 ? ~0ull : ((1ull << record.BitLength) - 1)) << record.BitStart;
+                    whole = (whole & ~mask) | (held & mask);
+                    frozen = { reinterpret_cast<const std::uint8_t*>(&whole), frozen.size() };
+                }
+                else if (!custom && record.Type == Scan::ValueType::String)
+                {
+                    // the text ends at its terminator; what is behind it is not its value
+                    const std::size_t width = record.Unicode ? 2 : 1;
+                    std::size_t end = 0;
+                    while (end + width <= frozen.size() && (frozen[end] != 0 || frozen[end + width - 1] != 0))
+                        end += width;
+                    frozen = frozen.first(std::min(frozen.size(), end + width));
+                }
                 const bool answered = record.ObscuredAt != 0 && record.ObscuredAt == record.ResolvedAddress;
                 if (const Status written = WriteBytes(record, frozen); !written && answered)
                 {

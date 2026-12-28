@@ -711,6 +711,38 @@ local s = getAddressList().getMemoryRecordByID(99)
             engine.Tables().UpdateFreezes();
             CHECK_MSG(bytes == (std::vector<std::uint8_t>{ 1, 9, 9, 9 }), "01 frozen as 4 bytes, changed to a byte, the game wrote 09 09 09 09: " + HexBytes(bytes));
         }
+
+        // A frozen binary or text record holds its own bits or its text. The rest of the bytes it is read with stays the game's.
+        void FreezeWritesOnlyTheValue()
+        {
+            Settings settings;
+            settings.FreezeIntervalMs = 0;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            std::vector<std::uint8_t> bytes = { 0x01 };
+            Table::MemoryRecord& bit = engine.Table().AddValue("bit", Hex(reinterpret_cast<std::uintptr_t>(bytes.data())), Scan::ValueType::Binary);
+            CHECK(engine.SetActive(bit, true).Ok());
+            bytes[0] = 0x80;
+            engine.Tables().UpdateFreezes();
+            CHECK_MSG(bytes[0] == 0x81, "bit 0 frozen at 1, the game wrote 80: " + HexBytes(bytes));
+            bit.Active = false;
+            for (const std::size_t width : { std::size_t(1), std::size_t(2) })
+            {
+                std::vector<std::uint8_t> text(10 * width);
+                for (std::size_t i = 0; i < 3; ++i)
+                    text[i * width] = static_cast<std::uint8_t>("Bob"[i]);
+                text[4 * width] = 90;
+                Table::MemoryRecord& name = engine.Table().AddValue("name", Hex(reinterpret_cast<std::uintptr_t>(text.data())), Scan::ValueType::String);
+                name.Unicode = width == 2;
+                CHECK(engine.SetActive(name, true).Ok());
+                text[0] = 'R';
+                text[3 * width] = '!';
+                text[4 * width] = 100;
+                engine.Tables().UpdateFreezes();
+                CHECK_MSG(text[0] == 'B' && text[3 * width] == 0 && text[4 * width] == 100, "\"Bob\" frozen, the game wrote \"Rob!\" and 100 behind it: " + HexBytes(text));
+                name.Active = false;
+            }
+        }
     }
 
     int RunRecordDebugTests()
@@ -730,6 +762,7 @@ local s = getAddressList().getMemoryRecordByID(99)
         IncreaseThroughCustomType();
         DropDownValueBeforeDescription();
         FreezeFollowsSmallerType();
+        FreezeWritesOnlyTheValue();
         return Totals().Failures - before;
     }
 }
