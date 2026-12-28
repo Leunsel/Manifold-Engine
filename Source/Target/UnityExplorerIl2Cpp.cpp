@@ -1531,7 +1531,9 @@ namespace Manifold::Target
                     std::lock_guard state(m_stateLock);
                     if (m_tree.Generation == generation && sceneIndex < static_cast<int>(m_tree.Scenes.size()))
                     {
-                        m_tree.Scenes[static_cast<std::size_t>(sceneIndex)].Loading = false;
+                        // ∑ Stop takes the mark away itself, and a request made after it may have set a new one.
+                        if (error.empty() || m_abort.load() == m_jobAbort)
+                            m_tree.Scenes[static_cast<std::size_t>(sceneIndex)].Loading = false;
                         m_tree.Scenes[static_cast<std::size_t>(sceneIndex)].RootsLoaded = error.empty();
                     }
                 }
@@ -1624,7 +1626,8 @@ namespace Manifold::Target
             std::lock_guard state(m_stateLock);
             if (m_tree.Generation == generation && nodeIndex < static_cast<int>(m_tree.Nodes.size()))
             {
-                m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].Loading = false;
+                if (error.empty() || m_abort.load() == m_jobAbort)
+                    m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].Loading = false;
                 m_tree.Nodes[static_cast<std::size_t>(nodeIndex)].ChildrenLoaded = error.empty();
                 for (UnityNode& node : nodes)
                 {

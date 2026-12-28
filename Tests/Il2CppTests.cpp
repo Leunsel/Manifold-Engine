@@ -906,6 +906,29 @@ namespace Manifold::Tests
         CHECK(unity.Tree().Nodes[static_cast<std::size_t>(camera)].ChildrenLoaded);
         CHECK(counter("g_il2cppInvokes") > invokesPaused);
 
+        // The window asks again for what Stop ended while the old request is still on its way out: the new one waits, and the old one may not say otherwise.
+        CHECK(Act(unity, [&] { unity.ReadScenes(); }));
+        CHECK(Act(unity, [&] { unity.ExpandScene(0); }));
+        {
+            const int node = std::max(0, NodeNamed(unity.Tree(), "Enemies"));
+            bool scene = false;
+            bool object = false;
+            const auto ended = unity.RunForScript("A request that Stop ended", [&]
+                {
+                    unity.Cancel();
+                    unity.ExpandScene(1);
+                    (unity.*Private(ExpandSceneTag{}))(1);
+                    scene = unity.Tree().Scenes[1].Loading;
+                    unity.ExpandNode(node);
+                    (unity.*Private(ExpandNodeTag{}))(node);
+                    object = unity.Tree().Nodes[static_cast<std::size_t>(node)].Loading;
+                    return Status::Success();
+                });
+            CHECK(ended->Wait(std::chrono::seconds(15)).Ok());
+            CHECK_MSG(scene && object, std::string("a request that Stop ended says that nothing reads the ") + (scene ? "" : "scene ") + (object ? "" : "GameObject ") + "that was asked for again");
+            CHECK(Until([&] { const Target::UnityTree now = unity.Tree(); return now.Scenes[1].RootsLoaded && now.Nodes[static_cast<std::size_t>(node)].ChildrenLoaded; }, 5000));
+        }
+
         // A long list that Stop ends half way is read from its start the next time, and nothing of it is listed twice.
         CHECK(Act(unity, [&] { unity.ReadScenes(); }));
         CHECK(Act(unity, [&] { unity.ExpandScene(1); }));

@@ -3051,6 +3051,8 @@ namespace Manifold::Tests
         struct TreeTag {};
         struct OpenStaticsTag {};
         struct EditMemberTag {};
+        struct ExpandNodeTag {};
+        struct ExpandSceneTag {};
         constexpr auto Private(OpenObjectTag);
         constexpr auto Private(FilterTag);
         constexpr auto Private(FieldsTag);
@@ -3058,6 +3060,8 @@ namespace Manifold::Tests
         constexpr auto Private(TreeTag);
         constexpr auto Private(OpenStaticsTag);
         constexpr auto Private(EditMemberTag);
+        constexpr auto Private(ExpandNodeTag);
+        constexpr auto Private(ExpandSceneTag);
         template struct Reach<OpenObjectTag, &UI::MonoWindow::OpenObject>;
         template struct Reach<FilterTag, &UI::MonoWindow::m_memberFilter>;
         template struct Reach<FieldsTag, &UI::MonoWindow::m_showFields>;
@@ -3065,6 +3069,8 @@ namespace Manifold::Tests
         template struct Reach<TreeTag, &Target::UnityExplorer::m_tree>;
         template struct Reach<OpenStaticsTag, &UI::MonoWindow::OpenStatics>;
         template struct Reach<EditMemberTag, &UI::MonoWindow::m_editMember>;
+        template struct Reach<ExpandNodeTag, &Target::UnityExplorer::DoExpandNode>;
+        template struct Reach<ExpandSceneTag, &Target::UnityExplorer::DoExpandScene>;
 
         // The test target as a Unity game, opened with its classes read, and the Mono window over it.
         struct UnityGame
@@ -3538,6 +3544,30 @@ namespace Manifold::Tests
             behind("a reading that failed", [&] { unity.ReadScenes(); });
         }
 
+        struct DoSearchTag {};
+        constexpr auto Private(DoSearchTag);
+        template struct Reach<DoSearchTag, &Target::UnityExplorer::DoSearch>;
+
+        // A search that a new one ended does not show its rest as the result of the new one, which still waits.
+        void EndedSearchLeavesTheNewOneWaiting(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::UnityExplorer& unity = game.Unity();
+            Target::UnitySearchResult during;
+            CHECK(unity.RunForScript("A search that a new one ended", [&]
+                {
+                    unity.Search({ "Game.Hero", "", false });
+                    (unity.*Private(DoSearchTag{}))({ "Game.Stats", "", false });
+                    during = unity.SearchResult();
+                    return Status::Success();
+                })->Wait(std::chrono::seconds(20)).Ok());
+            CHECK_MSG(during.Running && during.Request.ClassName == "Game.Hero", "while the search for Game.Hero waits, the ended one for " + during.Request.ClassName + " is shown" + (during.Done ? " as done" : ""));
+            game.Settle();
+            CHECK(unity.SearchResult().Done && unity.SearchResult().Request.ClassName == "Game.Hero");
+        }
+
         // The Mono test game has no agent, so its scene list is made here and reading the children of an object fails.
         void UnreadableChildrenKeepTheirCount(const std::filesystem::path& target)
         {
@@ -3567,6 +3597,34 @@ namespace Manifold::Tests
             const std::size_t at = text.find("Player");
             CHECK_MSG(text.find("Player  (3)") != std::string::npos && text.find("Read Again") != std::string::npos,
                 "a GameObject whose three children could not be read shows " + (at == std::string::npos ? "nothing" : ReplaceAll(text.substr(at, 60), "\n", " | ")));
+        }
+
+        // CheckIl2CppScene does this on IL2CPP. The Mono test game has no agent, so here every request ends with an error.
+        void EndedRequestLeavesTheNewOneWaiting(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::UnityExplorer& unity = game.Unity();
+            bool scene = false;
+            bool object = false;
+            const auto ended = unity.RunForScript("A request that Stop ended", [&]
+                {
+                    Target::UnityTree& tree = unity.*Private(TreeTag{});
+                    tree.Scenes.resize(1);
+                    tree.Nodes.resize(1);
+                    unity.Cancel();
+                    unity.ExpandScene(0);
+                    (unity.*Private(ExpandSceneTag{}))(0);
+                    scene = unity.Tree().Scenes[0].Loading;
+                    unity.ExpandNode(0);
+                    (unity.*Private(ExpandNodeTag{}))(0);
+                    object = unity.Tree().Nodes[0].Loading;
+                    return Status::Success();
+                });
+            CHECK(ended->Wait(std::chrono::seconds(20)).Ok());
+            CHECK_MSG(scene && object, std::string("a request that Stop ended says that nothing reads the ") + (scene ? "" : "scene ") + (object ? "" : "GameObject ") + "that was asked for again");
+            game.Settle();
         }
 
         // A thread static has no address in the storage that all threads share, so its menu may not offer one.
@@ -4031,7 +4089,9 @@ namespace Manifold::Tests
             UnreadableListsTakeNoMemory(target);
             SteppingDoesNotHoldTheWindow(target);
             EditKeepsTheMessageBeforeIt(target);
+            EndedSearchLeavesTheNewOneWaiting(target);
             UnreadableChildrenKeepTheirCount(target);
+            EndedRequestLeavesTheNewOneWaiting(target);
             ThreadStaticHasNoAddress(target);
             ScriptFormClicks();
             ScriptFormDisabled();
