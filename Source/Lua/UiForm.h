@@ -185,6 +185,8 @@ namespace Manifold::Lua
     std::span<const FormTemplate> FormTemplates();
     std::vector<std::pair<std::string, std::string>> FormHandlerList(const FormDocument& form);
     FormMerge FormMergeScript(std::string_view script, const FormDocument& form);
+    // the entries of "handlers = { go = ..., ["stop"] = ... }" and where each one begins
+    std::map<std::string, std::size_t> FormHandlerTable(std::string_view script);
     int FormFunctionLine(std::string_view script, std::string_view name);
     std::optional<FormFunction> FormFindFunction(std::string_view script, std::string_view name);
     std::string FormFunctionBody(std::string_view script, std::string_view name);

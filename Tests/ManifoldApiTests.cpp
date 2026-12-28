@@ -2862,6 +2862,43 @@ return M
             CHECK(Lua::FormLuaString("a\"b\\c") == "\"a\\\"b\\\\c\"");
         }
 
+        void UiFormHandlerTable()
+        {
+            Lua::FormDocument form = Lua::NewForm("Table");
+            const int button = Lua::FormAdd(form, Lua::UiKind::Button, form.Window);
+            form.Meta[button].Handlers["onClick"] = "go";
+            const int box = Lua::FormAdd(form, Lua::UiKind::Checkbox, form.Window);
+            form.Meta[box].Handlers["onChange"] = "fresh";
+            const std::string head = "local ui = manifold.ui\n";
+            const std::string tail = "\nui.form.build(form, handlers)\n";
+            const auto added = [&](const std::string& table)
+                {
+                    std::string names;
+                    for (const std::string& name : Lua::FormMergeScript(head + table + tail, form).Added)
+                        names += name + " ";
+                    return names;
+                };
+            for (const char* table : { "local handlers = {\n  go = function(w)\n    print(w)\n  end,\n}\n", "handlers = { other = 1, go = function(w) local x = { 1 } end }\n", "handlers = { [\"go\"] = print }\n",
+                     "local handlers = { other = function(w) if w then return end end; go = print }\n" })
+                CHECK_MSG(added(table) == "fresh ", std::string("functions added beside ") + table + ": " + added(table));
+            // what looks like an entry but is none
+            for (const char* table : { "handlers = {}\nlocal t = { go = 1 }\n", "handlers = { other = { go = print } }\n", "handlers = { other = function() local a, go = 1, 2 a, go = go, a end }\n", "handlers = { -- go = print\n}\n" })
+                CHECK_MSG(added(table) == "go fresh ", std::string("functions added beside ") + table + ": " + added(table));
+
+            const std::string script = head + "local handlers = {\n  go = function(w)\n    print(w)\n  end,\n}\n" + tail;
+            CHECK_EQ(Lua::FormFunctionLine(script, "go"), 3);
+            const std::string longer = Lua::FormAddLine(script, "go", "x()").value_or("nothing");
+            CHECK_MSG(longer.find("  go = function(w)\n    print(w)\n    x()\n  end,\n}\n") != std::string::npos, longer);
+        }
+
+        // The editor wrote an empty function below the table before it knew the table: the empty one is what runs.
+        void UiFormLineInTheOneThatRuns()
+        {
+            const std::string script = "local handlers = { go = function(w) print(w) end }\nfunction handlers.go(w)\nend\n";
+            const std::string longer = Lua::FormAddLine(script, "go", "x()").value_or("nothing");
+            CHECK_MSG(longer.find("function handlers.go(w)\n  x()\nend\n") != std::string::npos, longer);
+        }
+
         void UiFormLineAtReturn()
         {
             const auto added = [](const std::string& function) { return Lua::FormAddLine(function, "go", "x()").value_or("nothing"); };
@@ -3627,6 +3664,8 @@ return M
         UiFormRules(engine);
         UiLayoutOptions(engine);
         UiFormEditing();
+        UiFormHandlerTable();
+        UiFormLineInTheOneThatRuns();
         UiFormLineAtReturn();
         UiFormUpdates(engine);
         UiTrainer(engine);

@@ -1963,6 +1963,8 @@ namespace Manifold::Lua
         static const std::regex kFormAnchor(R"((^|\n)[^\n]*\bform\s*\.\s*(load|build)\s*\()");
         static const std::regex kWindowAnchor(R"((^|\n)[^\n]*\bwindow\s*\.\s*create\s*\()");
         std::set<std::string> defined;
+        for (const auto& [name, begin] : FormHandlerTable(script))
+            defined.insert(name);
         for (auto it = std::sregex_iterator(merge.Text.begin(), merge.Text.end(), kDefined); it != std::sregex_iterator(); ++it)
         {
             for (int group = 1; group <= 3; ++group)
@@ -2117,14 +2119,43 @@ namespace Manifold::Lua
         }
     }
 
+    std::map<std::string, std::size_t> FormHandlerTable(std::string_view script)
+    {
+        using W = LuaToken::Type;
+        const std::vector<LuaToken> tokens = Tokenize(script);
+        std::map<std::string, std::size_t> entries;
+        int depth = 0;
+        for (std::size_t i = 2; i < tokens.size(); ++i)
+        {
+            const std::string_view text = tokens[i].Kind == W::String ? std::string_view() : tokens[i].Text;
+            if (depth == 0 && !(text == "{" && Is(tokens, i - 1, W::Symbol, "=") && Is(tokens, i - 2, W::Word, "handlers") && !(i > 2 && Is(tokens, i - 3, W::Symbol, "."))))
+                continue;
+            if (depth == 1 && (Is(tokens, i - 1, W::Symbol, "{") || Is(tokens, i - 1, W::Symbol, ",") || Is(tokens, i - 1, W::Symbol, ";")) && Is(tokens, text == "[" ? i + 3 : i + 1, W::Symbol, "="))
+                entries.emplace(tokens[text == "[" ? i + 1 : i].Text, tokens[i].Begin);
+            if (text == "{" || text == "(" || text == "[" || text == "function" || text == "do" || text == "if" || text == "repeat")
+                ++depth;
+            else if (text == "}" || text == ")" || text == "]" || text == "end" || text == "until")
+                --depth;
+        }
+        return entries;
+    }
+
     std::optional<FormFunction> FormFindFunction(std::string_view script, std::string_view name)
     {
         if (!FormIsIdentifier(name))
             return std::nullopt;
         using W = LuaToken::Type;
         const std::vector<LuaToken> tokens = Tokenize(script);
-        for (std::size_t i = 0; i < tokens.size(); ++i)
+        std::size_t entry = script.size();
+        for (std::size_t n = 0; n < tokens.size() * 2; ++n)
         {
+            const std::size_t i = n % tokens.size();
+            if (n == tokens.size()) // nothing else defines it: a second round with its place in the handlers table
+            {
+                const std::map<std::string, std::size_t> table = FormHandlerTable(script);
+                if (const auto found = table.find(std::string(name)); found != table.end())
+                    entry = found->second;
+            }
             std::size_t begin = 0;
             std::size_t open = 0;
             if (Is(tokens, i, W::Word, "function") && Is(tokens, i + 1, W::Word, "handlers") && Is(tokens, i + 2, W::Symbol, ".") && Is(tokens, i + 3, W::Word, name) && Is(tokens, i + 4, W::Symbol, "("))
@@ -2153,6 +2184,13 @@ namespace Manifold::Lua
             {
                 begin = tokens[i].Begin;
                 open = i + 6;
+            }
+            else if (entry == tokens[i].Begin)
+            {
+                begin = tokens[i].Begin;
+                open = i + (Is(tokens, i, W::Symbol, "[") ? 5 : 3);
+                if (!Is(tokens, open - 1, W::Word, "function") || !Is(tokens, open, W::Symbol, "("))
+                    continue;
             }
             else
                 continue;
