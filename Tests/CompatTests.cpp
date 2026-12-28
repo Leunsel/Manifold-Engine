@@ -420,6 +420,29 @@ namespace Manifold::Tests
                 return "ok")LUA");
             CHECK_MSG(!engine.Lua().DissectStructure(engine.Structures().Add("Destroyed"), 0x7777), "a structure its dissect override destroyed was sorted afterwards");
             LuaCheck(engine, "unregister the destroying override", "return unregisterStructureDissectOverride(destroyOverrideId) and 'ok' or 'unregister'");
+            LuaCheck(engine, "callbacks that remove the next one", R"LUA(
+                strayCalls, strays = "", {}
+                local function remover(register, unregister, kind)
+                    local first, second
+                    first = register(function()
+                        if not second then return end
+                        unregister(second)
+                        second = nil
+                        local later = register(function() strayCalls = strayCalls .. kind .. " " return kind end)
+                        strays[#strays + 1] = function() return unregister(first) and unregister(later) end
+                    end)
+                    second = register(function() return "removed" end)
+                end
+                remover(registerStructureNameLookup, unregisterStructureNameLookup, "name")
+                remover(registerStructureDissectOverride, unregisterStructureDissectOverride, "dissect")
+                return "ok")LUA");
+            CHECK_MSG(!engine.Lua().LookupStructureName(0x5678), "a structure name lookup removed during the lookup was called");
+            Table::StructDefinition& unfilled = engine.Structures().Add("Callback test 3");
+            CHECK_MSG(!engine.Lua().DissectStructure(unfilled, 0x9999), "a dissect override removed during the lookup was called");
+            engine.Structures().Remove(unfilled);
+            LuaCheck(engine, "the removed callbacks", R"LUA(
+                if #strays ~= 2 or not strays[1]() or not strays[2]() then return "unregister" end
+                return strayCalls == "" and "ok" or "a function registered during the lookup was called in the place of a removed one: " .. strayCalls)LUA");
             LuaCheck(engine, "unregister structure callbacks", R"LUA(
                 if not unregisterStructureNameLookup(structureLookupId) or not unregisterStructureDissectOverride(structureOverrideId) then return "unregister" end
                 if unregisterStructureNameLookup(structureLookupId) then return "unregistered twice" end
@@ -837,6 +860,18 @@ namespace Manifold::Tests
                 if not unregisterSymbolLookupCallback(symbolFailureId) or not unregisterSymbolLookupCallback(symbolStartId) then return "unregister" end
                 if unregisterSymbolLookupCallback(symbolFailureId) then return "unregistered twice" end
                 if getAddressSafe("Game::Thing::vftable") ~= nil then return "still resolved" end
+                local second
+                local first = registerSymbolLookupCallback(function(name)
+                    if name ~= "Removed" or not second then return end
+                    unregisterSymbolLookupCallback(second)
+                    second = nil
+                    later = registerSymbolLookupCallback(function() return 0x7000 end, slStart)
+                end, slFailure)
+                second = registerSymbolLookupCallback(function(name) if name == "Removed" then return 0x6000 end end, slFailure)
+                local found = getAddressSafe("Removed")
+                unregisterSymbolLookupCallback(first)
+                unregisterSymbolLookupCallback(later)
+                if found ~= nil then return ("a callback removed during the lookup was called: %X"):format(found) end
                 return "ok")LUA");
         }
 

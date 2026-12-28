@@ -883,7 +883,7 @@ namespace Manifold::Lua
         const std::map<int, SymbolCallback> callbacks = m_symbolLookups;
         for (const auto& [id, callback] : callbacks)
         {
-            if (callback.First != first)
+            if (callback.First != first || !m_symbolLookups.count(id))
                 continue;
             const int top = lua_gettop(m_state);
             lua_pushlstring(m_state, name.data(), name.size());
@@ -934,6 +934,8 @@ namespace Manifold::Lua
         const std::map<int, int> callbacks = m_structureNameLookups;
         for (const auto& [id, reference] : callbacks)
         {
+            if (!m_structureNameLookups.count(id))
+                continue;
             const int top = lua_gettop(m_state);
             lua_pushinteger(m_state, static_cast<lua_Integer>(address));
             std::string error;
@@ -960,6 +962,8 @@ namespace Manifold::Lua
         const std::map<int, int> callbacks = m_dissectOverrides;
         for (const auto& [id, reference] : callbacks)
         {
+            if (!m_dissectOverrides.count(id))
+                continue;
             const int top = lua_gettop(m_state);
             PushStructureObject(m_state, &definition);
             lua_pushinteger(m_state, static_cast<lua_Integer>(address));
