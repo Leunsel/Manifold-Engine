@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 
 #include <windows.h>
 #include <dbghelp.h>
@@ -115,6 +116,9 @@ namespace Manifold::Target
             return;
         }
 
+        wchar_t standard[4096] = L"";
+        ::SymGetSearchPathW(process, standard, static_cast<DWORD>(std::size(standard)));
+
         std::vector<ModuleInfo> wanted;
         wanted.reserve(modules.size());
         for (const ModuleInfo& module : modules)
@@ -127,6 +131,8 @@ namespace Manifold::Target
         {
             if (m_stop)
                 break;
+            // ∑ dbghelp looks for a PDB beside its module only when that folder is in the search path.
+            ::SymSetSearchPathW(process, (std::filesystem::path(module.Path).parent_path().wstring() + L";" + standard).c_str());
             const DWORD64 loaded = ::SymLoadModuleExW(process, nullptr, module.Path.c_str(), nullptr, module.Base,
                 static_cast<DWORD>(module.Size), nullptr, 0);
             if (loaded || ::GetLastError() == ERROR_SUCCESS)

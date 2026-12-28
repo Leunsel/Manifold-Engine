@@ -9,6 +9,7 @@
 #include "Disasm/Disassembler.h"
 #include "Lua/LuaEngine.h"
 #include "Target/CodeMap.h"
+#include "Target/PdbSymbols.h"
 #include "Target/Process.h"
 
 #include <windows.h>
@@ -17,6 +18,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <iterator>
 #include <limits>
 #include <vector>
@@ -1091,6 +1093,30 @@ namespace Manifold::Tests
         }
     }
 
+    namespace
+    {
+        // A program with its PDB beside it, whose path in the program is only a file name.
+        void PdbBesideProgram(Engine& engine)
+        {
+            wchar_t self[MAX_PATH] = L"";
+            ::GetModuleFileNameW(nullptr, self, MAX_PATH);
+            const std::filesystem::path path = std::filesystem::path(self).replace_filename(L"TestTarget.exe");
+            const HMODULE mapped = ::LoadLibraryExW(path.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+            const std::shared_ptr<Target::Process> process = engine.Process();
+            process->RefreshModules();
+            const auto module = process->FindModule("TestTarget.exe");
+            CHECK(mapped && module);
+            if (!mapped || !module)
+                return;
+            Target::PdbSymbols pdb;
+            CHECK(pdb.Begin(process->Handle(), { *module }, false) && pdb.WaitUntilLoaded(60000));
+            CHECK_MSG(pdb.Resolve("main").has_value(), "the PDB beside TestTarget.exe was not read");
+            pdb.End();
+            ::FreeLibrary(mapped);
+            process->RefreshModules();
+        }
+    }
+
     int RunDisasmTests()
     {
         const int before = Totals().Failures;
@@ -1124,6 +1150,7 @@ namespace Manifold::Tests
         CheatEngineExtraLive(engine);
         ChainedUnwind();
         InstructionHelp();
+        PdbBesideProgram(engine);
         engine.CloseProcess();
         return Totals().Failures - before;
     }
