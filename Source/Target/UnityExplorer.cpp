@@ -249,6 +249,14 @@ namespace Manifold::Target
             std::pair<std::string, std::function<void()>> job;
             {
                 std::unique_lock lock(m_jobLock);
+                if (m_jobs.empty())
+                {
+                    // ∑ Under the lock that Stop empties the queue with, so no job is waited for that is gone.
+                    std::lock_guard state(m_stateLock);
+                    m_status.Busy = false;
+                    m_status.Task.clear();
+                    m_status.Generation = ++m_generation;
+                }
                 while (!m_stopping && m_jobs.empty())
                 {
                     if (m_jobWake.wait_for(lock, kHeartbeatEvery) == std::cv_status::timeout && m_agent && m_agent->Connected())
@@ -279,17 +287,6 @@ namespace Manifold::Target
             catch (const std::exception& error)
             {
                 Fail(std::string("internal error: ") + error.what());
-            }
-            bool idle = false;
-            {
-                std::lock_guard lock(m_jobLock);
-                idle = m_jobs.empty();
-            }
-            {
-                std::lock_guard state(m_stateLock);
-                m_status.Busy = !idle;
-                if (idle)
-                    m_status.Task.clear();
             }
             Publish();
         }

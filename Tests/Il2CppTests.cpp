@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -90,18 +91,21 @@ namespace Manifold::Tests
         struct DrainBlockTag {};
         struct ScratchTag {};
         struct CallTag {};
+        struct StateLockTag {};
         constexpr auto Private(ExpandNodeTag);
         constexpr auto Private(ExpandSceneTag);
         constexpr auto Private(ControlTag);
         constexpr auto Private(DrainBlockTag);
         constexpr auto Private(ScratchTag);
         constexpr auto Private(CallTag);
+        constexpr auto Private(StateLockTag);
         template struct Reach<ExpandNodeTag, &Target::UnityExplorer::DoExpandNode>;
         template struct Reach<ExpandSceneTag, &Target::UnityExplorer::DoExpandScene>;
         template struct Reach<ControlTag, &Target::RemoteCall::m_control>;
         template struct Reach<DrainBlockTag, &Target::RemoteCall::m_drainBlock>;
         template struct Reach<ScratchTag, &Target::RemoteCall::m_data>;
         template struct Reach<CallTag, &Target::MonoBridge::m_call>;
+        template struct Reach<StateLockTag, &Target::UnityExplorer::m_stateLock>;
 
         std::uint64_t ReadValue(const Target::Process& process, std::uint64_t address)
         {
@@ -214,6 +218,29 @@ namespace Manifold::Tests
             CHECK(queued->Wait(0ms).Code == ErrorCode::UnityNoFrame);
             release = true;
             CHECK(blocker->Wait(15s).Ok());
+
+            // Stop behind a job that has seen another one waiting: the lock holds the job thread there while Stop empties the queue.
+            release = false;
+            std::atomic<bool> running = false;
+            blocker = unity.RunForScript("A slow job", [&]
+                {
+                    running = true;
+                    Until([&] { return release.load(); }, 5000);
+                    return Status::Success();
+                });
+            queued = unity.RunForScript("A queued job", [] { return Status::Success(); });
+            CHECK(Until([&] { return running.load(); }, 5000));
+            std::thread stop;
+            {
+                std::lock_guard held(unity.*Private(StateLockTag{}));
+                release = true;
+                CHECK(blocker->Wait(15s).Ok());
+                std::this_thread::sleep_for(50ms);
+                stop = std::thread([&] { unity.Cancel(); });
+                CHECK(queued->Wait(15s).Code == ErrorCode::UnityNoFrame);
+            }
+            stop.join();
+            CHECK_MSG(Until([&] { return !unity.State().Busy; }, 2000), "the explorer stays busy without a job after Stop: " + unity.State().Task);
         }
 
         int NodeNamed(const Target::UnityTree& tree, const std::string& name)
