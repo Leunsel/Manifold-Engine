@@ -764,6 +764,80 @@ namespace Manifold::Tests
         }
     }
 
+    namespace
+    {
+        // A DLL of one build: Alpha and one more export, and an unwind table whose second function starts at second.
+        std::vector<std::uint8_t> BuiltLibrary(std::uint64_t imageBase, std::uint32_t stamp, std::uint32_t alpha, const char* other, std::uint32_t second)
+        {
+            constexpr std::uint32_t kExports = 0x20;
+            struct Table
+            {
+                IMAGE_EXPORT_DIRECTORY Directory;
+                DWORD Functions[2];
+                DWORD Names[2];
+                WORD Ordinals[2];
+                char Text[2][16];
+            } table{};
+            std::vector<std::uint8_t> file = RelayImageFile(imageBase);
+            auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(file.data() + 0x40);
+            nt->FileHeader.TimeDateStamp = stamp;
+            nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT] = { kData + kExports, sizeof(table) };
+            const DWORD at = kData + kExports;
+            table.Directory.Base = 1;
+            table.Directory.NumberOfFunctions = 2;
+            table.Directory.NumberOfNames = 2;
+            table.Directory.AddressOfFunctions = at + offsetof(Table, Functions);
+            table.Directory.AddressOfNames = at + offsetof(Table, Names);
+            table.Directory.AddressOfNameOrdinals = at + offsetof(Table, Ordinals);
+            table.Functions[0] = kText + alpha;
+            table.Functions[1] = kText + kLeafAt;
+            table.Ordinals[1] = 1;
+            strcpy_s(table.Text[0], "Alpha");
+            strcpy_s(table.Text[1], other);
+            for (DWORD i = 0; i < 2; ++i)
+                table.Names[i] = at + offsetof(Table, Text) + i * sizeof(table.Text[0]);
+            Put(file, kFileAlignment * 2 + kExports, table);
+            Put(file, kFileAlignment * 3 + sizeof(UnwindEntry), UnwindEntry{ kText + second, kText + second + 8, kData });
+            return file;
+        }
+
+        // A DLL that is unloaded, built again and loaded at the same place, as a mod loader or a game with a hot reload does it.
+        void LoadedAgain(Engine& engine)
+        {
+            void* free = ::VirtualAlloc(nullptr, 0x10000, MEM_RESERVE, PAGE_NOACCESS);
+            const auto base = reinterpret_cast<std::uint64_t>(free);
+            ::VirtualFree(free, 0, MEM_RELEASE);
+            const std::string stem = "Manifold-Again-" + std::to_string(::GetCurrentProcessId());
+            const std::filesystem::path path = std::filesystem::temp_directory_path() / (stem + ".dll");
+            const auto load = [&](const std::vector<std::uint8_t>& file)
+                {
+                    std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+                    const HMODULE module = ::LoadLibraryExW(path.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+                    engine.Process()->RefreshModules();
+                    return module;
+                };
+            const auto resolve = [&](const char* name) { return engine.Symbols().Resolve(stem + "." + name).value_or(0); };
+            HMODULE module = load(BuiltLibrary(base, 1, kFrameAt, "Old", kSecondAt));
+            CHECK(module && reinterpret_cast<std::uint64_t>(module) == base);
+            CHECK_EQ(resolve("Alpha"), base + kText + kFrameAt);
+            CHECK(resolve("Old") != 0 && engine.CodeMap()->FunctionAt(base + kText + kSecondAt));
+
+            if (module)
+                ::FreeLibrary(module);
+            module = load(BuiltLibrary(base, 2, kPlayerAt, "New", kHookFunctionAt));
+            CHECK(module && reinterpret_cast<std::uint64_t>(module) == base);
+            CHECK_MSG(resolve("Alpha") == base + kText + kPlayerAt, "Alpha of the DLL loaded again is at +" + Hex(kText + kPlayerAt) + ", it resolves to +" + Hex(resolve("Alpha") - base));
+            CHECK(resolve("New") != 0 && resolve("Old") == 0);
+            const auto function = engine.CodeMap()->FunctionAt(base + kText + kHookFunctionAt);
+            CHECK_MSG(function && function->first == base + kText + kHookFunctionAt, "the function table is still the one of the old DLL");
+            if (module)
+                ::FreeLibrary(module);
+            engine.Process()->RefreshModules();
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+        }
+    }
+
     int RunRelayTests()
     {
         const int before = Totals().Failures;
@@ -779,6 +853,7 @@ namespace Manifold::Tests
         Labels(engine, image);
         AutoAssembled(engine, image);
         AutoAssembled32();
+        LoadedAgain(engine);
         engine.Symbols().UnregisterOwner(kOwner);
         engine.CloseProcess();
         return Totals().Failures - before;

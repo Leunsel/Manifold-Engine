@@ -52,11 +52,12 @@ namespace Manifold::Target
         Attach(nullptr, nullptr, nullptr);
     }
 
-    std::shared_ptr<const CodeMap::Table> CodeMap::LoadTable(std::uint64_t base, std::uint64_t size) const
+    std::shared_ptr<const CodeMap::Table> CodeMap::LoadTable(std::uint64_t base, std::uint64_t size, std::uint64_t mark) const
     {
         auto table = std::make_shared<Table>();
         table->Base = base;
         table->Size = size;
+        table->Mark = mark;
         std::shared_ptr<Process> process;
         {
             std::lock_guard lock(m_lock);
@@ -224,7 +225,7 @@ namespace Manifold::Target
             std::lock_guard lock(m_lock);
             if (!m_process)
                 return nullptr;
-            if (m_last && address >= m_last->Base && address - m_last->Base < m_last->Size)
+            if (m_last && m_lastModules == m_process->Modules() && address >= m_last->Base && address - m_last->Base < m_last->Size)
                 return m_last;
             process = m_process;
         }
@@ -242,18 +243,20 @@ namespace Manifold::Target
             return nullptr;
         {
             std::lock_guard lock(m_lock);
-            if (const auto found = m_tables.find(module->Base); found != m_tables.end() && found->second->Size == module->Size)
+            if (const auto found = m_tables.find(module->Base); found != m_tables.end() && found->second->Size == module->Size && (!module->Mark || found->second->Mark == module->Mark))
             {
+                m_lastModules = modules;
                 m_last = found->second;
                 return m_last;
             }
         }
         // A 32-bit process has no unwind table; the empty table still marks the
         // module, so its addresses are not handed to the Mono lookup.
-        std::shared_ptr<const Table> table = LoadTable(module->Base, module->Size);
+        std::shared_ptr<const Table> table = LoadTable(module->Base, module->Size, module->Mark);
         std::lock_guard lock(m_lock);
         m_tables[module->Base] = table;
         m_last = table;
+        m_lastModules = modules;
         return table;
     }
 

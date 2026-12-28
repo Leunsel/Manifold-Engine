@@ -1112,6 +1112,12 @@ namespace Manifold::Target
             if (m_modules && !m_modules->empty())
                 return;
         }
+        for (ModuleInfo& module : *modules)
+        {
+            char head[0x400] = "";
+            if (ReadExact(module.Base, head, sizeof(head)) && head[0] == 'M' && head[1] == 'Z')
+                module.Mark = std::hash<std::string_view>{}(std::string_view(head, sizeof(head)));
+        }
         auto spans = std::make_shared<std::vector<ModuleSpan>>();
         spans->reserve(modules->size());
         for (std::size_t i = 0; i < modules->size(); ++i)

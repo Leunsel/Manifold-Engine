@@ -580,10 +580,11 @@ namespace Manifold::Target
     {
         {
             std::lock_guard lock(m_exportLock);
-            if (const auto found = m_exports.find(module.Base); found != m_exports.end())
+            if (const auto found = m_exports.find(module.Base); found != m_exports.end() && (!module.Mark || found->second->Mark == module.Mark))
                 return found->second;
         }
         auto table = std::make_shared<ExportTable>();
+        table->Mark = module.Mark;
         if (m_process)
         {
             const Process& process = *m_process;

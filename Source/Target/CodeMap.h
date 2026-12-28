@@ -76,13 +76,14 @@ namespace Manifold::Target
         {
             std::uint64_t Base = 0;
             std::uint64_t Size = 0;
+            std::uint64_t Mark = 0;
             std::vector<Function> Functions;
             std::vector<Section> Sections;
         };
 
         static std::vector<Section> ReadSections(const Process& process, std::uint64_t base, std::uint64_t size);
         std::shared_ptr<const Table> TableFor(std::uint64_t address) const;
-        std::shared_ptr<const Table> LoadTable(std::uint64_t base, std::uint64_t size) const;
+        std::shared_ptr<const Table> LoadTable(std::uint64_t base, std::uint64_t size, std::uint64_t mark) const;
         std::optional<std::pair<std::uint64_t, std::uint64_t>> MonoRange(std::uint64_t address) const;
         bool AllocationStart(std::uint64_t address) const;
         std::optional<std::uint64_t> RunStart(std::uint64_t address, std::uint64_t floor) const;
@@ -95,5 +96,6 @@ namespace Manifold::Target
         mutable std::mutex m_lock;
         mutable std::unordered_map<std::uint64_t, std::shared_ptr<const Table>> m_tables;
         mutable std::shared_ptr<const Table> m_last;
+        mutable std::shared_ptr<const void> m_lastModules;
     };
 }

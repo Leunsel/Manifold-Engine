@@ -26,6 +26,7 @@ namespace Manifold::Target
         std::uint64_t Base = 0;
         std::uint64_t Size = 0;
         bool System = false;
+        std::uint64_t Mark = 0;  // tells one build from the next at the same base (a hash of the PE header)
 
         bool Contains(std::uint64_t address) const { return address >= Base && address < Base + Size; }
     };

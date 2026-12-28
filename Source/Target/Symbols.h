@@ -126,6 +126,7 @@ namespace Manifold::Target
             // from them: a name in the table always wins over a shown one.
             std::unordered_map<std::string, std::uint64_t> ByName;
             std::unordered_map<std::string, std::uint64_t> ByShown;
+            std::uint64_t Mark = 0;
         };
 
         std::shared_ptr<const ExportTable> Exports(const ModuleInfo& module) const;
