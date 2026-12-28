@@ -2056,7 +2056,7 @@ Impl.strings = {
     index = tonumber(index) or -1
     if index >= 0 and index < #d.items then
       table.remove(d.items, index + 1)
-      table.remove(d.data, index + 1)
+      table.move(d.data, index + 2, #d.items + 2, index + 1)
       stringsChanged(self, d)
     end
   end,
@@ -2064,6 +2064,8 @@ Impl.strings = {
     local d = D[self]
     index = math.max(0, math.min(tonumber(index) or 0, #d.items))
     table.insert(d.items, index + 1, tostring(text))
+    table.move(d.data, index + 1, #d.items - 1, index + 2)
+    d.data[index + 1] = nil
     stringsChanged(self, d)
   end,
   remove = function(self, text)
@@ -2071,6 +2073,7 @@ Impl.strings = {
     for i, line in ipairs(d.items) do
       if line == text then
         table.remove(d.items, i)
+        table.move(d.data, i + 1, #d.items + 2, i)
         stringsChanged(self, d)
         return i - 1
       end
@@ -2109,7 +2112,8 @@ Impl.strings = {
     local file = io.open(path, "rb")
     if not file then
       error("Unable to open file \"" .. tostring(path) .. "\"")
-    end
+)MLUA"),
+            std::string_view(R"MLUA(    end
     local text = file:read("a")
     file:close()
     if text:sub(1, 3) == "\239\187\191" then
@@ -2117,8 +2121,7 @@ Impl.strings = {
     end
     self.Text = text
   end,
-)MLUA"),
-            std::string_view(R"MLUA(  savetofile = function(self, path)
+  savetofile = function(self, path)
     local file = io.open(path, "wb")
     if not file then
       error("Unable to create file \"" .. tostring(path) .. "\"")
@@ -2419,12 +2422,12 @@ Set.menuitem = {
       return
     end
     removeValue(parent.items, self)
-    table.insert(parent.items, math.max(1, math.min((tonumber(value) or 0) + 1, #parent.items + 1)), self)
+)MLUA"),
+            std::string_view(R"MLUA(    table.insert(parent.items, math.max(1, math.min((tonumber(value) or 0) + 1, #parent.items + 1)), self)
   end,
 }
 IndexGet.menuitem = function(self, d, i) return d.items[i + 1] end
-)MLUA"),
-            std::string_view(R"MLUA(Indexed.menuitem = {
+Indexed.menuitem = {
   item = { get = function(self, d, i) return d.items[(tonumber(i) or -1) + 1] end, len = function(self, d) return #d.items end },
   items = { get = function(self, d, i) return d.items[(tonumber(i) or -1) + 1] end, len = function(self, d) return #d.items end },
 }
@@ -2763,7 +2766,8 @@ Impl.treenode = {
   delete = function(self) removeNode(self) end,
   deletechildren = function(self) local d = D[self] for i = #d.children, 1, -1 do removeNode(d.children[i]) end end,
   expand = function(self, recursive)
-    local function open(node, deep)
+)MLUA"),
+            std::string_view(R"MLUA(    local function open(node, deep)
       D[node].props.expanded = true
       if deep then
         for _, child in ipairs(D[node].children) do
@@ -2771,8 +2775,7 @@ Impl.treenode = {
         end
       end
     end
-)MLUA"),
-            std::string_view(R"MLUA(    open(self, recursive ~= false)
+    open(self, recursive ~= false)
     touchForms()
   end,
   collapse = function(self, recursive)
@@ -3118,13 +3121,13 @@ getLuaEngine = getLuaEngine or function()
     return luaEngineForm
   end
   luaEngineForm = new("tfrmluaengine")
-  local p = D[luaEngineForm].props
+)MLUA"),
+            std::string_view(R"MLUA(  local p = D[luaEngineForm].props
   p.name = "frmLuaEngine"
   p.caption = "Lua Engine"
   local function child(name, class, parent)
     local control = new(class, luaEngineForm)
-)MLUA"),
-            std::string_view(R"MLUA(    setParent(control, parent or luaEngineForm)
+    setParent(control, parent or luaEngineForm)
     D[control].props.name = name
     return control
   end
@@ -3547,15 +3550,15 @@ local function autoSizeOf(control, d)
     return w, h
   end
   if kind == "checkbox" then
-    local w, h = measure(control, controlText(control, d))
+)MLUA"),
+            std::string_view(R"MLUA(    local w, h = measure(control, controlText(control, d))
     return w + 21, math.max(h, 17)
   end
   if kind == "edit" or kind == "combobox" then
     local _, h = measure(control, "Xg")
     return nil, h + 8
   end
-)MLUA"),
-            std::string_view(R"MLUA(  return nil, nil
+  return nil, nil
 end
 
 local function insertBefore(c1, c2, align)
@@ -3925,7 +3928,8 @@ end
 Impl.canvas.textrect = function(self, rect, x, y, text) Impl.canvas.textout(self, x, y, text) end
 Impl.canvas.draw = function(self, x, y, graphic)
   local native = rawget(_G, "__manifoldCanvasDraw")
-  if not native or not isObject(graphic) then
+)MLUA"),
+            std::string_view(R"MLUA(  if not native or not isObject(graphic) then
     return
   end
   local source = graphic.Canvas
@@ -3933,8 +3937,7 @@ Impl.canvas.draw = function(self, x, y, graphic)
     native(D[self].serial, D[source].serial, num(x), num(y), 0, 0)
   end
 end
-)MLUA"),
-            std::string_view(R"MLUA(Impl.canvas.stretchdraw = function(self, rect, graphic)
+Impl.canvas.stretchdraw = function(self, rect, graphic)
   local native = rawget(_G, "__manifoldCanvasDraw")
   if not native or not isObject(graphic) or type(rect) ~= "table" then
     return
@@ -4277,7 +4280,8 @@ __manifoldFormSet = function(id, field, value)
   elseif field == "width" or field == "height" then
     local size = math.max(0, tonumber(value) or 0)
     d.props[field] = size
-    d.base = d.base or {}
+)MLUA"),
+            std::string_view(R"MLUA(    d.base = d.base or {}
     d.base[field] = size
     if d.parent then
       realign(d.parent, nil)
@@ -4287,8 +4291,7 @@ __manifoldFormSet = function(id, field, value)
 end
 
 __manifoldFormFire = function(id, event, a, b, c)
-)MLUA"),
-            std::string_view(R"MLUA(  local control, d = live(id)
+  local control, d = live(id)
   if not control then
     return
   end

@@ -1192,6 +1192,34 @@ namespace Manifold::Tests
                 return "ok")LUA");
         }
 
+        void StringListEdits(Engine& engine)
+        {
+            LuaCheck(engine, "objects of a string list", R"LUA(
+                local list = createStringlist()
+                local function state()
+                  local out = {}
+                  for i = 0, list.Count - 1 do out[#out + 1] = list[i] .. "=" .. tostring(list.Objects[i]) end
+                  return table.concat(out, " ")
+                end
+                for _, name in ipairs({ "a", "b", "c", "d" }) do list.add(name) end
+                local ok, problem = pcall(list.delete, 2)
+                if not ok then return "delete(2): " .. problem end
+                if state() ~= "a=nil b=nil d=nil" then return "delete: " .. state() end
+                list.clear()
+                for i, name in ipairs({ "a", "b", "c", "d" }) do if i == 2 then list.add(name) else list.addObject(name, i) end end
+                list.insert(1, "new")
+                if state() ~= "a=1 new=nil b=nil c=3 d=4" then return "insert: " .. state() end
+                list.remove("a")
+                if state() ~= "new=nil b=nil c=3 d=4" then return "remove: " .. state() end
+                list.delete(0)
+                if state() ~= "b=nil c=3 d=4" then return "delete(0): " .. state() end
+                list.delete(2)
+                if state() ~= "b=nil c=3" then return "delete(last): " .. state() end
+                list.add("e")
+                if state() ~= "b=nil c=3 e=nil" then return "add: " .. state() end
+                return "ok")LUA");
+        }
+
         void BrokenFormTakesThePrint(Engine& engine)
         {
             LuaCheck(engine, "print goes into a memo that is then assigned wrongly", R"LUA(
@@ -1934,6 +1962,7 @@ namespace Manifold::Tests
         ScriptMenus(engine);
         ScriptForms(engine);
         BrokenFormAlone(engine);
+        StringListEdits(engine);
         BrokenFormTakesThePrint(engine);
         ScriptLayout(engine);
         PaintBoxCanvas(engine);

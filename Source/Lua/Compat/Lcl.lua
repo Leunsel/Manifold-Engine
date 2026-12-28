@@ -713,7 +713,7 @@ Impl.strings = {
     index = tonumber(index) or -1
     if index >= 0 and index < #d.items then
       table.remove(d.items, index + 1)
-      table.remove(d.data, index + 1)
+      table.move(d.data, index + 2, #d.items + 2, index + 1)
       stringsChanged(self, d)
     end
   end,
@@ -721,6 +721,8 @@ Impl.strings = {
     local d = D[self]
     index = math.max(0, math.min(tonumber(index) or 0, #d.items))
     table.insert(d.items, index + 1, tostring(text))
+    table.move(d.data, index + 1, #d.items - 1, index + 2)
+    d.data[index + 1] = nil
     stringsChanged(self, d)
   end,
   remove = function(self, text)
@@ -728,6 +730,7 @@ Impl.strings = {
     for i, line in ipairs(d.items) do
       if line == text then
         table.remove(d.items, i)
+        table.move(d.data, i + 1, #d.items + 2, i)
         stringsChanged(self, d)
         return i - 1
       end
