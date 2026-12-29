@@ -1727,7 +1727,7 @@ define(unreal, "offset", {
     { name = "name", type = "string" },
   },
   returns = "symbol, offset, or nil, error",
-  doc = "The offset symbol of a property (`Actor_RootComponent`) and its value. The symbol works in address expressions in every session, so records written with it keep working after a game update.",
+  doc = "The offset symbol of a property (`Actor_RootComponent`) and its value. The symbol works in address expressions in every session, so records written with it keep working after a game update. An error when the symbol does not lead back to the property, because another one is written alike: `Max_Health` and `Max Health` are both `Actor_Max_Health`.",
 }, function(type, name)
   return many(native.unrealSymbol(type, name))
 end)

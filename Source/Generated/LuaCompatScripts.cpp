@@ -7241,7 +7241,7 @@ define(unreal, "offset", {
     { name = "name", type = "string" },
   },
   returns = "symbol, offset, or nil, error",
-  doc = "The offset symbol of a property (`Actor_RootComponent`) and its value. The symbol works in address expressions in every session, so records written with it keep working after a game update.",
+  doc = "The offset symbol of a property (`Actor_RootComponent`) and its value. The symbol works in address expressions in every session, so records written with it keep working after a game update. An error when the symbol does not lead back to the property, because another one is written alike: `Max_Health` and `Max Health` are both `Actor_Max_Health`.",
 }, function(type, name)
   return many(native.unrealSymbol(type, name))
 end)
@@ -7464,13 +7464,13 @@ end)
 define(rtti, "mangle", {
   params = { { name = "name", type = "string" } },
   returns = "list of decorated names, or nil",
-  doc = "The decorated names a plain class name can have, as a class and as a struct: `Game::Player` gives `.?AVPlayer@Game@@` and `.?AUPlayer@Game@@`. nil for a name with template arguments or other characters. Needs no process.",
+)MLUA"),
+            std::string_view(R"MLUA(  doc = "The decorated names a plain class name can have, as a class and as a struct: `Game::Player` gives `.?AVPlayer@Game@@` and `.?AUPlayer@Game@@`. nil for a name with template arguments or other characters. Needs no process.",
 }, function(name)
   return native.rttiMangle(name)
 end)
 
-)MLUA"),
-            std::string_view(R"MLUA(define(rtti, "dissect", {
+define(rtti, "dissect", {
   params = { { name = "address", type = "address" } },
   returns = "true, or nil, error",
   doc = "Opens Structure Dissect on the object at or before the address, with a structure named after its class; the structure is made, labelled and given its embedded members when none of that name exists.",
@@ -7624,14 +7624,14 @@ do
     doc = "Shows the module at `base`: `\"image\"` for the image base in its PE header, or a number (0 shows RVAs). The module need not be loaded yet; the rule holds whenever a module of that name is. `clear` takes it back.",
   }, function(module, base)
     if module == "" then
-      misuse("manifold.rebase.set: module must not be empty")
+)MLUA"),
+            std::string_view(R"MLUA(      misuse("manifold.rebase.set: module must not be empty")
     end
     if type(base) == "string" and base ~= "image" then
       misuse(("manifold.rebase.set: base must be \"image\" or a number, got %q"):format(base))
     end
     if type(base) == "number" and base < 0 then
-)MLUA"),
-            std::string_view(R"MLUA(      misuse("manifold.rebase.set: base must not be negative")
+      misuse("manifold.rebase.set: base must not be negative")
     end
     return native.rebaseSet(module, base)
   end)
@@ -7812,15 +7812,15 @@ do
 
   define(crash, "last", {
     returns = "`{ process, headline, details, exitCode, exact, watched, code, address, accessed, thread, secondsBeforeEnd, scripts, switchedOn, lastSwitched, lastSwitchedSeconds }`, or nil",
-    doc = "The report of the last crash in this session, or `nil` when none crashed. `scripts` lists the scripts involved, most likely first, as `{ script, recordId, link, where, address }`; `link` is `\"code\"` (the failing instruction is in its code), `\"patch\"` (in bytes it patched), `\"behindPatch\"` (right behind its patch), `\"freed\"` (in its memory after it was switched off), `\"unbalanced\"` (its hook leaves the stack unbalanced, from the Auto Assembler's stack check), `\"nearPatch\"` (the game failed shortly behind its patch),`\"accessed\"` (the failing access reached its memory), `\"stack\"` (its code is on the stack) or `\"earlier\"` (an exception in its code shortly before). `exact` is true when the exit code is the noted exception's code. `code`, `address` (the instruction) and `accessed` (an access violation's address) are missing when no exception was noted.",
+)MLUA"),
+            std::string_view(R"MLUA(    doc = "The report of the last crash in this session, or `nil` when none crashed. `scripts` lists the scripts involved, most likely first, as `{ script, recordId, link, where, address }`; `link` is `\"code\"` (the failing instruction is in its code), `\"patch\"` (in bytes it patched), `\"behindPatch\"` (right behind its patch), `\"freed\"` (in its memory after it was switched off), `\"unbalanced\"` (its hook leaves the stack unbalanced, from the Auto Assembler's stack check), `\"nearPatch\"` (the game failed shortly behind its patch),`\"accessed\"` (the failing access reached its memory), `\"stack\"` (its code is on the stack) or `\"earlier\"` (an exception in its code shortly before). `exact` is true when the exit code is the noted exception's code. `code`, `address` (the instruction) and `accessed` (an access violation's address) are missing when no exception was noted.",
   }, function()
     return native.crashLast()
   end)
 
   define(crash, "watching", {
     returns = "boolean",
-)MLUA"),
-            std::string_view(R"MLUA(    doc = "Whether the agent watches the open process for crashes.",
+    doc = "Whether the agent watches the open process for crashes.",
   }, function()
     return native.crashWatching() == true
   end)
@@ -8001,14 +8001,14 @@ define(dotnet, "instances", {
     { name = "limit", type = "integer", optional = true },
   },
   returns = "list of addresses, or nil, error",
-  doc = "The objects of exactly one class on the GC heap (objects of derived classes have another class), at most `limit` (100000 by default, 1000000 at most). The class is given by name or by its handle. Walks the whole heap like `heap`; an object found here may already be dead and not collected yet.",
+)MLUA"),
+            std::string_view(R"MLUA(  doc = "The objects of exactly one class on the GC heap (objects of derived classes have another class), at most `limit` (100000 by default, 1000000 at most). The class is given by name or by its handle. Walks the whole heap like `heap`; an object found here may already be dead and not collected yet.",
 }, function(class, limit)
   return result(native.dotnetInstances(class, limit))
 end)
 
 do
-)MLUA"),
-            std::string_view(R"MLUA(  local mono = area("mono", "The Mono or IL2CPP runtime of a Unity game, 64-bit and 32-bit, the same runtime Extensions > Mono / .NET Dissector reads. Manifold reads it through a small helper thread in the game that calls the runtime's own functions; these functions read the runtime's metadata and the game's memory and run none of the game's code. On Mono the one exception is `methodAddress`, which compiles a method that has not run yet. `load` reads the classes; the other functions need that and return `nil` and an `ME-4106` error before it, and `ME-4107` in a .NET game, which `manifold.dotnet` reads. A class is named `\"Namespace.Class\"`, a nested one as `classes` lists it, `\"Class\"` alone works when it is unique, and `\"Image:Namespace.Class\"` picks the assembly. A field or method is written `\"Class:Name\"`. Objects move when the garbage collector runs, so an object address is good for the moment; a path from a static field (`value`, `address`) finds the object again each time.")
+  local mono = area("mono", "The Mono or IL2CPP runtime of a Unity game, 64-bit and 32-bit, the same runtime Extensions > Mono / .NET Dissector reads. Manifold reads it through a small helper thread in the game that calls the runtime's own functions; these functions read the runtime's metadata and the game's memory and run none of the game's code. On Mono the one exception is `methodAddress`, which compiles a method that has not run yet. `load` reads the classes; the other functions need that and return `nil` and an `ME-4106` error before it, and `ME-4107` in a .NET game, which `manifold.dotnet` reads. A class is named `\"Namespace.Class\"`, a nested one as `classes` lists it, `\"Class\"` alone works when it is unique, and `\"Image:Namespace.Class\"` picks the assembly. A field or method is written `\"Class:Name\"`. Objects move when the garbage collector runs, so an object address is good for the moment; a path from a static field (`value`, `address`) finds the object again each time.")
 
   define(mono, "load", {
     returns = "true, or nil, error",

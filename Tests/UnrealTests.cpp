@@ -1184,6 +1184,20 @@ namespace Manifold::Tests
                 CHECK_MSG(walk.Ok() && walk->Address == fake.ActorInstance + offset && walk->Expression == Format("A+%X", offset),
                     std::string("the walk to ") + name + " at " + Hex(offset, 0) + " gives " + (walk.Ok() ? walk->Expression : walk.Error().Text) + ", a symbol that is not only its own");
             }
+            UnrealSession& session = engine.Unreal();
+            CHECK(session.ResolveNow().Ok());
+            const auto handedOut = [&](const std::string& name)
+                {
+                    std::string result;
+                    CHECK(engine.Lua().RunWithResult("local symbol, offset = manifold.unreal.offset('Actor', '" + name + "') return tostring(symbol) .. ' ' .. tostring(offset)", "offset", result).Ok());
+                    return result;
+                };
+            const std::string own = stands ? Format("%s %d", Target::UnrealRuntime::OffsetSymbol("Actor", first).c_str(), FakeUnreal::kRoot) : "nil";
+            CHECK_MSG(handedOut(first).starts_with(own), std::string("manifold.unreal.offset of ") + first + " gives " + handedOut(first) + ", not " + own);
+            CHECK_MSG(handedOut(second).starts_with("nil ") && handedOut(second).find("stands for another property or for none") != std::string::npos,
+                std::string("manifold.unreal.offset of ") + second + " gives " + handedOut(second) + ", a symbol that is not only its own");
+            CHECK_MSG(handedOut("bHidden") == Format("Actor_bHidden %d", FakeUnreal::kHidden), handedOut("bHidden"));
+            session.Stop();
             const auto hidden = runtime.ResolveSymbol("Actor_Big_bHidden");
             CHECK_MSG(hidden == static_cast<std::uint64_t>(FakeUnreal::kHidden), "Actor_Big_bHidden, bHidden of Actor_Big, is the offset " + Hex(hidden.value_or(0), 0) + " of \"Big bHidden\" of Actor");
         }

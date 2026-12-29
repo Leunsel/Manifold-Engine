@@ -523,9 +523,12 @@ namespace Manifold::UI
         const std::string symbol = Target::UnrealRuntime::OffsetSymbol(field.Owner, field.Name);
         ImGui::TextDisabled("%s", symbol.c_str());
         ImGui::Separator();
-        if (ImGui::MenuItem(ICON_FA_COPY "  Copy the Offset Symbol", symbol.c_str()))
+        // ∑ Two properties can be written alike as a symbol.
+        const bool own = runtime.ResolveSymbol(symbol) == static_cast<std::uint64_t>(field.Start());
+        if (ImGui::MenuItem(ICON_FA_COPY "  Copy the Offset Symbol", symbol.c_str(), false, own))
             ImGui::SetClipboardText(symbol.c_str());
-        ItemTooltip("The symbol resolves to the offset in every session, so address list entries written with it survive game updates.");
+        ItemTooltip(own ? "The symbol resolves to the offset in every session, so address list entries written with it survive game updates."
+                        : (symbol + " stands for another property or for none, so it does not lead back to this one.").c_str());
         if (ImGui::MenuItem(ICON_FA_COPY "  Copy the Offset", Hex(static_cast<std::uint64_t>(field.Start())).c_str()))
             ImGui::SetClipboardText(Hex(static_cast<std::uint64_t>(field.Start())).c_str());
         if (ImGui::MenuItem(ICON_FA_COPY "  Copy the Name"))

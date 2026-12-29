@@ -823,6 +823,9 @@ namespace Manifold::Lua
                     if (!f)
                         return PushFailure(state, ErrorCode::UnrealNoProperty, type + "." + field);
                     const std::string symbol = Target::UnrealRuntime::OffsetSymbol(f->Owner, f->Name);
+                    // ∑ Two properties can be written alike as a symbol.
+                    if (runtime.ResolveSymbol(symbol) != static_cast<std::uint64_t>(f->Start()))
+                        return PushFailure(state, ErrorCode::UnrealNoProperty, type + "." + field + " (its symbol " + symbol + " stands for another property or for none)");
                     lua_pushlstring(state, symbol.data(), symbol.size());
                     lua_pushinteger(state, f->Start());
                     return 2;

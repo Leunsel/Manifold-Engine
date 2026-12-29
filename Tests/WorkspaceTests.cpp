@@ -12,8 +12,10 @@
 #include "Target/Mono.h"
 #include "Target/UnityExplorer.h"
 #include "Generated/IconsFontAwesome5.h"
+#include "Target/FakeUnreal.h"
 #include "Target/Process.h"
 #include "UI/MonoWindow.h"
+#include "UI/UnrealWindow.h"
 #include "UI/UiHost.h"
 #include "UI/UpdateDialog.h"
 
@@ -4368,6 +4370,71 @@ namespace Manifold::Tests
             CHECK_MSG(find("System.Boolean"), "SetActive(bool), looked up while the game stands still, is missing for good");
         }
 
+        struct FieldMenuTag {};
+        constexpr auto Private(FieldMenuTag);
+        template struct Reach<FieldMenuTag, &UI::UnrealWindow::FieldMenu>;
+
+        // The menu of a property hands out its offset symbol only when that leads back to it.
+        void OffsetSymbolOfAnotherProperty()
+        {
+            Settings settings;
+            Engine engine(settings);
+            engine.Unreal().Config().AutoStart = false;
+            FakeUnreal::Builder builder;
+            Target::UnrealRuntime runtime;
+            CHECK(builder.Build() && engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok() && runtime.Resolve(engine.Process(), Target::UnrealConfig{}, true, nullptr).Ok());
+            const auto health = runtime.FindField(builder.Fake.Actor, "Health");
+            CHECK(health);
+            if (!health)
+                return;
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            UI::UnrealWindow window(workspace);
+            static std::string clipboard; // stands in for the user's
+            ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) { clipboard += std::string(text) + "\n"; };
+            ImGuiIO& io = ImGui::GetIO();
+            io.DeltaTime = 0.2f;
+            // Points at and clicks every line of the menu; what it showed, and what it copied.
+            const auto use = [&](const Target::UnrealField& field)
+                {
+                    std::string text;
+                    clipboard.clear();
+                    const auto frame = [&]
+                        {
+                            frames.Frame([&] {
+                                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+                                ImGui::SetNextWindowSize(ImVec2(600.0f, 300.0f));
+                                ImGui::Begin("menu");
+                                ImGui::LogToBuffer();
+                                (window.*Private(FieldMenuTag{}))(runtime, field);
+                                text += ImGui::GetCurrentContext()->LogBuffer.c_str();
+                                ImGui::LogFinish();
+                                ImGui::End();
+                            });
+                        };
+                    for (float y = 20.0f; y < 160.0f; y += 8.0f)
+                    {
+                        io.AddMousePosEvent(60.0f, y);
+                        for (int i = 0; i < 4; ++i)
+                            frame();
+                        for (const bool down : { true, false })
+                        {
+                            io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                            frame();
+                        }
+                    }
+                    return text;
+                };
+            const std::string own = use(*health);
+            CHECK_MSG(clipboard.find("Actor_Health\n") != std::string::npos && clipboard.find("200\n") != std::string::npos && own.find("in every session") != std::string::npos, "the menu of Health copied: " + clipboard);
+            Target::UnrealField other = *health; // as if another property were written alike
+            other.Offset += 8;
+            const std::string alike = use(other);
+            CHECK_MSG(clipboard.find("Actor_Health\n") == std::string::npos && clipboard.find("208\n") != std::string::npos, "the menu of a property at 208 copied the symbol of the one at 200: " + clipboard);
+            CHECK_MSG(alike.find("stands for another property or for none") != std::string::npos, "the menu does not say why it hands out no symbol");
+        }
+
         // The Mono test game has no agent, so its scene list is made here and reading the children of an object fails.
         void UnreadableChildrenKeepTheirCount(const std::filesystem::path& target)
         {
@@ -5090,6 +5157,7 @@ namespace Manifold::Tests
             EndedSearchLeavesTheNewOneWaiting(target);
             LateTypeIsReadAgain(target);
             MethodOfAStillGameIsNotGuessed(target);
+            OffsetSymbolOfAnotherProperty();
             UnreadableChildrenKeepTheirCount(target);
             EndedRequestLeavesTheNewOneWaiting(target);
             ThreadStaticHasNoAddress(target);
