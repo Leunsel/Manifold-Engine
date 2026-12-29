@@ -1680,6 +1680,31 @@ namespace Manifold::Tests
             });
     }
 
+    // A hardware breakpoint where the thread stands already does not stop it before the instruction ran.
+    void CheckStepFromHardware(const std::filesystem::path& targetPath)
+    {
+        WithLoop(targetPath, { 0x90, 0x90, 0x90, 0xF3, 0x90, 0xEB, 0xF9 }, [](Engine& engine, std::uint64_t code) // three nops, pause, jmp to the first
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                const auto goes = [&](Debug::ResumeMode mode, std::uint64_t expected, const char* what)
+                    {
+                        const Debug::BreakInfo at = Resumed(engine, mode);
+                        CHECK_MSG(at.Address == code + expected, std::string(what) + " stopped at " + Place(at, code) + ", not at +" + Hex(expected));
+                    };
+                if (!StopAt(engine, code))
+                    return;
+                CHECK(debugger.RemoveBreakpoint(code).Ok() && debugger.SetBreakpoint(code, Debug::BreakpointType::Execute, 1, true).Ok());
+                goes(Debug::ResumeMode::StepInto, 1, "a step from where a hardware breakpoint was just put");
+                goes(Debug::ResumeMode::Continue, 0, "Run to that breakpoint");
+                CHECK(debugger.RemoveBreakpoint(code).Ok() && debugger.SetBreakpoint(code + 1, Debug::BreakpointType::Execute, 1, true).Ok());
+                goes(Debug::ResumeMode::StepInto, 1, "a step onto a hardware breakpoint");
+                goes(Debug::ResumeMode::StepInto, 2, "a step from a hardware breakpoint that was stepped onto");
+                CHECK(debugger.RemoveBreakpoint(code + 1).Ok());
+                debugger.Resume(Debug::ResumeMode::Continue);
+                Wait(engine, 100);
+            });
+    }
+
     int RunVehHost(const std::vector<std::string>& arguments)
     {
         DWORD pid = 0;

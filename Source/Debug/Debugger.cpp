@@ -2101,6 +2101,8 @@ namespace Manifold::Debug
                             RemoveSoftware(here->second);
                             thread.Reinsert = here->first;
                         }
+                        else if (here != m_breakpoints.end() && here->second.Hardware && here->second.Type == BreakpointType::Execute && !here->second.WatchId && here->second.Action.Break && here->second.Action.ChangeCode.empty())
+                            flags |= kResumeFlag;
                         if (mode == ResumeMode::RunToReturn)
                         {
                             const Disasm::Instruction current = DecodeUnpatched(context.Ip());
