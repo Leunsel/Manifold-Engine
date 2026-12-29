@@ -715,6 +715,8 @@ namespace Manifold::Debug
         int used = 0;
         for (const auto& [address, breakpoint] : m_breakpoints)
             used += breakpoint.Hardware ? 1 : 0;
+        if (m_backend == Backend::Veh)
+            used += static_cast<int>(std::count_if(m_watches.begin(), m_watches.end(), [](const auto& item) { return item.second.Running; }));
         return 4 - used;
     }
 

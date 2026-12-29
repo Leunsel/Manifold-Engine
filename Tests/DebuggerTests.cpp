@@ -1583,6 +1583,7 @@ namespace Manifold::Tests
                     CHECK_MSG(first.Ok() && second.Ok(), backend + ": a second watch on one address: " + first.Text + second.Text);
                     if (!first || !second)
                         return;
+                    CHECK_MSG(debugger.FreeHardwareSlots() == 2, backend + ": two watches leave " + std::to_string(debugger.FreeHardwareSlots()) + " of 4 debug registers free");
                     Wait(engine, 500);
                     CHECK_MSG(hits(writes) > 0 && hits(accesses) > 0, backend + ": two watches on one address recorded " + std::to_string(hits(writes)) + " writes and " + std::to_string(hits(accesses)) + " accesses");
                     debugger.StopWatch(writes);
