@@ -1422,6 +1422,48 @@ namespace Manifold::Tests
             }, {}, true);
     }
 
+    // In-process: a step needs a debug register; without a free one the thread runs on, and the log says so.
+    void CheckStepWithoutRegister(const std::filesystem::path& targetPath)
+    {
+        WithLoop(targetPath, { 0x90, 0x90, 0xF3, 0x90, 0xEB, 0xFA }, [](Engine& engine, std::uint64_t code) // nop, nop, pause, jmp to the first nop
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                if (!StopAt(engine, code))
+                    return;
+                const auto warnings = [last = RuntimeLog::Last()]()
+                    {
+                        const std::vector<LogEntry> entries = RuntimeLog::Entries();
+                        return std::count_if(entries.begin(), entries.end(), [&](const LogEntry& entry) { return entry.Serial > (last ? last->Serial : 0) && entry.Level == LogLevel::Warning && entry.Area == "Debugger"; });
+                    };
+                for (int i = 1; i <= 2; ++i)
+                    CHECK(debugger.SetBreakpoint(code + 0x800 + static_cast<std::uint64_t>(i), Debug::BreakpointType::Execute, 1, false).Ok());
+                CHECK_EQ(Resumed(engine, Debug::ResumeMode::StepInto).Address, code + 1);
+                CHECK_EQ(warnings(), 0);
+                CHECK(debugger.SetBreakpoint(code + 0x803, Debug::BreakpointType::Execute, 1, false).Ok());
+                debugger.Resume(Debug::ResumeMode::StepInto);
+                CHECK_MSG(warnings() == 1, "in-process: a step with all four debug registers in use let the process run on without a word, " + std::to_string(warnings()) + " warnings");
+            }, {}, true);
+        // A trace whose step has no register ends, as nothing stops the process for it again.
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC, 0x90, 0x90, 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t code) // pause, jmp to the pause; nop, nop, pause, jmp to the pause
+            {
+                for (int i = 1; i <= 3; ++i)
+                    CHECK(engine.Debugger().SetBreakpoint(code + 0x800 + static_cast<std::uint64_t>(i), Debug::BreakpointType::Execute, 1, false).Ok());
+                Debug::Tracer& tracer = engine.Tracer();
+                Debug::TraceRequest request;
+                request.Address = code + 4;
+                request.Count = 5;
+                CHECK(tracer.Start(engine.Process(), engine.Disassembler(), request).Ok());
+                Wait(engine, 500);
+                const std::uint8_t onward = 0; // the first jmp goes to the traced code
+                CHECK(engine.Process()->Write(code + 3, &onward, 1).Ok());
+                for (int i = 0; i < 30 && tracer.Running(); ++i)
+                    Wait(engine, 100);
+                CHECK_MSG(!tracer.Running() && tracer.StatusText().find("no debug register") != std::string::npos && !engine.Debugger().Stepping(), "in-process: a trace whose step had no free register " +
+                    std::string(tracer.Running() ? "still waits" : "ended") + " with \"" + tracer.StatusText() + "\"" + (engine.Debugger().Stepping() ? ", the debugger still steps" : ""));
+                tracer.Stop();
+            }, {}, true);
+    }
+
     int RunVehHost(const std::vector<std::string>& arguments)
     {
         DWORD pid = 0;
@@ -1981,6 +2023,7 @@ namespace Manifold::Tests
         CheckSlotKindChange(targetPath);
         CheckTraceUnderLoad(targetPath);
         CheckStepAfterBreak(targetPath);
+        CheckStepWithoutRegister(targetPath);
         return Totals().Failures - before;
     }
 }

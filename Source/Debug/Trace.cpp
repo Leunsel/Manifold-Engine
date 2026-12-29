@@ -160,6 +160,11 @@ namespace Manifold::Debug
                 --depth;
 
             m_debugger.Resume(request.StepOver ? ResumeMode::StepOver : ResumeMode::StepInto);
+            if (!m_debugger.Stepping() && !m_debugger.Broken())
+            {
+                ending = "the process ran on: no debug register was free for the step";
+                break;
+            }
             if (!waitForBreak())
             {
                 ending = m_cancel ? "stopped" : "the process ended";

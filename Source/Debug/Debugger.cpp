@@ -2469,9 +2469,11 @@ namespace Manifold::Debug
                     VehWriteAction(slot, nullptr, m_break.ThreadId, false);
                     VehWriteSlot(slot, Veh::ModeBreak, current.Next(), 1, true);
                 }
+                else
+                    LOG_WARN("Debugger", "The process runs on: a step of the in-process debugger needs a debug register, and breakpoints and watches use all four. Remove one of them to step.");
             }
         }
-        m_stepping = mode != ResumeMode::Continue;
+        m_stepping = !m_vehTempSlots.empty();
         m_break.Broken = false;
         ++m_generation;
         const std::uint32_t keepThreads = keep ? 1u : 0u;
