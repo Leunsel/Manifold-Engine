@@ -615,6 +615,7 @@ Set.strings = {
   end,
   commatext = function(self, d, value)
     d.items = {}
+    d.data = {}
     for part in tostring(value or ""):gmatch("[^,]+") do
       d.items[#d.items + 1] = part
     end
@@ -680,8 +681,9 @@ Impl.strings = {
     local d = D[self]
     local source = D[other]
     if source and source.items then
-      for _, line in ipairs(source.items) do
-        d.items[#d.items + 1] = line
+      for i = 1, #source.items do
+        d.items[#d.items + 1] = source.items[i]
+        d.data[#d.items] = source.data[i]
       end
     elseif type(other) == "table" then
       for _, line in ipairs(other) do
@@ -690,9 +692,13 @@ Impl.strings = {
     end
     stringsChanged(self, d)
   end,
-  assign = function(self, other)
+  assign = function(self, ...)
     local d = D[self]
-    local source = D[other]
+    local source = D[(...)]
+    -- list.assign(list) arrives without an argument, as the list in front of it is taken for the one of list:assign
+    if select("#", ...) == 0 or source == d then
+      return
+    end
     d.items = {}
     d.data = {}
     if source and source.items then
@@ -755,10 +761,22 @@ Impl.strings = {
     return -1
   end,
   exchange = function(self, a, b)
-    local items = D[self].items
+    local items, data = D[self].items, D[self].data
     items[a + 1], items[b + 1] = items[b + 1], items[a + 1]
+    data[a + 1], data[b + 1] = data[b + 1], data[a + 1]
   end,
-  sort = function(self) table.sort(D[self].items) end,
+  sort = function(self)
+    local d = D[self]
+    local items, data, order = d.items, d.data, {}
+    for i = 1, #items do
+      order[i] = i
+    end
+    table.sort(order, function(a, b) return items[a] < items[b] end)
+    d.items, d.data = {}, {}
+    for i, from in ipairs(order) do
+      d.items[i], d.data[i] = items[from], data[from]
+    end
+  end,
   gettext = function(self) return self.Text end,
   settext = function(self, text) self.Text = text end,
   getcount = function(self) return #D[self].items end,

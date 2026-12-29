@@ -1958,6 +1958,7 @@ Set.strings = {
   end,
   commatext = function(self, d, value)
     d.items = {}
+    d.data = {}
     for part in tostring(value or ""):gmatch("[^,]+") do
       d.items[#d.items + 1] = part
     end
@@ -2023,8 +2024,9 @@ Impl.strings = {
     local d = D[self]
     local source = D[other]
     if source and source.items then
-      for _, line in ipairs(source.items) do
-        d.items[#d.items + 1] = line
+      for i = 1, #source.items do
+        d.items[#d.items + 1] = source.items[i]
+        d.data[#d.items] = source.data[i]
       end
     elseif type(other) == "table" then
       for _, line in ipairs(other) do
@@ -2033,9 +2035,13 @@ Impl.strings = {
     end
     stringsChanged(self, d)
   end,
-  assign = function(self, other)
+  assign = function(self, ...)
     local d = D[self]
-    local source = D[other]
+    local source = D[(...)]
+    -- list.assign(list) arrives without an argument, as the list in front of it is taken for the one of list:assign
+    if select("#", ...) == 0 or source == d then
+      return
+    end
     d.items = {}
     d.data = {}
     if source and source.items then
@@ -2098,10 +2104,23 @@ Impl.strings = {
     return -1
   end,
   exchange = function(self, a, b)
-    local items = D[self].items
+    local items, data = D[self].items, D[self].data
     items[a + 1], items[b + 1] = items[b + 1], items[a + 1]
+    data[a + 1], data[b + 1] = data[b + 1], data[a + 1]
   end,
-  sort = function(self) table.sort(D[self].items) end,
+  sort = function(self)
+    local d = D[self]
+    local items, data, order = d.items, d.data, {}
+    for i = 1, #items do
+      order[i] = i
+    end
+    table.sort(order, function(a, b) return items[a] < items[b] end)
+)MLUA"),
+            std::string_view(R"MLUA(    d.items, d.data = {}, {}
+    for i, from in ipairs(order) do
+      d.items[i], d.data[i] = items[from], data[from]
+    end
+  end,
   gettext = function(self) return self.Text end,
   settext = function(self, text) self.Text = text end,
   getcount = function(self) return #D[self].items end,
@@ -2112,8 +2131,7 @@ Impl.strings = {
   loadfromfile = function(self, path)
     local file = io.open(path, "rb")
     if not file then
-)MLUA"),
-            std::string_view(R"MLUA(      error("Unable to open file \"" .. tostring(path) .. "\"")
+      error("Unable to open file \"" .. tostring(path) .. "\"")
     end
     local text = file:read("a")
     file:close()
@@ -2403,7 +2421,8 @@ Impl.imagelist = {
   addicon = function(self, image) local d = D[self] d.images[#d.images + 1] = image or true return #d.images - 1 end,
   insert = function(self, index, image) table.insert(D[self].images, (index or 0) + 1, image or true) end,
   delete = function(self, index) table.remove(D[self].images, (index or 0) + 1) end,
-  clear = function(self) D[self].images = {} end,
+)MLUA"),
+            std::string_view(R"MLUA(  clear = function(self) D[self].images = {} end,
   getbitmap = noop,
   draw = noop,
   replace = noop,
@@ -2419,8 +2438,7 @@ Get.menuitem = {
     if not parent then
       return -1
     end
-)MLUA"),
-            std::string_view(R"MLUA(    for i, item in ipairs(parent.items) do
+    for i, item in ipairs(parent.items) do
       if rawequal(item, self) then
         return i - 1
       end
@@ -2757,7 +2775,8 @@ Get.treenode = {
     return -1
   end,
   absoluteindex = function(self, d)
-    for i, node in ipairs(D[d.tree].nodes) do
+)MLUA"),
+            std::string_view(R"MLUA(    for i, node in ipairs(D[d.tree].nodes) do
       if rawequal(node, self) then
         return i - 1
       end
@@ -2773,8 +2792,7 @@ Indexed.treenode = {
 }
 local function sibling(self, delta)
   local d = D[self]
-)MLUA"),
-            std::string_view(R"MLUA(  local list = d.parentNode and D[d.parentNode].children or D[d.tree].roots
+  local list = d.parentNode and D[d.parentNode].children or D[d.tree].roots
   for i, node in ipairs(list) do
     if rawequal(node, self) then
       return list[i + delta]
@@ -3108,7 +3126,8 @@ do
     fileItems = {}
     for _, name in ipairs(__manifoldTableFileNames()) do
       local item = new("menuitem", mainForm)
-      D[item].props.caption = name
+)MLUA"),
+            std::string_view(R"MLUA(      D[item].props.caption = name
       D[item].builtin = true
       tableMenu.add(item)
       fileItems[#fileItems + 1] = item
@@ -3126,8 +3145,7 @@ getMainForm = getMainForm or function() return mainForm end
 
 local application = new("application")
 do
-)MLUA"),
-            std::string_view(R"MLUA(  local p = D[application].props
+  local p = D[application].props
   p.title = "Cheat Engine 7.5"
   p.mainform = mainForm
   p.icon = new("icon", application)
@@ -3527,7 +3545,8 @@ local function clientSize(control, d)
   if inherits(control, "form") then
     return d.hostW or tonumber(d.props.clientwidth) or num(d.props.width), d.hostH or tonumber(d.props.clientheight) or num(d.props.height)
   end
-  return num(d.props.width), num(d.props.height)
+)MLUA"),
+            std::string_view(R"MLUA(  return num(d.props.width), num(d.props.height)
 end
 
 local function spacingOf(d)
@@ -3550,8 +3569,7 @@ local function constrain(d, w, h)
     w = math.max(w, num(s.minwidth))
     h = math.max(h, num(s.minheight))
   end
-)MLUA"),
-            std::string_view(R"MLUA(  return math.max(0, math.floor(w + 0.5)), math.max(0, math.floor(h + 0.5))
+  return math.max(0, math.floor(w + 0.5)), math.max(0, math.floor(h + 0.5))
 end
 
 local function autoSizeOf(control, d)
@@ -3925,7 +3943,8 @@ Impl.canvas.clear = function(self)
   local w, h = canvasArea(d)
   canvasShape(self, 3, 0, 0, w, h, false, true)
 end
-Impl.canvas.ellipse = function(self, x1, y1, x2, y2) canvasShape(self, 4, x1, y1, x2, y2, true, true) end
+)MLUA"),
+            std::string_view(R"MLUA(Impl.canvas.ellipse = function(self, x1, y1, x2, y2) canvasShape(self, 4, x1, y1, x2, y2, true, true) end
 Impl.canvas.roundrect = function(self, x1, y1, x2, y2, rx, ry) canvasShape(self, 5, x1, y1, x2, y2, true, true, rx, ry or rx) end
 Impl.canvas.setpixel = function(self, x, y, color)
   local native = rawget(_G, "__manifoldCanvasShape")
@@ -3936,8 +3955,7 @@ end
 Impl.canvas.polygon = function(self, points, ...) canvasPoly(self, true, points, ...) end
 Impl.canvas.polyline = function(self, points, ...) canvasPoly(self, false, points, ...) end
 Impl.canvas.textout = function(self, x, y, text)
-)MLUA"),
-            std::string_view(R"MLUA(  local native = rawget(_G, "__manifoldCanvasText")
+  local native = rawget(_G, "__manifoldCanvasText")
   if not native then
     return
   end
@@ -4259,7 +4277,8 @@ local output = print -- ∑ a script's own print may write into the form that fa
 __manifoldFormSnapshot = function()
   local out = {}
   for _, form in ipairs(forms) do
-    local ok, entries = pcall(formEntries, { form })
+)MLUA"),
+            std::string_view(R"MLUA(    local ok, entries = pcall(formEntries, { form })
     if ok then
       out[#out + 1] = entries[1]
     elseif formErrors[form] ~= tostring(entries) then
@@ -4284,8 +4303,7 @@ __manifoldFormSet = function(id, field, value)
     d.props.state = value == "1" and 1 or 0
   elseif field == "text" then
     if d.class == "memo" then
-)MLUA"),
-            std::string_view(R"MLUA(      local lines = control.Lines
+      local lines = control.Lines
       D[lines].items = splitLines(value)
     else
       d.props.text = tostring(value or "")

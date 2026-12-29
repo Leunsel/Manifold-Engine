@@ -1271,6 +1271,41 @@ namespace Manifold::Tests
                 return "ok")LUA");
         }
 
+        void StringListObjectsMove(Engine& engine)
+        {
+            LuaCheck(engine, "objects move with their lines", R"LUA(
+                local function filled(...)
+                  local list = createStringlist()
+                  for i, name in ipairs({ ... }) do list.addObject(name, name .. "'s") end
+                  return list
+                end
+                local problems = {}
+                local function expect(what, list, expected)
+                  local out = {}
+                  for i = 0, list.Count - 1 do out[#out + 1] = list[i] .. "=" .. tostring(list.Objects[i]) end
+                  if table.concat(out, " ") ~= expected then problems[#problems + 1] = what .. ": " .. table.concat(out, " ") end
+                end
+                local list = filled("a")
+                list.addStrings(filled("b", "c"))
+                expect("addStrings", list, "a=a's b=b's c=c's")
+                list = filled("a", "b")
+                list.assign(list)
+                expect("assign to itself", list, "a=a's b=b's")
+                list:assign(list)
+                expect("assign to itself with a colon", list, "a=a's b=b's")
+                list.assign(nil)
+                expect("assign(nil)", list, "")
+                list = filled("a", "b", "c")
+                list.exchange(0, 2)
+                expect("exchange", list, "c=c's b=b's a=a's")
+                list = filled("c", "a", "b")
+                list.sort()
+                expect("sort", list, "a=a's b=b's c=c's")
+                list.CommaText = "x,y"
+                expect("CommaText", list, "x=nil y=nil")
+                return #problems == 0 and "ok" or table.concat(problems, ", "))LUA");
+        }
+
         void StringListsAssigned(Engine& engine)
         {
             LuaCheck(engine, "Items and Lines from one list", R"LUA(
@@ -2089,6 +2124,7 @@ namespace Manifold::Tests
         ScriptForms(engine);
         BrokenFormAlone(engine);
         StringListEdits(engine);
+        StringListObjectsMove(engine);
         StringListsAssigned(engine);
         BrokenFormTakesThePrint(engine);
         SubItemsAssigned(engine);
