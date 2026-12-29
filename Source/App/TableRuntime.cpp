@@ -349,6 +349,22 @@ namespace Manifold
         return Status::Success();
     }
 
+    std::optional<double> TableRuntime::NumberOf(const Table::MemoryRecord& record, std::span<const std::uint8_t> bytes, std::string& text) const
+    {
+        const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName);
+        if (!custom)
+            return Scan::AsDouble(record.Type, bytes, record.ShowSigned);
+        auto number = m_engine.Lua().CustomToText(*custom, bytes, record.ResolvedAddress, text) ? ParseDouble(text) : std::nullopt;
+        // ∑ The text of an obscured float is rounded, so a small step on a large number would get stuck.
+        if (const Scan::ObscuredType* obscured = Scan::FindObscured(custom->Name); number && obscured && custom->NativeUpdate && custom->Float)
+        {
+            std::uint8_t plain[16]{};
+            Scan::ObscuredDecode(*obscured, Scan::ObscuredLayoutOf(obscured->Kind, m_engine.Session().Process()->PointerSize()), bytes.data(), plain, false);
+            number = Scan::AsDouble(obscured->Plain, plain, true);
+        }
+        return number;
+    }
+
     Status TableRuntime::AddToRecord(Table::MemoryRecord& record, double delta)
     {
         if (record.Kind != Table::RecordKind::Value || !m_engine.Session().Process())
@@ -359,14 +375,7 @@ namespace Manifold
         if (const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName))
         {
             std::string text;
-            auto number = m_engine.Lua().CustomToText(*custom, bytes, record.ResolvedAddress, text) ? ParseDouble(text) : std::nullopt;
-            // ∑ The text of an obscured float is rounded, so a small step on a large number would get stuck.
-            if (const Scan::ObscuredType* obscured = Scan::FindObscured(custom->Name); number && obscured && custom->NativeUpdate && custom->Float)
-            {
-                std::uint8_t plain[16]{};
-                Scan::ObscuredDecode(*obscured, Scan::ObscuredLayoutOf(obscured->Kind, m_engine.Session().Process()->PointerSize()), bytes.data(), plain, false);
-                number = Scan::AsDouble(obscured->Plain, plain, true);
-            }
+            const auto number = NumberOf(record, bytes, text);
             // ∑ A double holds whole numbers up to 2^53, and its text from 1e17 on ("1e+17") is none a whole number is read from.
             const auto whole = custom->Float || delta != std::trunc(delta) ? std::nullopt : ParseDecimal(text);
             const std::string next = whole ? std::to_string(static_cast<std::int64_t>(static_cast<std::uint64_t>(*whole) + static_cast<std::uint64_t>(std::llround(delta))))
@@ -505,7 +514,8 @@ namespace Manifold
                 if (m_table.FindById(id) != &record || !record.AddressOk)
                     return;
                 const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName);
-                std::span<const std::uint8_t> frozen = record.FrozenBytes;
+                const std::vector<std::uint8_t> bytes = record.FrozenBytes;  // the type's function may freeze another value
+                std::span<const std::uint8_t> frozen = bytes;
                 // ∑ The type can have changed since the bytes were taken. A text or byte array is held as typed, also when it is longer than its record.
                 if (custom || (record.Type != Scan::ValueType::String && record.Type != Scan::ValueType::ByteArray))
                 {
@@ -517,12 +527,25 @@ namespace Manifold
                     std::vector<std::uint8_t> current(frozen.size());
                     if (!m_engine.Session().Process()->ReadExact(record.ResolvedAddress, current.data(), current.size()))
                         return;
-                    const auto now = Scan::AsDouble(record.Type, current, record.ShowSigned);
-                    const auto held = Scan::AsDouble(record.Type, frozen, record.ShowSigned);
+                    std::string text;
+                    std::string heldText;
+                    auto now = NumberOf(record, current, text);
+                    if (m_table.FindById(id) != &record)
+                        return;
+                    auto held = NumberOf(record, frozen, heldText);
+                    if (m_table.FindById(id) != &record)
+                        return;
+                    if (!now || !held)  // a type that shows a text: its raw bytes decide
+                    {
+                        now = Scan::AsDouble(record.Type, current, record.ShowSigned);
+                        held = Scan::AsDouble(record.Type, frozen, record.ShowSigned);
+                    }
                     std::partial_ordering moved = now && held ? *now <=> *held : std::partial_ordering::unordered;
                     // ∑ Above 2^53 a double is the same for neighbouring whole numbers; compared from the highest byte down they differ.
                     if (moved == 0 && !custom && record.Type == Scan::ValueType::EightBytes)
                         moved = std::lexicographical_compare_three_way(current.rbegin(), current.rend(), frozen.rbegin(), frozen.rend());
+                    else if (const auto a = ParseDecimal(text), b = ParseDecimal(heldText); moved == 0 && a && b)
+                        moved = static_cast<std::uint64_t>(*a) <=> static_cast<std::uint64_t>(*b);  // the same sign, or the doubles would differ
                     if (record.Freeze == Table::FreezeMode::AllowIncrease ? moved > 0 : moved < 0)
                     {
                         record.FrozenBytes = current;

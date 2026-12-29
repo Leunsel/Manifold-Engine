@@ -828,6 +828,81 @@ local s = getAddressList().getMemoryRecordByID(99)
             CHECK_MSG(engine.Table().Count() == 1 && !engine.Table().FindById(goneId) && bytes[0] == 3 && (freeze ? bytes[1] == 7 : next.ValueText == "9"),
                 Format("%s, %s: %zu records left, ", what, freeze ? "freeze" : "refresh", engine.Table().Count()) + HexBytes(bytes) + ", next shows " + next.ValueText);
         }
+
+        // Allow Increase and Allow Decrease compare the numbers a custom type reads, not its raw bytes.
+        void AllowIncreaseThroughCustomType()
+        {
+            Settings settings;
+            settings.FreezeIntervalMs = 0;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.Lua().Run("registerCustomTypeLua('BigEndian', 2, function(a, b) return a * 256 + b end, function(v) return (v >> 8) & 255, v & 255 end)", "custom type").Ok());
+            std::vector<std::uint8_t> bytes(2);
+            Table::MemoryRecord& record = engine.Table().AddValue("record", Hex(reinterpret_cast<std::uintptr_t>(bytes.data())), Scan::ValueType::FourBytes);
+            record.CustomTypeName = "BigEndian";
+            const auto keeps = [&](Table::FreezeMode mode, int frozen, int now, int wanted)
+                {
+                    const auto put = [&](int value)
+                        {
+                            bytes[0] = static_cast<std::uint8_t>(value >> 8);
+                            bytes[1] = static_cast<std::uint8_t>(value);
+                        };
+                    put(frozen);
+                    CHECK(engine.SetActive(record, true).Ok());
+                    record.Freeze = mode;
+                    put(now);
+                    engine.Tables().UpdateFreezes();
+                    const int value = bytes[0] * 256 + bytes[1];
+                    CHECK_MSG(value == wanted, Format("%s, big-endian %d, the game wrote %d: %d", mode == Table::FreezeMode::AllowIncrease ? "Allow Increase" : "Allow Decrease", frozen, now, value));
+                    record.Active = false;
+                };
+            keeps(Table::FreezeMode::AllowIncrease, 255, 256, 256);
+            keeps(Table::FreezeMode::AllowIncrease, 256, 255, 256);
+            keeps(Table::FreezeMode::AllowDecrease, 256, 255, 255);
+            keeps(Table::FreezeMode::AllowDecrease, 255, 256, 255);
+        }
+
+        // Allow Increase on a custom type that shows a text, here a clock: its raw bytes are compared.
+        void AllowIncreaseOfTextType()
+        {
+            Settings settings;
+            settings.FreezeIntervalMs = 0;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.Lua().Run("registerCustomTypeLua('Clock', 4, function(a, b) local t = a + b * 256 return string.format('%d:%02d', t // 60, t % 60) end, "
+                                   "function(s) local m, q = s:match('(%d+):(%d+)') local t = m * 60 + q return t & 255, t >> 8, 0, 0 end, false, true)", "custom type").Ok());
+            std::vector<std::uint32_t> seconds = { 65 };
+            Table::MemoryRecord& record = engine.Table().AddValue("time", Hex(reinterpret_cast<std::uintptr_t>(seconds.data())), Scan::ValueType::FourBytes);
+            record.CustomTypeName = "Clock";
+            CHECK(engine.SetActive(record, true).Ok());
+            record.Freeze = Table::FreezeMode::AllowIncrease;
+            seconds[0] = 70;
+            engine.Tables().UpdateFreezes();
+            CHECK_MSG(seconds[0] == 70, "Allow Increase, 1:05 frozen, the game wrote 1:10: " + std::to_string(seconds[0]) + " s");
+            seconds[0] = 60;
+            engine.Tables().UpdateFreezes();
+            CHECK_MSG(seconds[0] == 70, "Allow Increase, 1:10 frozen, the game wrote 1:00: " + std::to_string(seconds[0]) + " s");
+        }
+
+        // A custom type's function that freezes its record anew does not make the freeze write what stands in the freed bytes.
+        void TypeFreezesItsRecordAnew()
+        {
+            Settings settings;
+            settings.FreezeIntervalMs = 0;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            std::vector<std::uint8_t> bytes(512, std::uint8_t{ 5 });
+            Table::MemoryRecord& record = engine.Table().AddValue("record", Hex(reinterpret_cast<std::uintptr_t>(bytes.data())), Scan::ValueType::Byte);
+            CHECK(engine.Lua().Run("registerCustomTypeLua('Anew', 512, function(a) if armed then armed = false local r = getAddressList().getMemoryRecordByID(" + std::to_string(record.Id) +
+                ") r.Active = false r.Active = true kept = {} for i = 1, 4000 do kept[i] = string.rep('x', 400 + i % 200) end end return a end, function(v) return v end)", "custom type").Ok());
+            record.CustomTypeName = "Anew";
+            CHECK(engine.SetActive(record, true).Ok());
+            record.Freeze = Table::FreezeMode::AllowIncrease;
+            std::fill(bytes.begin(), bytes.end(), std::uint8_t{ 3 });
+            engine.Lua().Run("armed = true", "arm");
+            engine.Tables().UpdateFreezes();
+            CHECK_MSG(bytes == std::vector<std::uint8_t>(512, std::uint8_t{ 5 }), "512 bytes of 05 frozen, the type froze its record anew: " + HexBytes({ bytes.data() + 100, 8 }));
+        }
     }
 
     int RunRecordDebugTests()
@@ -859,7 +934,11 @@ local s = getAddressList().getMemoryRecordByID(99)
                 RecordDeletedWhileRead("a symbol in an offset", freeze, fill, "0", "gonepointer", "goneone-1", "");
             }
         }
-        RecordDeletedWhileRead("a custom type's function", false, "x", "0", "gonebytes", "", "Deletes");
+        for (const bool freeze : { false, true })
+            RecordDeletedWhileRead("a custom type's function", freeze, "x", "0", "gonebytes", "", "Deletes");
+        AllowIncreaseThroughCustomType();
+        AllowIncreaseOfTextType();
+        TypeFreezesItsRecordAnew();
         return Totals().Failures - before;
     }
 }

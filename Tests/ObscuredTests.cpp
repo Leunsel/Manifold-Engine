@@ -407,6 +407,43 @@ namespace Manifold::Tests
             ::VirtualFree(page, 0, MEM_RELEASE);
         }
 
+        // Allow Increase and Allow Decrease let a whole number of 8 bytes move by one, also above 2^53.
+        void CheckAllowedLongs()
+        {
+            Settings settings;
+            settings.FreezeIntervalMs = 0;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            std::vector<std::uint8_t> block(0x40);
+            Table::MemoryRecord& record = engine.Table().AddValue("money", Hex(reinterpret_cast<std::uintptr_t>(block.data())), ValueType::FourBytes);
+            const auto keeps = [&](ObscuredKind kind, Table::FreezeMode mode, std::uint64_t from, std::uint64_t to, std::uint64_t wanted)
+                {
+                    const auto put = [&](std::uint64_t value, std::uint64_t key)
+                        {
+                            const auto bytes = Make(kind, Plain(value), key, false);
+                            std::memcpy(block.data(), bytes.data(), bytes.size());
+                        };
+                    record.CustomTypeName = TypeOf(kind).Name;
+                    put(from, 0x2468);
+                    CHECK(engine.SetActive(record, true).Ok());
+                    record.Freeze = mode;
+                    put(to, 0x1357);
+                    engine.Tables().UpdateFreezes();
+                    record.Active = false;
+                    std::uint64_t now = 0;
+                    ObscuredDecode(TypeOf(kind), ObscuredLayoutOf(kind, 8), block.data(), reinterpret_cast<std::uint8_t*>(&now), false);
+                    CHECK_MSG(now == wanted, Format("%s, %s, %llu frozen, the game wrote %llu: %llu", TypeOf(kind).Name, mode == Table::FreezeMode::AllowIncrease ? "Allow Increase" : "Allow Decrease", from, to, now));
+                };
+            const std::uint64_t large = 100000000000000001ull;
+            const std::uint64_t half = 1ull << 63;  // from here on a number without a sign no longer fits one with a sign
+            keeps(ObscuredKind::Long, Table::FreezeMode::AllowIncrease, large, large + 1, large + 1);
+            keeps(ObscuredKind::Long, Table::FreezeMode::AllowIncrease, large + 1, large, large + 1);
+            keeps(ObscuredKind::Long, Table::FreezeMode::AllowIncrease, 0 - large - 1, 0 - large, 0 - large);
+            keeps(ObscuredKind::Long, Table::FreezeMode::AllowDecrease, large + 1, large, large);
+            keeps(ObscuredKind::ULong, Table::FreezeMode::AllowIncrease, half - 1, half, half);
+            keeps(ObscuredKind::ULong, Table::FreezeMode::AllowIncrease, half, half - 1, half);
+        }
+
         // #6: writes to the plain copy of a value that the game's detector watches.
         void CheckHoneypotWrites()
         {
@@ -892,6 +929,7 @@ namespace Manifold::Tests
             CheckCodec();
             CheckDissectTyping();
             CheckScansAndWrites();
+            CheckAllowedLongs();
             CheckHoneypotWrites();
             return Totals().Failures - before;
         }

@@ -76,6 +76,9 @@ namespace Manifold
         void ApplyHotkey(Table::MemoryRecord& record, const Table::Hotkey& hotkey);
         Status WriteBytes(Table::MemoryRecord& record, std::span<const std::uint8_t> bytes);
         Status WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive = true);
+        // The number the bytes of a record stand for, none for a text, bits or a pointer. With a custom type it is read from the type's text,
+        // which text gets. The type's function may delete the record.
+        std::optional<double> NumberOf(const Table::MemoryRecord& record, std::span<const std::uint8_t> bytes, std::string& text) const;
         Status AddToRecord(Table::MemoryRecord& record, double delta);
         void RefreshValues(bool force);
         void RefreshRecord(int id);
