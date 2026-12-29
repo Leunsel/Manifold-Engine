@@ -104,6 +104,7 @@ namespace Manifold::Target
             if (const auto found = m_types.find(type); found != m_types.end())
                 return found->second;
         }
+        const std::uint64_t failures = FailedCalls();
         const auto process = Proc();
         const int pointer = process ? process->PointerSize() : 8;
         MonoTypeInfo info;
@@ -137,8 +138,9 @@ namespace Manifold::Target
         }
         else if (info.Code == MonoTypeCode::Void)
             info.Size = 0;
+        const bool complete = FailedCalls() == failures;
         std::lock_guard lock(m_typeLock);
-        if (TypeCacheCurrent() && m_generation.load() == generation)
+        if (complete && TypeCacheCurrent() && m_generation.load() == generation)
             m_types[type] = info;
         return info;
     }

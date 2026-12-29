@@ -3568,6 +3568,35 @@ namespace Manifold::Tests
             CHECK(unity.SearchResult().Done && unity.SearchResult().Request.ClassName == "Game.Hero");
         }
 
+        // A type whose description ran over the time limit is read again with its class, not kept without a name.
+        void LateTypeIsReadAgain(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::MonoBridge& bridge = game.App.Mono();
+            const std::uint64_t hold = game.App.Evaluate(target.stem().string() + ".g_monoTypeHold").value_or(0);
+            const auto set = [&](std::int32_t on) { CHECK(hold && game.App.Process()->Write(hold, &on, sizeof(on)).Ok()); };
+            const std::uint64_t klass = bridge.ClassDetails("Game.Hero")->Handle;
+            const auto read = [&](int milliseconds)
+                {
+                    (bridge.*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(milliseconds));
+                    game.Unity().CachedLayout(klass);
+                    game.Settle();
+                };
+            set(1);
+            read(300);
+            set(0);
+            ::Sleep(200);
+            read(5000);
+            const auto layout = game.Unity().CachedLayout(klass);
+            CHECK(layout && layout->Members.size() == 12);
+            std::string unnamed;
+            for (std::size_t i = 0; layout && i < layout->Members.size(); ++i)
+                unnamed += layout->Members[i].Kind == Target::MonoMemberKind::Field && layout->Members[i].Type.Name.empty() ? " " + layout->Members[i].Name : "";
+            CHECK_MSG(unnamed.empty(), "a class read again after one late answer keeps fields without a type for good:" + unnamed);
+        }
+
         // The Mono test game has no agent, so its scene list is made here and reading the children of an object fails.
         void UnreadableChildrenKeepTheirCount(const std::filesystem::path& target)
         {
@@ -4090,6 +4119,7 @@ namespace Manifold::Tests
             SteppingDoesNotHoldTheWindow(target);
             EditKeepsTheMessageBeforeIt(target);
             EndedSearchLeavesTheNewOneWaiting(target);
+            LateTypeIsReadAgain(target);
             UnreadableChildrenKeepTheirCount(target);
             EndedRequestLeavesTheNewOneWaiting(target);
             ThreadStaticHasNoAddress(target);

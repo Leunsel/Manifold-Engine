@@ -122,6 +122,8 @@ extern "C" __declspec(dllexport) volatile long g_apiSlowName = 0;
 extern "C" __declspec(dllexport) volatile long g_monoSlowLoad = 0;
 // Set by a test: a step of mono_class_get_fields behind the first waits until this is 0 again.
 extern "C" __declspec(dllexport) volatile long g_monoFieldHold = 0;
+// Set by a test: mono_type_get_name waits until this is 0 again.
+extern "C" __declspec(dllexport) volatile long g_monoTypeHold = 0;
 
 // A tiny stand-in for the Mono runtime: enough exported mono_* functions, with
 // the same shapes the real ones have, to exercise the remote-call worker and
@@ -722,6 +724,8 @@ extern "C"
     }
     __declspec(dllexport) char* mono_type_get_name(void* type)
     {
+        while (g_monoTypeHold)
+            ::Sleep(1);
         const FakeField* field = reinterpret_cast<const FakeField*>(static_cast<const char*>(type) - offsetof(FakeField, TypeCode));
         if (field->TypeClass)
             return _strdup((std::string(field->TypeClass->Namespace) + "." + field->TypeClass->Name).c_str());
