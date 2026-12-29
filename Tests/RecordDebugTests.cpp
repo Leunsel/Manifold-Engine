@@ -779,6 +779,55 @@ local s = getAddressList().getMemoryRecordByID(99)
                 record.Active = false;
             }
         }
+
+        // The refresh and the freeze run Lua for a record: a symbol lookup callback for its address, a custom type's function for its value.
+        // When that deletes the record, they let go of it and go on with the next one.
+        void RecordDeletedWhileRead(const char* what, bool freeze, const char* fill, const char* parentAddress, const char* address, const char* offset, const char* type)
+        {
+            Settings settings;
+            settings.FreezeIntervalMs = 0;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            engine.Lua().Run("__manifoldHeadless = true", "headless");
+            std::vector<std::uint8_t> bytes = { 5, 7 };
+            const std::uintptr_t pointer = reinterpret_cast<std::uintptr_t>(bytes.data());
+            CHECK(engine.Lua().Run("registerSymbol('gonebytes', 0x" + Hex(pointer) + ", true) registerSymbol('gonepointer', 0x" + Hex(reinterpret_cast<std::uintptr_t>(&pointer)) + ", true)", "symbols").Ok());
+            // so long that the memory of a text is unmapped as soon as it is freed
+            const std::string rest = std::string(std::size_t{ 2 } << 20, ' ') + "+0";
+            // below a group, which is only resolved for the address of its child
+            Table::MemoryRecord& group = engine.Table().AddGroup("group");
+            const int groupId = group.Id;
+            group.AddressGroupHeader = true;
+            group.Address = parentAddress + rest;
+            Table::MemoryRecord& next = engine.Table().AddValue("next", "gonebytes+1", Scan::ValueType::Byte);
+            Table::MemoryRecord& gone = engine.Table().AddValue("gone", address + rest, Scan::ValueType::Byte, &group);
+            const int goneId = gone.Id;
+            if (*offset)
+                gone.Offsets = { offset + rest };
+            gone.CustomTypeName = type;
+            // the memory of the records is filled again, as it would be a little later, and nothing may write there after that
+            engine.Lua().Run("function filled(i) return string.rep('" + std::string(fill) + "', 200 + i % 1800) end", "fill");
+            const Status ready = engine.Lua().Run("local function act() if armed then armed = false getAddressList().getMemoryRecordByID(" + std::to_string(groupId) +
+                ").destroy() kept = {} for i = 1, 4000 do kept[i] = filled(i) end end end\n"
+                "registerSymbolLookupCallback(function(name) if name == 'gonebase' then act() return getAddress('gonebytes') elseif name == 'goneone' then act() return 1 end end, slFailure)\n"
+                "registerCustomTypeLua('Deletes', 1, function(a) act() return a end, function(v) return v end)", "deletes");
+            CHECK_MSG(ready.Ok(), ready.Text);
+            if (freeze)
+            {
+                CHECK(engine.SetActive(gone, true).Ok() && engine.SetActive(next, true).Ok());
+                gone.Freeze = Table::FreezeMode::AllowIncrease;
+            }
+            bytes = { 3, 9 };
+            engine.Lua().Run("armed = true", "arm");
+            if (freeze)
+                engine.Tables().UpdateFreezes();
+            else
+                engine.RefreshValues(true);
+            const Status intact = engine.Lua().Run("for i = 1, 4000 do assert(kept[i] == filled(i), 'written after it was freed') end", "intact");
+            CHECK_MSG(intact.Ok(), std::string(what) + ": " + intact.Text);
+            CHECK_MSG(engine.Table().Count() == 1 && !engine.Table().FindById(goneId) && bytes[0] == 3 && (freeze ? bytes[1] == 7 : next.ValueText == "9"),
+                Format("%s, %s: %zu records left, ", what, freeze ? "freeze" : "refresh", engine.Table().Count()) + HexBytes(bytes) + ", next shows " + next.ValueText);
+        }
     }
 
     int RunRecordDebugTests()
@@ -800,6 +849,16 @@ local s = getAddressList().getMemoryRecordByID(99)
         FreezeFollowsSmallerType();
         FreezeWritesOnlyTheValue();
         EightBytesStayExact();
+        for (const bool freeze : { false, true })
+        {
+            for (const char* fill : { "x", "\\0" })
+            {
+                RecordDeletedWhileRead("a symbol in the address deletes the record", freeze, fill, "0", "gonebase", "", "");
+                RecordDeletedWhileRead("a symbol in the address of the group", freeze, fill, "gonebase", "+0", "", "");
+                RecordDeletedWhileRead("a symbol behind the +", freeze, fill, "gonebytes", "+goneone-1", "", "");
+                RecordDeletedWhileRead("a symbol in an offset", freeze, fill, "0", "gonepointer", "goneone-1", "");
+            }
+        }
         return Totals().Failures - before;
     }
 }

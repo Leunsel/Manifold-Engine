@@ -26,9 +26,11 @@ namespace Manifold
         const bool addressHeader = record.Kind == Table::RecordKind::Group && record.AddressGroupHeader;
         if ((record.Kind != Table::RecordKind::Value && !addressHeader) || !m_engine.Session().Process())
             return;
+        // ∑ A symbol lookup callback may delete the record while it is evaluated.
+        const auto gone = [this, &record, id = record.Id] { return m_table.FindById(id) != &record; };
         Status error;
         std::optional<std::uint64_t> base;
-        const std::string_view written = TrimView(record.Address);
+        const std::string written(TrimView(record.Address));
         if (Table::IsRelativeAddress(written))
         {
             Table::MemoryRecord* from = Table::RelativeBase(record);
@@ -38,19 +40,23 @@ namespace Manifold
                 return;
             }
             ResolveRecord(*from);
+            if (gone())
+                return;
             if (!from->AddressOk)
             {
                 record.AddressError = from->AddressError.empty() ? ErrorMessage(ErrorCode::ExprUnknownSymbol, from->Description) : from->AddressError;
                 return;
             }
             const auto delta = m_engine.Evaluate(written.substr(1), &error);
-            if (delta)
+            if (delta && !gone())
                 base = written.front() == '+' ? from->ResolvedAddress + *delta : from->ResolvedAddress - *delta;
         }
         else
         {
-            base = m_engine.Evaluate(record.Address, &error);
+            base = m_engine.Evaluate(written, &error);
         }
+        if (gone())
+            return;
         if (!base)
         {
             record.AddressError = error.Text;
@@ -67,6 +73,8 @@ namespace Manifold
             }
             Status offsetError;
             const auto offset = m_engine.Evaluate(offsetText.empty() ? "0" : offsetText, &offsetError);
+            if (gone())
+                return;
             if (!offset)
             {
                 record.AddressError = offsetError.Text;
@@ -187,8 +195,9 @@ namespace Manifold
 
     std::vector<std::uint8_t> TableRuntime::ReadRecord(Table::MemoryRecord& record)
     {
+        const int id = record.Id;
         ResolveRecord(record);
-        if (!record.AddressOk)
+        if (m_table.FindById(id) != &record || !record.AddressOk)
             return {};
         const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName);
         const int size = custom ? custom->ByteCount() : record.Size(m_engine.Session().Process()->PointerSize());
@@ -423,6 +432,8 @@ namespace Manifold
             return;
         }
         const std::vector<std::uint8_t> bytes = ReadRecord(*record);
+        if (m_table.FindById(id) != record)
+            return;
         if (bytes.empty())
         {
             record->ValueText = "??";
@@ -475,12 +486,18 @@ namespace Manifold
         if (now - m_lastFreeze < m_engine.Options().FreezeIntervalMs / 1000.0)
             return;
         m_lastFreeze = now;
+        std::vector<int> ids;
         m_table.ForEach([&](Table::MemoryRecord& record)
+            {
+                if (record.Active)
+                    ids.push_back(record.Id);
+            });
+        const auto freeze = [&](Table::MemoryRecord& record, int id)
             {
                 if (record.Kind != Table::RecordKind::Value || !record.Active || record.FrozenBytes.empty())
                     return;
                 ResolveRecord(record);
-                if (!record.AddressOk)
+                if (m_table.FindById(id) != &record || !record.AddressOk)
                     return;
                 const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName);
                 std::span<const std::uint8_t> frozen = record.FrozenBytes;
@@ -534,7 +551,12 @@ namespace Manifold
                     record.Active = false;
                     m_engine.Notify(LogLevel::Warning, "\"" + record.Description + "\" is no longer frozen: " + written.Text);
                 }
-            });
+            };
+        for (const int id : ids)
+        {
+            if (Table::MemoryRecord* record = m_table.FindById(id))
+                freeze(*record, id);
+        }
     }
 
     void TableRuntime::ApplyHotkey(Table::MemoryRecord& record, const Table::Hotkey& hotkey)
