@@ -2115,9 +2115,11 @@ namespace Manifold::Debug
                                 temporary.Address = current.Next();
                                 temporary.Temporary = true;
                                 temporary.OwnerThread = thread.Id;
-                                if (!m_breakpoints.count(temporary.Address) && InsertSoftware(temporary))
+                                const auto behind = m_breakpoints.find(temporary.Address);
+                                if (behind == m_breakpoints.end() && InsertSoftware(temporary))
                                     m_breakpoints[temporary.Address] = temporary;
-                                else
+                                else if (behind == m_breakpoints.end() || behind->second.Type != BreakpointType::Execute || behind->second.WatchId || !behind->second.Action.Plain() ||
+                                         (!behind->second.Hardware && !InsertSoftware(behind->second)))
                                     mode = ResumeMode::StepInto;
                             }
                             else

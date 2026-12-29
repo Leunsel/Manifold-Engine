@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -1309,6 +1310,70 @@ namespace Manifold::Tests
                 CHECK_MSG(WaitForBreak(engine, serial, 1500) && debugger.Break().Address == place, "no stop at a breakpoint put where Break shows the main thread in a system call, though another thread passes it");
                 CHECK(debugger.RemoveBreakpoint(place).Ok());
                 debugger.Resume(Debug::ResumeMode::Continue);
+            });
+    }
+
+    namespace
+    {
+        // Code whose instruction at "bad" faults round after round: a vectored handler of the process works for some milliseconds and goes on behind it, with the
+        // flags it was given or without the trap flag, as __except does. With 1 at "hold" the rounds stand still; "passes" counts them. Gives the labels.
+        std::map<std::string, std::uint64_t> FaultRounds(Engine& engine, int milliseconds, bool keepFlags)
+        {
+            const std::string add = Hex(engine.Evaluate("ntdll.RtlAddVectoredExceptionHandler").value_or(0));
+            const std::string sleep = Hex(engine.Evaluate("kernel32.Sleep").value_or(0));
+            const std::string work = std::to_string(milliseconds);
+            const std::string code = engine.Process()->Is64Bit() ?
+                "sub rsp,28\nmov ecx,1\nmov rdx,handler\nmov rax," + add + "\ncall rax\nagain:\nmov rcx,passes\ninc dword ptr [rcx]\nxor eax,eax\nover:\ncall empty\nbad:\nmov eax,[rax]\nstay:\npause\nmov rcx,hold\ncmp dword ptr [rcx],0\njne stay\njmp again\nempty:\nret\n"
+                "handler:\nmov rax,[rcx]\ncmp dword ptr [rax],C0000005\njne other\nmov rax,[rcx+8]\nadd qword ptr [rax+F8],2\n" + (keepFlags ? "" : "and dword ptr [rax+44],FFFFFEFF\n") +
+                "sub rsp,28\nmov ecx,#" + work + "\nmov rax," + sleep + "\ncall rax\nadd rsp,28\nmov eax,FFFFFFFF\nret\nother:\nxor eax,eax\nret\nhold:\ndd 0\npasses:\ndd 0\n" :
+                "push handler\npush 1\nmov eax," + add + "\ncall eax\nagain:\ninc dword ptr [passes]\nxor eax,eax\nover:\ncall empty\nbad:\nmov eax,[eax]\nstay:\npause\ncmp dword ptr [hold],0\njne stay\njmp again\nempty:\nret\n"
+                "handler:\nmov eax,[esp+4]\nmov ecx,[eax]\ncmp dword ptr [ecx],C0000005\njne other\nmov eax,[eax+4]\nadd dword ptr [eax+B8],2\n" + (keepFlags ? "" : "and dword ptr [eax+C0],FFFFFEFF\n") +
+                "push #" + work + "\nmov eax," + sleep + "\ncall eax\nmov eax,FFFFFFFF\nret 4\nother:\nxor eax,eax\nret 4\nhold:\ndd 0\npasses:\ndd 0\n";
+            std::string script = "alloc(rounds,$1000)\n";
+            for (const char* label : { "again", "over", "bad", "stay", "empty", "handler", "other", "hold", "passes" })
+                script += std::string("label(") + label + ")\n";
+            Asm::AaMemory memory;
+            const Asm::AaResult result = engine.AutoAssemble(script + "rounds:\n" + code, Asm::AaSection::Whole, memory, false, "fault rounds");
+            CHECK_MSG(result.Ok() && !memory.Allocations.empty(), result.Error.Text + " in line " + std::to_string(result.Line));
+            std::map<std::string, std::uint64_t> at(result.Labels.begin(), result.Labels.end());
+            at["start"] = memory.Allocations.empty() ? 0 : memory.Allocations.front().Address;
+            return at;
+        }
+    }
+
+    // Step Over stops behind the call, also when a breakpoint is there already.
+    void CheckStepOverToBreakpoint(const std::filesystem::path& targetPath)
+    {
+        WithLoop(targetPath, { 0xE8, 0x04, 0, 0, 0, 0xF3, 0x90, 0xEB, 0xF7, 0x90, 0xC3 }, [](Engine& engine, std::uint64_t code) // call, pause, jmp to the call; nop, ret
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                if (!StopAt(engine, code) || !debugger.SetBreakpoint(code + 5, Debug::BreakpointType::Execute, 1, false).Ok())
+                    return;
+                Debug::BreakInfo at = Resumed(engine, Debug::ResumeMode::StepOver);
+                CHECK_MSG(at.Address == code + 5, "Step Over a call with a breakpoint behind it stopped at " + Place(at, code) + ", not at +5");
+                // one that never stops does not end the step
+                CHECK(debugger.SetBreakpointAction(code + 5, Action(engine, "1 == 2", {}, true)).Ok());
+                CHECK_EQ(Resumed(engine, Debug::ResumeMode::Continue).Address, code);
+                at = Resumed(engine, Debug::ResumeMode::StepOver);
+                CHECK_MSG(at.Address == code + 5 || at.Address == code + 9, "Step Over a call with a breakpoint behind it that never stops ended at " + Place(at, code));
+                CHECK(debugger.RemoveBreakpoint(code).Ok() && debugger.RemoveBreakpoint(code + 5).Ok());
+                debugger.Resume(Debug::ResumeMode::Continue);
+                Wait(engine, 200);
+                CHECK_MSG(!debugger.Broken(), "stopped at " + Place(debugger.Break(), code) + " without a breakpoint");
+            });
+        // a fault there may have left its int3 out
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t) // pause, jmp to the pause
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                auto at = FaultRounds(engine, 0, false);
+                CHECK(debugger.SetBreakpoint(at["bad"], Debug::BreakpointType::Execute, 1, false).Ok() && engine.Process()->CreateThread(at["start"], 0, false).Ok());
+                CHECK(WaitForBreak(engine, 0, 3000));
+                debugger.Resume(Debug::ResumeMode::Continue);
+                Wait(engine, 100);
+                if (debugger.Broken() || !StopAt(engine, at["over"]))
+                    return;
+                const Debug::BreakInfo to = Resumed(engine, Debug::ResumeMode::StepOver);
+                CHECK_MSG(to.Address == at["bad"], "Step Over a call to a breakpoint on an instruction that faulted before stopped at " + Place(to, at["over"]) + ", not at +5");
             });
     }
 
