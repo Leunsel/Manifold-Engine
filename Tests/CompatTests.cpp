@@ -502,6 +502,41 @@ namespace Manifold::Tests
             CHECK_MSG(none, "without lookups the answer comes at once");
         }
 
+        // A callback that removes the next one of a lookup in the background and registers another, which can get its number.
+        void LaterCallbacksRemoved(Engine& engine)
+        {
+            LuaCheck(engine, "callbacks that remove the next one in the background", R"LUA(
+                local undo = {}
+                local function remover(register, unregister)
+                    local first, second
+                    first = register(function()
+                        if not second then return end
+                        unregister(second)
+                        second = nil
+                        local later = register(function() return "registered during the lookup" end)
+                        undo[#undo + 1] = function() return unregister(first) and unregister(later) end
+                    end)
+                    second = register(function() return "removed" end)
+                end
+                remover(registerStructureNameLookup, unregisterStructureNameLookup)
+                remover(registerStructureDissectOverride, unregisterStructureDissectOverride)
+                removeLater = function() return #undo == 2 and undo[1]() and undo[2]() and "ok" or "unregister" end
+                return "ok")LUA");
+            engine.SetAsync(true);
+            std::string named = "no answer";
+            std::optional<bool> handled;
+            engine.Lua().LookupStructureNameLater(0x5678, [&](std::optional<Lua::StructureLookup> found) { named = found ? found->Name : ""; });
+            Table::StructDefinition& unfilled = engine.Structures().Add("Later test 2");
+            engine.Lua().DissectStructureLater(&unfilled, 0x9999, [&](bool result) { handled = result; });
+            for (const double started = engine.Now(); (named == "no answer" || !handled) && engine.Now() - started < 5.0;)
+                engine.Tick();
+            engine.SetAsync(false);
+            CHECK_MSG(named.empty(), "the name after a structure name lookup was removed during the lookup: " + named);
+            CHECK_MSG(handled && !*handled, "a dissect override registered during the lookup was called in the place of a removed one");
+            engine.Structures().Remove(unfilled);
+            LuaCheck(engine, "unregister the callbacks of the background", "return removeLater()");
+        }
+
         void VisibleRefresh(Engine& engine)
         {
             Table::AddressList& list = engine.Table();
@@ -2021,6 +2056,7 @@ namespace Manifold::Tests
         CustomTypes(engine);
         StructureCallbacks(engine);
         LaterCallbacks(engine);
+        LaterCallbacksRemoved(engine);
         TimerArguments();
         TimerEnabled();
         CallbackLimit(engine);

@@ -993,18 +993,13 @@ namespace Manifold::Lua
     {
         struct LookupChain
         {
-            std::vector<int> References;
+            std::vector<std::pair<int, int>> Callbacks;  // id and reference
             std::size_t Next = 0;
             std::uint64_t Address = 0;
             std::function<void(std::optional<StructureLookup>)> NameDone;
             std::function<void(bool)> DissectDone;
             Table::StructDefinition* Definition = nullptr;
         };
-
-        bool StillRegistered(const std::map<int, int>& callbacks, int reference)
-        {
-            return std::any_of(callbacks.begin(), callbacks.end(), [reference](const auto& entry) { return entry.second == reference; });
-        }
     }
 
     void LuaEngine::LookupStructureNameLater(std::uint64_t address, std::function<void(std::optional<StructureLookup>)> done)
@@ -1015,21 +1010,20 @@ namespace Manifold::Lua
             return;
         }
         auto chain = std::make_shared<LookupChain>();
-        for (const auto& [id, reference] : m_structureNameLookups)
-            chain->References.push_back(reference);
+        chain->Callbacks.assign(m_structureNameLookups.begin(), m_structureNameLookups.end());
         chain->Address = address;
         chain->NameDone = std::move(done);
         auto step = std::make_shared<std::function<void()>>();
         *step = [this, chain, weak = std::weak_ptr<std::function<void()>>(step)]()
             {
-                while (chain->Next < chain->References.size() && !StillRegistered(m_structureNameLookups, chain->References[chain->Next]))
+                while (chain->Next < chain->Callbacks.size() && !m_structureNameLookups.count(chain->Callbacks[chain->Next].first))
                     ++chain->Next;
-                if (chain->Next >= chain->References.size())
+                if (chain->Next >= chain->Callbacks.size())
                 {
                     chain->NameDone(std::nullopt);
                     return;
                 }
-                const int reference = chain->References[chain->Next++];
+                const int reference = chain->Callbacks[chain->Next++].second;
                 auto found = std::make_shared<StructureLookup>();
                 found->Address = chain->Address;
                 auto keep = weak.lock();
@@ -1066,22 +1060,21 @@ namespace Manifold::Lua
             return;
         }
         auto chain = std::make_shared<LookupChain>();
-        for (const auto& [id, reference] : m_dissectOverrides)
-            chain->References.push_back(reference);
+        chain->Callbacks.assign(m_dissectOverrides.begin(), m_dissectOverrides.end());
         chain->Address = address;
         chain->Definition = definition;
         chain->DissectDone = std::move(done);
         auto step = std::make_shared<std::function<void()>>();
         *step = [this, chain, weak = std::weak_ptr<std::function<void()>>(step)]()
             {
-                while (chain->Next < chain->References.size() && !StillRegistered(m_dissectOverrides, chain->References[chain->Next]))
+                while (chain->Next < chain->Callbacks.size() && !m_dissectOverrides.count(chain->Callbacks[chain->Next].first))
                     ++chain->Next;
-                if (chain->Next >= chain->References.size())
+                if (chain->Next >= chain->Callbacks.size())
                 {
                     chain->DissectDone(false);
                     return;
                 }
-                const int reference = chain->References[chain->Next++];
+                const int reference = chain->Callbacks[chain->Next++].second;
                 auto handled = std::make_shared<bool>(false);
                 auto keep = weak.lock();
                 StartCall(reference, [chain](lua_State* thread)
