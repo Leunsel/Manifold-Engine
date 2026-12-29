@@ -434,7 +434,6 @@ namespace Manifold::Text
 
     TextBuffer::Group& TextBuffer::Begin(EditKind kind)
     {
-        m_redo.clear();
         const bool join = m_coalesce && kind != EditKind::Other && !m_undo.empty() && m_undo.back().Kind == kind && m_undo.back().CaretAfter == m_caret &&
                           !HasSelection() && m_undo.back().Edits.size() < kGroupEdits;
         if (!join)
@@ -473,6 +472,7 @@ namespace Manifold::Text
         count = std::min(count, m_text.size() - position);
         if (count == 0 && text.empty())
             return;
+        m_redo.clear();
         std::string removed = m_text.substr(position, count);
         Raw(position, count, text);
         if (!group.Edits.empty())

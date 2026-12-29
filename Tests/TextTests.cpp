@@ -626,6 +626,16 @@ namespace Manifold::Tests
             TypeText(buffer, "x");
             CHECK(!buffer.CanRedo());
 
+            // a key that changes nothing leaves the redo list alone
+            Text::TextBuffer start;
+            TypeText(start, "ab");
+            CHECK(start.Undo());
+            start.Backspace(false);
+            CHECK_MSG(start.Redo() && start.Text() == "ab", "Backspace at the start of the text dropped what could be redone");
+            CHECK(start.Undo());
+            start.Delete(false);
+            CHECK_MSG(start.Redo() && start.Text() == "ab", "Delete at the end of the text dropped what could be redone");
+
             Text::TextBuffer moved;
             TypeText(moved, "ab");
             moved.SetCaret(1, false);
