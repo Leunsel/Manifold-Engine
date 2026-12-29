@@ -2431,9 +2431,10 @@ namespace Manifold::Debug
                 out.push_back(ins.Next());
             break;
         case Disasm::Flow::ConditionalJump:
+            // the way it goes comes first: with one debug register left there is no second one
             out.push_back(ins.Next());
             if (ins.Target)
-                out.push_back(*ins.Target);
+                out.insert(Disasm::EvaluateCondition(ins.Mnemonic, regs, m_is64Bit).Taken ? out.begin() : out.end(), *ins.Target);
             break;
         default:
             out.push_back(ins.Next());

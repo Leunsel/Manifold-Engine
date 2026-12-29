@@ -1462,6 +1462,25 @@ namespace Manifold::Tests
                     std::string(tracer.Running() ? "still waits" : "ended") + " with \"" + tracer.StatusText() + "\"" + (engine.Debugger().Stepping() ? ", the debugger still steps" : ""));
                 tracer.Stop();
             }, {}, true);
+        // With one register left it goes to where a conditional jump leads.
+        WithLoop(targetPath, { 0x31, 0xC0, 0x74, 0x02, 0x90, 0x90, 0xF3, 0x90, 0xEB, 0xF6 }, [](Engine& engine, std::uint64_t code) // xor eax eax, jz over the nops, nop, nop, pause, jmp to the xor
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                if (!StopAt(engine, code))
+                    return;
+                for (int i = 1; i <= 2; ++i)
+                    CHECK(debugger.SetBreakpoint(code + 0x800 + static_cast<std::uint64_t>(i), Debug::BreakpointType::Execute, 1, false).Ok());
+                for (const std::uint8_t jump : { 0x74, 0x75 }) // jz, jnz
+                {
+                    CHECK(engine.Process()->Write(code + 2, &jump, 1).Ok());
+                    CHECK_EQ(Resumed(engine, Debug::ResumeMode::StepInto).Address, code + 2);
+                    const std::uint64_t expected = jump == 0x74 ? 6 : 4;
+                    const Debug::BreakInfo at = Resumed(engine, Debug::ResumeMode::StepInto);
+                    CHECK_MSG(at.Address == code + expected, "in-process: a step at a conditional jump with one free register stopped at " + Place(at, code) + ", not at +" + Hex(expected));
+                    if (at.Address != code)
+                        CHECK_EQ(Resumed(engine, Debug::ResumeMode::Continue).Address, code);
+                }
+            }, {}, true);
     }
 
     // Step Over a function that calls itself stops in the frame of the call, not when a deeper one comes back to the same place.
