@@ -1199,6 +1199,29 @@ namespace Manifold::Tests
             std::filesystem::remove(path, ignored);
         }
 
+        // A PDB can hold a name such as cc (a static of the C runtime): [rbx+CC] stays an offset, "cc" in quotes is the name.
+        void NumbersStayNumbers(Engine& engine)
+        {
+            constexpr std::uint64_t kNamed = 0x100D5F0;
+            Target::Symbols symbols;
+            symbols.Attach(engine.Process());
+            symbols.SetSymbolProvider([=](std::string_view name) { return EqualsNoCase(name, "cc") ? std::optional(kNamed) : std::nullopt; }, {});
+            Asm::AssembleOptions options;
+            options.Resolve = [&](std::string_view text) -> Asm::SymbolValue
+                {
+                    if (const auto value = symbols.Resolve(text))
+                        return { Asm::SymbolState::Known, *value };
+                    return {};
+                };
+            const auto bytes = [&](const char* line) { return HexBytes(Asm::Assemble(line, options).Bytes); };
+            CHECK_EQ(symbols.Evaluate("10000+CC").Value.value_or(0), 0x100CCull);
+            CHECK_EQ(symbols.Evaluate("\"CC\"").Value.value_or(0), kNamed);
+            CHECK_MSG(bytes("mov eax,[rbx+CC]") == "8B 83 CC 00 00 00", "mov eax,[rbx+CC] is assembled to " + bytes("mov eax,[rbx+CC]"));
+            CHECK_MSG(bytes("mov eax,[rbx+\"CC\"]") == "8B 83 F0 D5 00 01", "mov eax,[rbx+\"CC\"] is assembled to " + bytes("mov eax,[rbx+\"CC\"]"));
+            CHECK(symbols.Register("cc", 0x40, "test", true).Ok());
+            CHECK_EQ(bytes("mov eax,[rbx+CC]"), "8B 43 40");
+        }
+
         void WrappedBranch()
         {
             const Disasm::Disassembler narrow(false);
@@ -1264,6 +1287,7 @@ namespace Manifold::Tests
         InstructionHelp();
         PdbBesideProgram(engine);
         DashedModule(engine);
+        NumbersStayNumbers(engine);
         WrappedBranch();
         engine.CloseProcess();
         return Totals().Failures - before;

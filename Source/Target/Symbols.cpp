@@ -342,7 +342,7 @@ namespace Manifold::Target
                     if (const auto value = m_extra(word))
                         return value;
                 }
-                if (const auto value = m_symbols.Resolve(word))
+                if (const auto value = m_symbols.Resolve("\"" + std::string(word) + "\""))
                     return value;
                 return Fail(Status::Fail(ErrorCode::ExprUnknownSymbol, word));
             }
@@ -726,6 +726,11 @@ namespace Manifold::Target
 
     std::optional<std::uint64_t> Symbols::Resolve(std::string_view name) const
     {
+        if (name.size() > 2 && name.front() == '"' && name.back() == '"')
+            return ResolveName(name.substr(1, name.size() - 2), {});
+        // ∑ A word of hexadecimal digits is a number unless it is registered, as the expression reader has it. In quotes it is a name.
+        if (name.size() <= 16 && std::all_of(name.begin(), name.end(), [](char c) { return IsHexDigit(c); }))
+            return FindRegistered(name);
         return ResolveName(name, {});
     }
 

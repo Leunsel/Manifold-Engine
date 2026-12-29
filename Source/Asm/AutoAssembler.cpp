@@ -2527,6 +2527,14 @@ namespace Manifold::Asm
                         return true;
                     return Fail(ErrorCode::NoProcess, m_output.empty() ? 0 : m_output.front().Line, "");
                 }
+                // ∑ A crash report names addresses when the process is gone and nothing can be read any more, and what is written here may
+                //   be what ends it: the export names of every module are read before.
+                if (m_host.Symbols)
+                {
+                    const Target::ModuleList modules = m_host.Process->Modules();
+                    for (const Target::ModuleInfo& module : *modules)
+                        m_host.Symbols->ExportIn(module.Base, module.Base + 1);
+                }
                 for (const FullAccessCommand& access : m_fullAccess)
                 {
                     const auto address = m_host.Symbols->Evaluate(access.Address, Extra());

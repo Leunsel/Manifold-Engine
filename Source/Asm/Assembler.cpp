@@ -1916,6 +1916,9 @@ namespace Manifold::Asm
                 if (Options.Resolve)
                 {
                     symbol = Options.Resolve(name);
+                    // Quotes say that a word such as "add" is a name and not a number.
+                    if (quoted && symbol.State == SymbolState::Unknown)
+                        symbol = Options.Resolve("\"" + name + "\"");
                 }
                 if (symbol.State == SymbolState::Known)
                 {
