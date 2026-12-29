@@ -903,6 +903,59 @@ local s = getAddressList().getMemoryRecordByID(99)
             engine.Tables().UpdateFreezes();
             CHECK_MSG(bytes == std::vector<std::uint8_t>(512, std::uint8_t{ 5 }), "512 bytes of 05 frozen, the type froze its record anew: " + HexBytes({ bytes.data() + 100, 8 }));
         }
+
+        // A frozen record whose type becomes a shorter byte array, or whose length is made shorter, holds what is left of it. A value typed
+        // longer than its record is held as typed until the record's size changes.
+        void FreezeFollowsLength()
+        {
+            Settings settings;
+            settings.FreezeIntervalMs = 0;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            std::vector<std::uint8_t> bytes = { 1, 2, 3, 4 };
+            Table::MemoryRecord& record = engine.Table().AddValue("record", Hex(reinterpret_cast<std::uintptr_t>(bytes.data())), Scan::ValueType::FourBytes);
+            const auto holds = [&](const char* what, std::vector<std::uint8_t> wanted)
+                {
+                    std::fill(bytes.begin(), bytes.end(), std::uint8_t{ 9 });
+                    engine.Tables().UpdateFreezes();
+                    CHECK_MSG(bytes == wanted, std::string(what) + ", the game wrote 09 09 09 09: " + HexBytes(bytes));
+                };
+            record.SetLength(2);
+            CHECK(engine.SetActive(record, true).Ok());
+            UI::SetRecordType(record, { Scan::ScanKind::Single, Scan::ValueType::ByteArray, {} });
+            holds("01 02 03 04 frozen as 4 bytes, changed to an array of 2", { 1, 2, 9, 9 });
+            UI::SetRecordType(record, { Scan::ScanKind::Single, Scan::ValueType::FourBytes, {} });
+            holds("and back to 4 bytes", { 1, 2, 3, 4 });
+            record.Active = false;
+            for (const Scan::ValueType type : { Scan::ValueType::ByteArray, Scan::ValueType::String })
+            {
+                bytes = { 1, 2, 3, 4 };
+                record.Type = type;
+                record.SetLength(4);
+                CHECK(engine.SetActive(record, true).Ok());
+                record.SetLength(3);
+                holds("01 02 03 04 frozen with length 4, shortened to 3", { 1, 2, 3, 9 });
+                record.Active = false;
+            }
+            record.Type = Scan::ValueType::ByteArray;
+            record.SetLength(2);
+            CHECK(engine.SetActive(record, true).Ok() && engine.WriteRecord(record, "05 06 07 08").Ok());
+            holds("05 06 07 08 typed into an array of 2", { 5, 6, 7, 8 });
+            UI::SetRecordType(record, { Scan::ScanKind::Single, Scan::ValueType::TwoBytes, {} });
+            holds("changed to 2 bytes", { 5, 6, 9, 9 });
+            UI::SetRecordType(record, { Scan::ScanKind::Single, Scan::ValueType::ByteArray, {} });
+            holds("and back to the array of 2", { 5, 6, 7, 8 });
+            record.SetLength(1);
+            holds("then shortened to 1", { 5, 9, 9, 9 });
+            // an old typed value does not count for bytes frozen later
+            record.Active = false;
+            record.SetLength(4);
+            bytes = { 1, 2, 3, 4 };
+            CHECK(engine.SetActive(record, true).Ok());
+            holds("01 02 03 04 frozen anew with length 4", { 1, 2, 3, 4 });
+            record.SetLength(2);
+            holds("shortened to the 2 the older value was typed into", { 1, 2, 9, 9 });
+        }
     }
 
     int RunRecordDebugTests()
@@ -939,6 +992,7 @@ local s = getAddressList().getMemoryRecordByID(99)
         AllowIncreaseThroughCustomType();
         AllowIncreaseOfTextType();
         TypeFreezesItsRecordAnew();
+        FreezeFollowsLength();
         return Totals().Failures - before;
     }
 }

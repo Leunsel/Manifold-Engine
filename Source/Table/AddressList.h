@@ -112,6 +112,7 @@ namespace Manifold::Table
 
         bool Active = false;
         std::vector<std::uint8_t> FrozenBytes;
+        int TypedInto = 0;  // the size of this record when a longer text or byte array was typed into it: that one is held whole as long as the size stays
         std::string LuaOnActivate;
         std::string LuaOnDeactivate;
 

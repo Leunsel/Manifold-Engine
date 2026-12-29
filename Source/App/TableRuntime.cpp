@@ -336,7 +336,11 @@ namespace Manifold
             if (!written)
                 return written;
             if (record.Active)
+            {
+                const int size = record.Size(m_engine.Session().Process()->PointerSize());
                 record.FrozenBytes = *bytes;
+                record.TypedInto = bytes->size() > static_cast<std::size_t>(size) ? size : 0;
+            }
             LOG_DEBUG("Table", "Wrote " + valueText + " to " + record.Description);
         }
         if (recursive && record.Options.RecursiveSetValue)
@@ -518,12 +522,14 @@ namespace Manifold
                 const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName);
                 const std::vector<std::uint8_t> bytes = record.FrozenBytes;  // the type's function may freeze another value
                 std::span<const std::uint8_t> frozen = bytes;
-                // ∑ The type can have changed since the bytes were taken. A text or byte array is held as typed, also when it is longer than its record.
-                if (custom || (record.Type != Scan::ValueType::String && record.Type != Scan::ValueType::ByteArray))
-                {
-                    const int size = custom ? custom->ByteCount() : record.Size(m_engine.Session().Process()->PointerSize());
+                // ∑ The type or the length can have changed since the bytes were taken. A text or byte array is held as typed, also when it is longer
+                //   than its record.
+                const int size = custom ? custom->ByteCount() : record.Size(m_engine.Session().Process()->PointerSize());
+                const bool asTyped = !custom && (record.Type == Scan::ValueType::String || record.Type == Scan::ValueType::ByteArray);
+                if (asTyped && size != record.TypedInto)
+                    record.TypedInto = 0;
+                if (!asTyped || record.TypedInto == 0)
                     frozen = frozen.first(std::min(frozen.size(), static_cast<std::size_t>(std::max(1, size))));
-                }
                 if (record.Freeze != Table::FreezeMode::Normal)
                 {
                     std::vector<std::uint8_t> current(frozen.size());
