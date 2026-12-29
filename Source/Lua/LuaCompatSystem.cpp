@@ -371,6 +371,7 @@ namespace Manifold::Lua
                 lua_pushboolean(state, 0);
                 return 1;
             }
+            NoteAutorunWrite(state, "deleteFile", LuaText(state, 1));
             lua_pushboolean(state, ::DeleteFileW(path.c_str()) != 0);
             return 1;
         }
