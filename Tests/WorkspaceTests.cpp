@@ -2133,6 +2133,43 @@ namespace Manifold::Tests
             CHECK_MSG(values[0] == 7 && values[1] == 0, "7 typed into the marked cell of 4 bytes, which held 100: it holds " + std::to_string(values[0]) + " and the next one " + std::to_string(values[1]));
         }
 
+        // What takes a whole value starts at the marked cell too, not at the selected byte in the middle of it.
+        void HexViewCommandsOfTheMarkedCell()
+        {
+            alignas(16) static std::uint64_t values[4] = {};
+            values[0] = reinterpret_cast<std::uintptr_t>(&values[2]);
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenMemoryViewer(reinterpret_cast<std::uintptr_t>(&values[0]) + 3, true);
+            frames.Frames(workspace, 5);
+            frames.Press(workspace, InnerWindow("##hexarea"), ImGuiKey_7, ImGuiMod_Ctrl);
+            frames.Press(workspace, InnerWindow("##hexarea"), ImGuiKey_KeypadAdd, ImGuiMod_Ctrl);
+            CHECK_EQ(engine.Table().Roots().size(), 1u);
+            for (const auto& record : engine.Table().Roots())
+            {
+                engine.ResolveRecord(*record);
+                CHECK_MSG(record->ResolvedAddress == reinterpret_cast<std::uintptr_t>(&values[0]), "the marked cell at " + Hex(reinterpret_cast<std::uintptr_t>(&values[0])) + " was added to the list as " + Hex(record->ResolvedAddress));
+            }
+            frames.Press(workspace, InnerWindow("##hexarea"), ImGuiKey_D, ImGuiMod_Ctrl);
+            frames.Frames(workspace, 3);
+            std::string shown;
+            frames.Frame([&] {
+                ImGui::LogToBuffer();
+                workspace.Draw();
+                shown = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                ImGui::LogFinish();
+            });
+            const std::string inside = Hex(reinterpret_cast<std::uintptr_t>(&values[0]) + 3);
+            CHECK_MSG(shown.find("Structure Dissect") != std::string::npos && shown.find(inside) == std::string::npos, "Dissect Data on the marked cell at " + Hex(reinterpret_cast<std::uintptr_t>(&values[0])) + " starts at " + inside);
+            frames.Key(workspace, ImGuiKey_Space, "##hexarea");
+            frames.Frames(workspace, 1);
+            CHECK_MSG(engine.SelectedHexAddress == values[0], "Follow Pointer on the marked cell, which holds " + Hex(values[0]) + ", went to " + Hex(engine.SelectedHexAddress));
+        }
+
         // Without a selected byte, the keys of the hex view count from the first byte shown.
         void HexViewKeysWithoutASelection()
         {
@@ -4138,6 +4175,7 @@ namespace Manifold::Tests
             DissectOpensAPointerToItsOwnStructure();
             DissectRenameAfterDrop();
             HexViewEditsTheMarkedCell();
+            HexViewCommandsOfTheMarkedCell();
             HexViewKeysWithoutASelection();
             HexViewCopiesUpToUnreadableMemory();
             HoneypotEdits();

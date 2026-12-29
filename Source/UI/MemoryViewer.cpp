@@ -1579,6 +1579,7 @@ namespace Manifold::UI
         const Disasm::Disassembler& disassembler = m_engine.Disassembler();
         Debug::Debugger& debugger = m_engine.Debugger();
         const std::uint64_t hexAddress = m_hexSelected ? m_hexSelected : m_hexTop;
+        const std::uint64_t hexCell = hexAddress & ~static_cast<std::uint64_t>(HexValueSize() - 1);
         const int watchSize = HexValueSize() == 1 ? 4 : HexValueSize();
         const auto resume = [&](Debug::ResumeMode mode)
             {
@@ -1603,7 +1604,7 @@ namespace Manifold::UI
         case Command::ReferencedStrings: m_workspace.OpenCodeDissect(CodeDissectWindow::Strings); break;
         case Command::SymbolsAndModules: m_workspace.OpenSymbols(); break;
         case Command::DissectCode: m_workspace.OpenCodeDissect(); break;
-        case Command::DissectData: m_workspace.OpenStructure(hexAddress); break;
+        case Command::DissectData: m_workspace.OpenStructure(hexCell); break;
         case Command::ViewerAutoAssemble: m_workspace.OpenScript(Asm::CheatTableTemplate()); break;
         case Command::ViewerLuaEngine: m_workspace.OpenLua(); break;
         case Command::InjectLibrary: m_injectOpen = true; break;
@@ -1724,14 +1725,14 @@ namespace Manifold::UI
             m_workspace.AddAddress(m_selected, Scan::ValueType::ByteArray, disassembler.Read(process, m_selected, &m_engine.Symbols()).Text());
             break;
         case Command::HexFollow:
-            if (const auto target = process.ReadPointer(hexAddress); target && process.RegionAt(*target))
+            if (const auto target = process.ReadPointer(hexCell); target && process.RegionAt(*target))
             {
-                m_hexHistory.push_back(hexAddress);
+                m_hexHistory.push_back(hexCell);
                 m_hexTop = *target & ~0xFull;
                 m_hexSelected = *target;
             }
             else
-                m_engine.Notify(LogLevel::Info, "The value at " + Hex(hexAddress) + " does not point into readable memory.");
+                m_engine.Notify(LogLevel::Info, "The value at " + Hex(hexCell) + " does not point into readable memory.");
             break;
         case Command::HexBack:
             if (!m_hexHistory.empty())
@@ -1766,18 +1767,18 @@ namespace Manifold::UI
                 m_workspace.Report(WriteBytes(hexAddress, *bytes, "Paste"));
             break;
         }
-        case Command::HexAccesses: m_workspace.StartWatch(Debug::WatchKind::Accesses, hexAddress, watchSize); break;
-        case Command::HexWrites: m_workspace.StartWatch(Debug::WatchKind::Writes, hexAddress, watchSize); break;
+        case Command::HexAccesses: m_workspace.StartWatch(Debug::WatchKind::Accesses, hexCell, watchSize); break;
+        case Command::HexWrites: m_workspace.StartWatch(Debug::WatchKind::Writes, hexCell, watchSize); break;
         case Command::HexBreakOnWrite:
         case Command::HexBreakOnAccess:
         {
             Status status = m_engine.EnsureDebugger();
             if (status)
-                status = debugger.SetBreakpoint(hexAddress, command == Command::HexBreakOnAccess ? Debug::BreakpointType::Access : Debug::BreakpointType::Write, watchSize, true);
+                status = debugger.SetBreakpoint(hexCell, command == Command::HexBreakOnAccess ? Debug::BreakpointType::Access : Debug::BreakpointType::Write, watchSize, true);
             m_workspace.Report(status);
             break;
         }
-        case Command::HexAddToList: m_workspace.AddAddress(hexAddress, HexValueType()); break;
+        case Command::HexAddToList: m_workspace.AddAddress(hexCell, HexValueType()); break;
         case Command::HexBytes: m_hexDisplay = 0; break;
         case Command::HexTwoBytes: m_hexDisplay = 1; break;
         case Command::HexFourBytes: m_hexDisplay = 2; break;
