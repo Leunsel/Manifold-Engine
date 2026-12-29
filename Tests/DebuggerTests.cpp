@@ -1511,6 +1511,37 @@ namespace Manifold::Tests
         }
     }
 
+    // Step Over a repeated instruction stops behind it, also from a breakpoint on it.
+    void CheckStepOverRepeat(const std::filesystem::path& targetPath)
+    {
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC, 0x90, 0xF3, 0xA4, 0x90, 0xEB, 0xF6 }, [](Engine& engine, std::uint64_t code) // pause, jmp to the pause; nop, rep movsb, nop, jmp to the pause
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                for (const bool marked : { false, true })
+                {
+                    if (!StopAt(engine, code))
+                        return;
+                    CHECK(debugger.RemoveBreakpoint(code).Ok());
+                    Disasm::RegisterValues registers = debugger.Break().Registers;
+                    registers.Rip = code + 4;
+                    registers.Rcx = 0x20;
+                    registers.Rsi = code + 0x800;
+                    registers.Rdi = code + 0x900;
+                    debugger.SetRegisters(registers);
+                    if (marked)
+                        CHECK(debugger.SetBreakpoint(code + 5, Debug::BreakpointType::Execute, 1, false).Ok());
+                    CHECK_EQ(Resumed(engine, marked ? Debug::ResumeMode::Continue : Debug::ResumeMode::StepInto).Address, code + 5);
+                    const Debug::BreakInfo at = Resumed(engine, Debug::ResumeMode::StepOver);
+                    CHECK_MSG(at.Address == code + 7 && at.Registers.Rcx == 0, std::string("Step Over rep movsb") + (marked ? " from a breakpoint on it" : "") + " stopped at " + Place(at, code) + " with " +
+                        std::to_string(at.Registers.Rcx) + " rounds left");
+                    CHECK_EQ(engine.Process()->ReadValue<std::uint8_t>(code + 5).value_or(0), marked ? 0xCC : 0xF3);
+                    CHECK(debugger.RemoveBreakpoint(code + 5).Ok());
+                    debugger.Resume(Debug::ResumeMode::Continue);
+                }
+                Wait(engine, 100);
+            });
+    }
+
     int RunVehHost(const std::vector<std::string>& arguments)
     {
         DWORD pid = 0;

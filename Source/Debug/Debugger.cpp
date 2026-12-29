@@ -1793,12 +1793,18 @@ namespace Manifold::Debug
                         context.Apply(current);
                 }
                 thread.StepInstruction = 0;
-                auto found = m_breakpoints.find(thread.Reinsert);
-                if (found != m_breakpoints.end() && !found->second.Hardware)
-                    InsertSoftware(found->second);
-                thread.Reinsert = 0;
-                if (!thread.Stepping)
-                    context.SetFlags(context.Flags() & ~kTrapFlag);
+                // ∑ One round of a repeated instruction is not all of it: the int3 would stop the next round of a step over it.
+                if (m_stepping && m_resumeMode == ResumeMode::StepOver && thread.Id == m_break.ThreadId && context.Ip() == thread.Reinsert && DecodeUnpatched(context.Ip()).Mnemonic.starts_with("rep"))
+                    context.SetFlags(context.Flags() | kTrapFlag);
+                else
+                {
+                    auto found = m_breakpoints.find(thread.Reinsert);
+                    if (found != m_breakpoints.end() && !found->second.Hardware)
+                        InsertSoftware(found->second);
+                    thread.Reinsert = 0;
+                    if (!thread.Stepping)
+                        context.SetFlags(context.Flags() & ~kTrapFlag);
+                }
                 handled = true;
                 write = true;
             }
@@ -2108,7 +2114,7 @@ namespace Manifold::Debug
                         if (mode == ResumeMode::StepOver)
                         {
                             const Disasm::Instruction current = DecodeUnpatched(context.Ip());
-                            if (current.Kind == Disasm::Flow::Call && current.Valid)
+                            if (current.Valid && (current.Kind == Disasm::Flow::Call || (current.Kind == Disasm::Flow::None && current.Mnemonic.starts_with("rep"))))
                             {
                                 Breakpoint temporary;
                                 temporary.Address = current.Next();
