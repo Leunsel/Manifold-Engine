@@ -1579,6 +1579,74 @@ namespace Manifold::Tests
         }
     }
 
+    namespace
+    {
+        long long DetachTime(Engine& engine)
+        {
+            const auto from = std::chrono::steady_clock::now();
+            engine.Debugger().Detach();
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from).count();
+        }
+    }
+
+    // Detaching around the fault of an instruction the debugger steps over: no step of the debugger comes after it.
+    void CheckDetachAtFault(const std::filesystem::path& targetPath)
+    {
+        const char* const kInHandler = "while its handler worked on the fault of an instruction with a breakpoint";
+        const char* const kAtBreakpoint = "at a breakpoint on an instruction that faults";
+        const char* const kAtException = "at the exception of an instruction with a breakpoint";
+        const char* const kAtStepped = "at the exception of a stepped instruction";
+        for (const char* const place : { kInHandler, kAtBreakpoint, kAtException, kAtStepped })
+        {
+            WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [&](Engine& engine, std::uint64_t) // pause, jmp to the pause
+                {
+                    const std::shared_ptr<Target::Process> process = engine.Process();
+                    Debug::Debugger& debugger = engine.Debugger();
+                    auto at = FaultRounds(engine, 200, true);
+                    CHECK(debugger.SetBreakpoint(at["bad"], Debug::BreakpointType::Execute, 1, false).Ok() && process->CreateThread(at["start"], 0, false).Ok());
+                    CHECK(WaitForBreak(engine, 0, 3000));
+                    if (place == kAtStepped)
+                        CHECK(debugger.RemoveBreakpoint(at["bad"]).Ok());
+                    if (place == kAtStepped || place == kAtException)
+                    {
+                        const std::uint64_t serial = debugger.Break().Serial;
+                        debugger.SetExceptionBreak(Debug::ExceptionBreak::Always, 0, 0);
+                        debugger.Resume(place == kAtStepped ? Debug::ResumeMode::StepInto : Debug::ResumeMode::Continue);
+                        CHECK(WaitForBreak(engine, serial, 3000) && debugger.Break().Exception.Raised);
+                    }
+                    else if (place == kInHandler)
+                    {
+                        debugger.Resume(Debug::ResumeMode::Continue);
+                        Wait(engine, 100);
+                    }
+                    const long long took = DetachTime(engine);
+                    CHECK_MSG(place != kAtBreakpoint || took < 300, "a detach at a breakpoint on an instruction that faults took " + std::to_string(took) + " ms");
+                    const auto passes = [&]()
+                        {
+                            std::uint32_t count = 0;
+                            process->ReadExact(at["passes"], &count, sizeof(count));
+                            return count;
+                        };
+                    const std::uint32_t before = passes();
+                    for (int i = 0; i < 40 && passes() < before + 2; ++i)
+                        Wait(engine, 50);
+                    CHECK_MSG(process->Alive() && passes() >= before + 2, std::string("the target ended after a detach ") + place);
+                });
+        }
+        // A fault that went on without the trap flag keeps no later detach waiting.
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t) // pause, jmp to the pause
+            {
+                auto at = FaultRounds(engine, 0, false);
+                const std::uint32_t hold = 1;
+                CHECK(engine.Debugger().SetBreakpoint(at["bad"], Debug::BreakpointType::Execute, 1, false).Ok() && engine.Process()->CreateThread(at["start"], 0, false).Ok());
+                CHECK(WaitForBreak(engine, 0, 3000) && engine.Process()->Write(at["hold"], &hold, sizeof(hold)).Ok());
+                engine.Debugger().Resume(Debug::ResumeMode::Continue);
+                Wait(engine, 200);
+                const long long took = DetachTime(engine);
+                CHECK_MSG(took < 300, "a detach after a fault that went on without the trap flag took " + std::to_string(took) + " ms");
+            });
+    }
+
     int RunVehHost(const std::vector<std::string>& arguments)
     {
         DWORD pid = 0;

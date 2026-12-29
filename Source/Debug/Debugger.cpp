@@ -398,6 +398,7 @@ namespace Manifold::Debug
         UniqueHandle Owned;
         std::uint32_t Id = 0;
         std::uint64_t Reinsert = 0;
+        std::uint64_t FaultStack = 0; // where the stack was when the instruction of a step faulted
         std::uint64_t StepInstruction = 0;
         std::uint64_t StepFirst = 0;
         std::uint64_t StepLast = 0;
@@ -1719,6 +1720,8 @@ namespace Manifold::Debug
                 }
             }
             thread.AfterPushFlags = 0;
+            if (context.Sp() >= thread.FaultStack)
+                thread.FaultStack = 0;
             const std::uint64_t dr6 = thread.Reinsert && m_simulateMissingStepBits ? context.Dr6() & ~0xFull : context.Dr6();
             bool handled = false;
             bool write = false;
@@ -1882,6 +1885,8 @@ namespace Manifold::Debug
             reason = DescribeException(m_cause);
             breakpointAddress = 0;
         }
+        if (ContextHolder context(m_is64Bit); (thread.Reinsert || thread.Stepping) && context.Read(thread.Handle, ContextHolder::Scope::Control))
+            thread.FaultStack = std::max(thread.FaultStack, context.Sp());
         return DBG_EXCEPTION_NOT_HANDLED;
     }
 
@@ -2145,7 +2150,14 @@ namespace Manifold::Debug
                             thread.Steps = 0;
                             flags |= kTrapFlag;
                         }
-                        if (thread.Reinsert)
+                        // ∑ No int3 goes back, and the step over an instruction that faults would end after the debugger. An exception that is
+                        //   passed on took its trap flag along already, and in 32 bit the thread Break shows may have a step on its way.
+                        if (m_stop && status == DBG_CONTINUE && thread.Id == event.dwThreadId)
+                        {
+                            flags &= ~kTrapFlag;
+                            thread.Reinsert = 0;
+                        }
+                        else if (thread.Reinsert)
                             flags |= kTrapFlag;
                         if (thread.Reinsert || thread.Stepping)
                             PlanStepAccess(thread, context.Values());
@@ -2177,9 +2189,24 @@ namespace Manifold::Debug
             //   just asked for as well: DebugActiveProcessStop hands these exceptions to the process, which ends
             //   it. Without breakpoints HandleException takes each as a late one and lets the thread run on.
             m_breakpoints.clear();
+            // ∑ In 64 bit a handler of the process that still works on a fault goes on with the flags of the fault, the trap flag of
+            //   the debugger's step among them: that step is yet to come, within one more wait after the handler ended.
+            bool late = m_is64Bit;
             const std::uint64_t until = ::GetTickCount64() + kDetachDrainMilliseconds;
-            while (!exited && ::GetTickCount64() < until && ::WaitForDebugEventEx(&event, 20))
+            while (!exited && ::GetTickCount64() < until)
             {
+                if (!::WaitForDebugEventEx(&event, 20))
+                {
+                    if (!late)
+                        break;
+                    late = std::any_of(m_threads.begin(), m_threads.end(), [this](const auto& item)
+                        {
+                            ContextHolder context(m_is64Bit);
+                            return item.second->FaultStack && context.Read(item.second->Handle, ContextHolder::Scope::Control) && context.Sp() < item.second->FaultStack;
+                        });
+                    continue;
+                }
+                late = m_is64Bit;
                 DWORD status = DBG_CONTINUE;
                 bool enterBreak = false;
                 std::string reason;

@@ -37,6 +37,7 @@ namespace Manifold::Tests
     void CheckStepOverRecursion(const std::filesystem::path& targetPath);
     void CheckStepOverRepeat(const std::filesystem::path& targetPath);
     void CheckTwoWatchesOnAddress(const std::filesystem::path& targetPath);
+    void CheckDetachAtFault(const std::filesystem::path& targetPath);
     void CheckMono(Engine& engine);
     void CheckIl2CppTarget(const std::filesystem::path& targetPath);
     void CheckManagedDumperTarget(const std::filesystem::path& targetPath);
@@ -1532,6 +1533,7 @@ namespace Manifold::Tests
         CheckStepOverRecursion(targetPath);
         CheckStepOverRepeat(targetPath);
         CheckTwoWatchesOnAddress(targetPath);
+        CheckDetachAtFault(targetPath);
         CheckIl2CppTarget(targetPath);
         CheckManagedDumperTarget(targetPath);
         CHECK_MSG(UnheldLockNotes() == 0, std::to_string(UnheldLockNotes()) + " calls into the game ran without the Mono lock; the log names the places");
