@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
@@ -1038,6 +1039,11 @@ namespace Manifold::Tests
             return engine.Debugger().Break();
         }
 
+        std::string Place(const Debug::BreakInfo& at, std::uint64_t code)
+        {
+            return (at.Address >= code ? "+" + Hex(at.Address - code) : Hex(at.Address)) + " \"" + at.Reason + "\"";
+        }
+
         // Exports of the target, whose name depends on its bitness.
         std::uint64_t InTarget(Engine& engine, const std::string& name)
         {
@@ -1184,6 +1190,125 @@ namespace Manifold::Tests
                 CHECK(debugger.RemoveBreakpoint(code + 5).Ok() && debugger.RemoveBreakpoint(code + 9).Ok());
                 debugger.Resume(Debug::ResumeMode::Continue);
                 Wait(engine, 200);
+            });
+    }
+
+    // Going on runs the instruction the thread stands on, also when a breakpoint was put there meanwhile, and a stop ends the
+    // steps that are under way.
+    void CheckGoOnFromBreakpoint(const std::filesystem::path& targetPath)
+    {
+        constexpr auto kExecute = Debug::BreakpointType::Execute;
+        WithLoop(targetPath, { 0x90, 0x90, 0x90, 0xF3, 0x90, 0xEB, 0xF9 }, [](Engine& engine, std::uint64_t code) // three nops, pause, jmp to the first
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                const auto goes = [&](Debug::ResumeMode mode, std::uint64_t expected, const char* what)
+                    {
+                        const Debug::BreakInfo at = Resumed(engine, mode);
+                        CHECK_MSG(at.Address == code + expected, std::string(what) + " stopped at " + Place(at, code) + ", not at +" + Hex(expected));
+                    };
+                if (!StopAt(engine, code) || !debugger.SetBreakpoint(code + 1, kExecute, 1, false).Ok())
+                    return;
+                goes(Debug::ResumeMode::StepInto, 1, "a step onto a breakpoint");
+                goes(Debug::ResumeMode::StepInto, 2, "a step from a breakpoint that was stepped onto");
+                goes(Debug::ResumeMode::Continue, 0, "Run after these steps");
+                CHECK(debugger.RemoveBreakpoint(code + 1).Ok());
+                goes(Debug::ResumeMode::StepInto, 1, "a step");
+                CHECK(debugger.SetBreakpoint(code + 1, kExecute, 1, false).Ok());
+                goes(Debug::ResumeMode::Continue, 0, "Run from an instruction that just got a breakpoint");
+                CHECK(debugger.SetBreakpoint(code + 2, kExecute, 1, false).Ok());
+                Disasm::RegisterValues registers = debugger.Break().Registers;
+                registers.Rip = code + 1;
+                debugger.SetRegisters(registers);
+                goes(Debug::ResumeMode::Continue, 2, "Run from a breakpoint the thread was moved to");
+                goes(Debug::ResumeMode::Continue, 0, "Run to the breakpoint it was moved away from");
+                CHECK(debugger.RemoveBreakpoint(code + 1).Ok() && debugger.RemoveBreakpoint(code + 2).Ok());
+                CHECK(debugger.SetBreakpoint(code + 1, kExecute, 1, false, Action(engine, {}, "ESI = 5", false)).Ok());
+                goes(Debug::ResumeMode::StepInto, 1, "a step onto a breakpoint that changes a register");
+                goes(Debug::ResumeMode::Continue, 0, "Run from a breakpoint that changes a register");
+                CHECK_MSG(debugger.Break().Registers.Rsi == 5, "a breakpoint that changes a register did nothing after a step onto it");
+                CHECK(debugger.RemoveBreakpoint(code).Ok() && debugger.RemoveBreakpoint(code + 1).Ok());
+                debugger.Resume(Debug::ResumeMode::Continue);
+                Wait(engine, 200);
+                CHECK_MSG(!debugger.Broken(), "stopped at " + Place(debugger.Break(), code) + " without a breakpoint");
+            });
+        // Run to Return steps, as a breakpoint is at the return address already, and a breakpoint on the way stops the same thread or another one.
+        for (const bool other : { false, true })
+        {
+            // call, pause, jmp to the call; nop, mov ecx, nop, dec ecx, jnz to the dec, ret; pause, jmp to the pause
+            WithLoop(targetPath, { 0xE8, 0x04, 0, 0, 0, 0xF3, 0x90, 0xEB, 0xF7, 0x90, 0xB9, 0xFF, 0xFF, 0xFF, 0x7F, 0x90, 0xFF, 0xC9, 0x75, 0xFC, 0xC3, 0xF3, 0x90, 0xEB, 0xFC }, [other](Engine& engine, std::uint64_t code)
+                {
+                    Debug::Debugger& debugger = engine.Debugger();
+                    const std::uint64_t onTheWay = code + (other ? 0x15 : 0xF);
+                    if (!StopAt(engine, code + 9) || !debugger.SetBreakpoint(code + 5, kExecute, 1, false).Ok() || (!other && !debugger.SetBreakpoint(onTheWay, kExecute, 1, false).Ok()))
+                        return;
+                    std::uint64_t serial = debugger.Break().Serial;
+                    debugger.Resume(Debug::ResumeMode::RunToReturn);
+                    if (other)
+                    {
+                        Wait(engine, 100);
+                        CHECK(engine.Process()->CreateThread(onTheWay, 0, false).Ok() && debugger.SetBreakpoint(onTheWay, kExecute, 1, false).Ok());
+                    }
+                    CHECK_MSG(WaitForBreak(engine, serial, 3000) && debugger.Break().Address == onTheWay, "no stop on the way to the return");
+                    for (const std::uint64_t at : { code + 5, code + 9, onTheWay })
+                        CHECK(debugger.RemoveBreakpoint(at).Ok());
+                    const std::uint8_t nops[2] = { 0x90, 0x90 }; // over the jnz, so the function returns
+                    CHECK(engine.Process()->Write(code + 0x12, nops, sizeof(nops)).Ok());
+                    serial = debugger.Break().Serial;
+                    debugger.Resume(Debug::ResumeMode::Continue);
+                    const bool again = WaitForBreak(engine, serial, 700);
+                    CHECK_MSG(!again, std::string(other ? "a stop in another thread" : "a stop") + " during Run to Return, then Run: stopped at " + Place(debugger.Break(), code) + " without a breakpoint");
+                });
+        }
+        // An exception stops a step; the handler of the program goes on with the flags it was given, the trap flag of the step among them.
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t) // pause, jmp to the pause
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                const std::uint64_t fault = InTarget(engine, "Fault");
+                const std::int32_t on = 1;
+                CHECK(engine.Process()->Write(InTarget(engine, "g_faultsOn"), &on, sizeof(on)).Ok());
+                if (!StopAt(engine, fault))
+                    return;
+                CHECK(debugger.RemoveBreakpoint(fault).Ok());
+                debugger.SetExceptionBreak(Debug::ExceptionBreak::Always, 0, 0);
+                for (int steps = 0; steps < 10 && !debugger.Break().Exception.Raised; ++steps)
+                    Resumed(engine, Debug::ResumeMode::StepInto);
+                CHECK_MSG(debugger.Break().Exception.Raised, "no exception after ten steps into Fault");
+                debugger.SetExceptionBreak(Debug::ExceptionBreak::Never, 0, 0);
+                const std::uint64_t serial = debugger.Break().Serial;
+                debugger.Resume(Debug::ResumeMode::Continue);
+                const bool again = WaitForBreak(engine, serial, 700);
+                CHECK_MSG(!again, "an exception during a step, then Run: stopped at " + Place(debugger.Break(), fault) + " without a breakpoint");
+            });
+        // In 32 bit Break shows the main thread, here in a long Sleep. Another thread that comes out of its own Sleep stops at a breakpoint put there.
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t code) // pause, jmp to the pause
+            {
+                if (engine.Process()->Is64Bit())
+                    return;
+                Debug::Debugger& debugger = engine.Debugger();
+                const std::uint64_t sleep = engine.Evaluate("kernel32.Sleep").value_or(0);
+                for (const auto& [at, milliseconds] : { std::pair{ code + 0x100, 5000 }, std::pair{ code + 0x120, 5 } })
+                {
+                    std::uint8_t loop[14] = { 0x68, 0, 0, 0, 0, 0xB8, 0, 0, 0, 0, 0xFF, 0xD0, 0xEB, 0xF2 }; // Sleep(milliseconds) round and round
+                    std::memcpy(loop + 1, &milliseconds, 4);
+                    std::memcpy(loop + 6, &sleep, 4);
+                    CHECK(sleep && engine.Process()->Write(at, loop, sizeof(loop)).Ok());
+                }
+                CHECK(debugger.BreakNow().Ok() && WaitForBreak(engine, 0, 3000));
+                Disasm::RegisterValues registers = debugger.Break().Registers;
+                registers.Rip = code + 0x100;
+                debugger.SetRegisters(registers);
+                std::uint64_t serial = debugger.Break().Serial;
+                debugger.Resume(Debug::ResumeMode::Continue);
+                CHECK(engine.Process()->CreateThread(code + 0x120, 0, false).Ok());
+                Wait(engine, 200);
+                CHECK(debugger.BreakNow().Ok() && WaitForBreak(engine, serial, 3000));
+                const std::uint64_t place = debugger.Break().Address;
+                CHECK(debugger.SetBreakpoint(place, kExecute, 1, false).Ok());
+                serial = debugger.Break().Serial;
+                debugger.Resume(Debug::ResumeMode::Continue);
+                CHECK_MSG(WaitForBreak(engine, serial, 1500) && debugger.Break().Address == place, "no stop at a breakpoint put where Break shows the main thread in a system call, though another thread passes it");
+                CHECK(debugger.RemoveBreakpoint(place).Ok());
+                debugger.Resume(Debug::ResumeMode::Continue);
             });
     }
 

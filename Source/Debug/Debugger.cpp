@@ -33,6 +33,7 @@ namespace Manifold::Debug
         constexpr std::uint64_t kAttachSettleMilliseconds = 2000;
         constexpr std::uint64_t kDetachDrainMilliseconds = 500;
         constexpr std::uint64_t kHiddenCheckMilliseconds = 15;
+        constexpr std::uint64_t kNoBreakpoint = ~0ull;
         constexpr int kThreadHideFromDebugger = 0x11;
 
         using QueryThread = LONG(NTAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
@@ -1516,6 +1517,18 @@ namespace Manifold::Debug
         // A step over or step out that another stop interrupted must not fire later on its own
         // (the next pass through that return address) or block a breakpoint there.
         DropTemporaries();
+        for (auto& [id, other] : m_threads)
+        {
+            if (!other->Stepping)
+                continue;
+            other->Stepping = other->UntilReturn = other->ReturnPending = false;
+            // ∑ The trap flag of the step is still set; its exception is taken like that of a step over a breakpoint.
+            if (!other->Reinsert)
+            {
+                other->Reinsert = kNoBreakpoint;
+                other->StepInstruction = 0;
+            }
+        }
         m_stepping = false;
         m_break.Broken = true;
         m_break.ThreadId = threadId;
@@ -2041,6 +2054,8 @@ namespace Manifold::Debug
                     m_wake.wait_for(lock, std::chrono::milliseconds(50));
                     RunTasks();
                 }
+                if (m_break.Exception.Raised && (m_registersChanged || m_vectorsChanged || m_fpuChanged || m_exceptionHandled))
+                    status = DBG_CONTINUE;
                 auto threadFound = m_threads.find(m_break.ThreadId);
                 if (threadFound != m_threads.end() && m_break.Broken)
                 {
@@ -2061,6 +2076,17 @@ namespace Manifold::Debug
                             thread.ResumeFlag = false;
                         }
                         ResumeMode mode = m_stop ? ResumeMode::Continue : m_resumeMode;
+                        // ∑ The thread stands on this instruction already: an int3 there would stop it again before it ran. One
+                        //   that records or changes something still has its turn, and one passed to the program's handler goes on there.
+                        //   In 32 bit Break shows another thread than the one it stopped: that one may wait in a system call for long.
+                        if (const auto here = m_breakpoints.find(context.Ip()); status == DBG_CONTINUE && thread.Id == event.dwThreadId && here != m_breakpoints.end() && here->second.Inserted && !here->second.WatchId &&
+                            here->second.Action.Break && here->second.Action.ChangeCode.empty())
+                        {
+                            if (const auto last = m_breakpoints.find(thread.Reinsert); last != m_breakpoints.end() && !last->second.Hardware)
+                                InsertSoftware(last->second);
+                            RemoveSoftware(here->second);
+                            thread.Reinsert = here->first;
+                        }
                         if (mode == ResumeMode::RunToReturn)
                         {
                             const Disasm::Instruction current = DecodeUnpatched(context.Ip());
@@ -2115,8 +2141,6 @@ namespace Manifold::Debug
                         context.Write();
                     }
                 }
-                if (m_break.Exception.Raised && (m_registersChanged || m_vectorsChanged || m_fpuChanged || m_exceptionHandled))
-                    status = DBG_CONTINUE;
                 m_break.Broken = false;
                 m_break.Exception = {};
                 m_registersChanged = false;
