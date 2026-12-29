@@ -1542,6 +1542,43 @@ namespace Manifold::Tests
             });
     }
 
+    // Two watches on one address, what accesses it and what writes to it, each with its own hits and its own end.
+    void CheckTwoWatchesOnAddress(const std::filesystem::path& targetPath)
+    {
+        for (const bool veh : { false, true })
+        {
+            WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [veh](Engine& engine, std::uint64_t) // pause, jmp to the pause
+                {
+                    Debug::Debugger& debugger = engine.Debugger();
+                    const std::string backend = veh ? "in-process" : "windows";
+                    const std::uint64_t shared = InTarget(engine, "g_shared");
+                    const auto hits = [&](int id)
+                        {
+                            Debug::Watch watch;
+                            return debugger.CopyWatch(id, watch) ? watch.Hits : 0ull;
+                        };
+                    int writes = 0;
+                    int accesses = 0;
+                    const Status first = debugger.StartWatch(Debug::WatchKind::Writes, shared, 4, writes);
+                    const Status second = debugger.StartWatch(Debug::WatchKind::Accesses, shared, 4, accesses);
+                    CHECK_MSG(first.Ok() && second.Ok(), backend + ": a second watch on one address: " + first.Text + second.Text);
+                    if (!first || !second)
+                        return;
+                    Wait(engine, 500);
+                    CHECK_MSG(hits(writes) > 0 && hits(accesses) > 0, backend + ": two watches on one address recorded " + std::to_string(hits(writes)) + " writes and " + std::to_string(hits(accesses)) + " accesses");
+                    debugger.StopWatch(writes);
+                    Wait(engine, 100);
+                    const std::uint64_t stopped = hits(writes);
+                    const std::uint64_t before = hits(accesses);
+                    Wait(engine, 500);
+                    CHECK_MSG(hits(writes) == stopped && hits(accesses) > before, backend + ": the end of one watch on an address did not leave the other one alone");
+                    debugger.RemoveWatch(writes);
+                    debugger.RemoveWatch(accesses);
+                    CHECK_EQ(debugger.FreeHardwareSlots(), 4);
+                }, {}, veh);
+        }
+    }
+
     int RunVehHost(const std::vector<std::string>& arguments)
     {
         DWORD pid = 0;

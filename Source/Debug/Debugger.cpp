@@ -983,18 +983,18 @@ namespace Manifold::Debug
 
     Status Debugger::AddBreakpointInternal(Breakpoint breakpoint)
     {
-        if (m_breakpoints.count(breakpoint.Address))
+        if (m_breakpoints.count(breakpoint.Key()))
             return Status::Fail(ErrorCode::DebugBreakpointFailed, Hex(breakpoint.Address) + " has a breakpoint already");
         if (breakpoint.Hardware)
         {
             breakpoint.Slot = TakeSlot();
             if (breakpoint.Slot < 0)
                 return Status::Fail(ErrorCode::DebugNoFreeSlot);
-            m_breakpoints[breakpoint.Address] = breakpoint;
+            m_breakpoints[breakpoint.Key()] = breakpoint;
             const Status applied = ApplyHardware();
             if (!applied)
             {
-                m_breakpoints.erase(breakpoint.Address);
+                m_breakpoints.erase(breakpoint.Key());
                 ApplyHardware();
                 return applied;
             }
@@ -1062,7 +1062,7 @@ namespace Manifold::Debug
                 if (!added)
                     return added;
                 watch.Running = true;
-                watch.Slot = m_breakpoints[address].Slot;
+                watch.Slot = m_breakpoints[breakpoint.Key()].Slot;
                 m_watches[watch.Id] = std::move(watch);
                 *newId = m_nextWatchId - 1;
                 return Status::Success();
@@ -1088,7 +1088,9 @@ namespace Manifold::Debug
                 if (found == m_watches.end() || !found->second.Running)
                     return Status::Success();
                 found->second.Running = false;
-                RemoveBreakpointInternal(found->second.Address);
+                const auto set = std::find_if(m_breakpoints.begin(), m_breakpoints.end(), [id](const auto& item) { return item.second.WatchId == id; });
+                if (set != m_breakpoints.end())
+                    RemoveBreakpointInternal(set->first);
                 ++found->second.Generation;
                 return Status::Success();
             });

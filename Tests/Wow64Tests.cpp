@@ -821,6 +821,7 @@ namespace Manifold::Tests
     void CheckStepAfterBreak(const std::filesystem::path& targetPath);
     void CheckStepOverRecursion(const std::filesystem::path& targetPath);
     void CheckStepOverRepeat(const std::filesystem::path& targetPath);
+    void CheckTwoWatchesOnAddress(const std::filesystem::path& targetPath);
     void CheckMono(Engine& engine);
     void CheckIl2CppTarget(const std::filesystem::path& targetPath);
     void CheckManagedDumperTarget(const std::filesystem::path& targetPath);
@@ -903,6 +904,7 @@ namespace Manifold::Tests
         CheckStepAfterBreak(targetPath);
         CheckStepOverRecursion(targetPath);
         CheckStepOverRepeat(targetPath);
+        CheckTwoWatchesOnAddress(targetPath);
         CheckManaged32(targetPath);
         return Totals().Failures - before;
     }

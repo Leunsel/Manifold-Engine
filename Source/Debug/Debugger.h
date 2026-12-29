@@ -79,6 +79,10 @@ namespace Manifold::Debug
         std::uint64_t AboveStack = 0;
         BreakAction Action;
         std::uint64_t Hits = 0;
+
+        // Under which the debugger keeps it. A watch on data has a debug register of its own, so any number of them may be on
+        // one address: it goes by its number, which is never the address of code.
+        std::uint64_t Key() const { return WatchId && Type != BreakpointType::Execute ? static_cast<std::uint64_t>(WatchId) : Address; }
     };
 
     enum class ResumeMode
