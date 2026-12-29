@@ -1680,6 +1680,42 @@ namespace Manifold::Tests
             });
     }
 
+    // A detach at an exception leaves the thread, which works in its handler by then, where it is: the handler counts in memory. 64 bit.
+    void CheckDetachKeepsPlace(const std::filesystem::path& targetPath)
+    {
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t) // pause, jmp to the pause
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                std::string script = "alloc(counting,$1000)\nlabel(again)\nlabel(bad)\nlabel(handler)\nlabel(more)\nlabel(right)\nlabel(other)\nlabel(count)\nlabel(wrong)\ncounting:\n"
+                    "sub rsp,28\nmov ecx,1\nmov rdx,handler\nmov rax," + Hex(engine.Evaluate("ntdll.RtlAddVectoredExceptionHandler").value_or(0)) + "\ncall rax\nagain:\nxor eax,eax\nbad:\nmov eax,[rax]\npause\njmp again\n"
+                    "handler:\nmov rax,[rcx]\ncmp dword ptr [rax],C0000005\njne other\nmov rax,[rcx+8]\nadd qword ptr [rax+F8],2\nmov rdx,count\nmov dword ptr [rdx],0\nmov eax,#1000000\nmore:\n";
+                for (int i = 0; i < 64; ++i)
+                    script += "inc dword ptr [rdx]\n";
+                script += "dec eax\njg more\ncmp dword ptr [rdx],#64000000\nje right\nmov rdx,wrong\ninc dword ptr [rdx]\nright:\nmov eax,FFFFFFFF\nret\nother:\nxor eax,eax\nret\ncount:\ndd 0\nwrong:\ndd 0\n";
+                Asm::AaMemory memory;
+                const Asm::AaResult result = engine.AutoAssemble(script, Asm::AaSection::Whole, memory, false, "counting");
+                CHECK_MSG(result.Ok() && !memory.Allocations.empty(), result.Error.Text + " in line " + std::to_string(result.Line));
+                if (!result.Ok() || memory.Allocations.empty())
+                    return;
+                const std::map<std::string, std::uint64_t> at(result.Labels.begin(), result.Labels.end());
+                CHECK(engine.Process()->CreateThread(memory.Allocations.front().Address, 0, false).Ok());
+                for (int i = 0; i < 5; ++i)
+                {
+                    CHECK(engine.EnsureDebugger().Ok());
+                    if (!StopAt(engine, at.at("bad")))
+                        return;
+                    debugger.SetExceptionBreak(Debug::ExceptionBreak::Always, 0, 0);
+                    CHECK(Resumed(engine, Debug::ResumeMode::Continue).Exception.Raised);
+                    debugger.Detach();
+                    debugger.SetExceptionBreak(Debug::ExceptionBreak::Never, 0, 0);
+                }
+                Wait(engine, 200);
+                std::uint32_t wrong = 0;
+                CHECK(engine.Process()->ReadExact(at.at("wrong"), &wrong, sizeof(wrong)));
+                CHECK_MSG(wrong == 0, "a handler counted wrong in " + std::to_string(wrong) + " of 5 detaches at its exception");
+            });
+    }
+
     // A hardware breakpoint where the thread stands already does not stop it before the instruction ran.
     void CheckStepFromHardware(const std::filesystem::path& targetPath)
     {

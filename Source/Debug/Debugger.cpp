@@ -2253,12 +2253,16 @@ namespace Manifold::Debug
             thread->UntilReturn = false;
             if (thread->Reinsert || thread->Stepping)
             {
+                // ∑ The process may run by now: a context written back late sets the thread back to where it was when it was read.
+                const bool suspended = SuspendThreadDirect(thread->Handle);
                 ContextHolder context(m_is64Bit);
                 if (context.Read(thread->Handle, ContextHolder::Scope::Control))
                 {
                     context.SetFlags(context.Flags() & ~kTrapFlag);
                     context.Write();
                 }
+                if (suspended)
+                    ResumeThreadDirect(thread->Handle);
             }
         }
     }
