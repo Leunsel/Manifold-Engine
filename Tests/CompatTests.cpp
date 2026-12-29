@@ -223,6 +223,21 @@ namespace Manifold::Tests
             CHECK(Lua::PullRegisters(engine.Lua().State(), registers, true) && registers.Rax == 11);
         }
 
+        // The engine's own global that tells a run without windows is not set in the program.
+        void StrictInternet()
+        {
+            Settings settings;
+            Engine engine(settings);
+            LuaCheck(engine, "getURL and showModal with strict globals", R"LUA(
+                setmetatable(_G, {
+                  __newindex = function(_, name) error("assign to undeclared variable '" .. name .. "'", 2) end,
+                  __index = function(_, name) error("variable '" .. name .. "' is not declared", 2) end })
+                local ok, page = pcall(getInternet().getURL, "nowhere:")
+                if not ok or page ~= nil then return "getURL: " .. tostring(page) end
+                local shown, result = pcall(createForm(false).showModal)
+                return shown and result == mrCancel and "ok" or "showModal: " .. tostring(result))LUA");
+        }
+
         void HugeNumbers(Engine& engine)
         {
             LuaCheck(engine, "huge numbers", R"LUA(
@@ -2050,6 +2065,7 @@ namespace Manifold::Tests
         ClearingHandlers();
         StrictGlobals();
         StrictBreakpoint();
+        StrictInternet();
         Streams(engine);
         HugeNumbers(engine);
         Forms(engine);

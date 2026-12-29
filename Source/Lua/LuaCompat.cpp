@@ -3764,6 +3764,9 @@ namespace Manifold::Lua
             if (function->name[0] != '_')
                 NoteFunction(function->name);
         }
+        // ∑ Set, because reading a global that was never set raises in a table with strict globals.
+        lua_pushboolean(state, false);
+        lua_setglobal(state, "__manifoldHeadless");
         RegisterCompatSystem(engine, state);
         RegisterCompatGaps(engine, state);
     }
