@@ -778,6 +778,49 @@ namespace Manifold::Tests
             ::CloseHandle(target.hThread);
         }
 
+        // The record editor shows where an address counted from the record above leads: cut to 32 bits in a 32-bit process, and only there.
+        void RelativeAddressInTheEditor(const std::filesystem::path& targetPath)
+        {
+            for (const wchar_t* name : { L"TestTarget32.exe", L"TestTarget.exe" })
+            {
+                std::wstring command = L"\"" + (targetPath.parent_path() / name).wstring() + L"\"";
+                STARTUPINFOW startup{ sizeof(startup) };
+                PROCESS_INFORMATION target{};
+                CHECK(::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &target));
+                ::Sleep(300);
+                {
+                    Settings settings;
+                    Engine engine(settings);
+                    UiFrames frames;
+                    FakeShell shell;
+                    Workspace workspace(engine, shell);
+                    CHECK(engine.OpenProcess(MakeProcessId(target.dwProcessId)).Ok());
+                    const bool narrow = engine.Process()->PointerSize() == 4;
+                    Table::MemoryRecord& above = engine.Table().AddValue("above", "20000", Scan::ValueType::FourBytes);
+                    for (const auto& [written, wanted] : { std::pair<std::string, std::uint64_t>{ "+FFFFFFF0", narrow ? 0x1FFF0 : 0x10001FFF0 }, { "-20010", narrow ? 0xFFFFFFF0 : 0 - std::uint64_t{ 0x10 } } })
+                    {
+                        Table::MemoryRecord& record = engine.Table().AddValue("below", written, Scan::ValueType::FourBytes, &above);
+                        workspace.OpenRecordEditor(record.Id);
+                        frames.Frames(workspace, 5);
+                        std::string shown;
+                        frames.Frame([&] {
+                            ImGui::LogToBuffer();
+                            workspace.Draw();
+                            shown = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                            ImGui::LogFinish();
+                        });
+                        const std::string sum = "20000 " + written.substr(0, 1) + " " + written.substr(1);
+                        const std::size_t at = shown.find(sum);
+                        CHECK_MSG(at != std::string::npos && shown.substr(at, 60).find(" " + Hex(wanted) + " ") != std::string::npos,
+                            Format("%d bit: ", narrow ? 32 : 64) + sum + " is " + Hex(wanted) + ", the record editor shows " + (at == std::string::npos ? "no sum" : shown.substr(at, 60)));
+                    }
+                }
+                ::TerminateProcess(target.hProcess, 0);
+                ::CloseHandle(target.hProcess);
+                ::CloseHandle(target.hThread);
+            }
+        }
+
         // The address list with the record "stays" and below it the double "goes".
         struct TwoRecords
         {
@@ -4213,6 +4256,7 @@ namespace Manifold::Tests
             ValueDialogStartsAtTheValue();
             RecordEditorAfterTableReplaced();
             PointerPathOfA32BitProcess(target);
+            RelativeAddressInTheEditor(target);
             RowOfADeletedRecord();
             HandlerDeletesItsRecord();
             HandlerDeletesASelectedRecord();

@@ -271,6 +271,17 @@ namespace Manifold::Tests
             CHECK_MSG(byAddress.AddressOk && byAddress.ResolvedAddress == world - 0x10, "[" + Hex(target.World) + "] + FFFFFFF0 is " + Hex(byAddress.ResolvedAddress) + ", wanted " + Hex(world - 0x10));
             const std::vector<AddressStep> steps = engine.Tables().ExplainAddress(byAddress);
             CHECK_MSG(!steps.empty() && steps.back().Value == world - 0x10, "the steps of the address end at " + Hex(steps.empty() ? 0 : steps.back().Value));
+            // so does an address counted from the record above
+            Table::MemoryRecord& above = engine.Table().AddValue("Above", Hex(world), Scan::ValueType::FourBytes);
+            Table::MemoryRecord& below = engine.Table().AddValue("Below", "", Scan::ValueType::FourBytes, &above);
+            for (const auto& [written, wanted] : { std::pair<std::string, std::uint64_t>{ "+FFFFFFF0", world - 0x10 }, { "-FFFFFFF0", world + 0x10 }, { "-" + Hex(world + 0x10), 0xFFFFFFF0 }, { "+10", world + 0x10 } })
+            {
+                below.Address = written;
+                engine.ResolveRecord(below);
+                CHECK_MSG(below.AddressOk && below.ResolvedAddress == wanted, Hex(world) + " " + written + " is " + Hex(below.ResolvedAddress) + ", wanted " + Hex(wanted));
+                const std::vector<AddressStep> relative = engine.Tables().ExplainAddress(below);
+                CHECK_MSG(!relative.empty() && relative.back().Value == wanted, "the steps of " + Hex(world) + " " + written + " end at " + Hex(relative.empty() ? 0 : relative.back().Value));
+            }
             Table::MemoryRecord& bySymbol = engine.Table().AddValue("Health by symbol", "TestTarget32.g_world", Scan::ValueType::FourBytes);
             bySymbol.Offsets = { "4", "0" };
             engine.ResolveRecord(bySymbol);

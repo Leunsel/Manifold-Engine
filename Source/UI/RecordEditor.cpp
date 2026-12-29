@@ -125,6 +125,7 @@ namespace Manifold::UI
                 path.Problem = "No address yet.";
                 return path;
             }
+            const std::uint64_t highest = engine.Process()->PointerSize() == 4 ? 0xFFFFFFFFull : ~0ull;
             Status error;
             if (written.front() == '+' || written.front() == '-')
             {
@@ -146,7 +147,7 @@ namespace Manifold::UI
                     path.Problem = error.Text;
                     return path;
                 }
-                path.Base = written.front() == '+' ? parent->ResolvedAddress + *delta : parent->ResolvedAddress - *delta;
+                path.Base = (written.front() == '+' ? parent->ResolvedAddress + *delta : parent->ResolvedAddress - *delta) & highest;
                 path.Relative = "\"" + parent->Description + "\" " + Hex(parent->ResolvedAddress) + (written.front() == '+' ? " + " : " - ") + Hex(*delta);
             }
             else
@@ -158,7 +159,6 @@ namespace Manifold::UI
                     return path;
                 }
             }
-            const std::uint64_t highest = engine.Process()->PointerSize() == 4 ? 0xFFFFFFFFull : ~0ull;
             std::optional<std::uint64_t> at = path.Base;
             for (std::size_t i = 0; i < offsets.size() && at; ++i)
             {

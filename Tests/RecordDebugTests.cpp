@@ -398,6 +398,17 @@ local s = getAddressList().getMemoryRecordByID(99)
             const std::vector<AddressStep> relative = engine.Tables().ExplainAddress(child);
             CHECK(relative.size() == 2 && relative[0].What == AddressStep::Kind::Parent && relative[1].Value == reinterpret_cast<std::uint64_t>(block + 0x18));
 
+            // A 64-bit process has the memory above 4 GB: nothing is cut there.
+            const std::uint64_t base = reinterpret_cast<std::uint64_t>(block);
+            for (const auto& [written, wanted] : { std::pair<std::string, std::uint64_t>{ "+FFFFFFF0", base + 0xFFFFFFF0 }, { "-FFFFFFF0", base - 0xFFFFFFF0 }, { "-" + Hex(base + 0x10), 0 - std::uint64_t{ 0x10 } } })
+            {
+                child.Address = written;
+                engine.ResolveRecord(child);
+                const std::vector<AddressStep> distant = engine.Tables().ExplainAddress(child);
+                CHECK_MSG(child.AddressOk && child.ResolvedAddress == wanted && distant.back().Value == wanted, Hex(base) + " " + written + " is " + Hex(child.ResolvedAddress) + ", wanted " + Hex(wanted));
+            }
+            child.Address = "+18";
+
             // The owner's Isaac table: "[Chapter] ()->" has the address, "[Other]" below it is a plain group, and the "+0004"
             // records below that count from the header, not from the group without an address.
             Table::MemoryRecord& plain = list.AddGroup("[Other]", &header);

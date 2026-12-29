@@ -50,7 +50,7 @@ namespace Manifold
             }
             const auto delta = m_engine.Evaluate(written.substr(1), &error);
             if (delta && !gone())
-                base = written.front() == '+' ? from->ResolvedAddress + *delta : from->ResolvedAddress - *delta;
+                base = (written.front() == '+' ? from->ResolvedAddress + *delta : from->ResolvedAddress - *delta) & highest;
         }
         else
         {
@@ -124,7 +124,7 @@ namespace Manifold
                 return {};
             if (!delta)
                 return fail(AddressStep::Kind::Relative, std::string(written), error.Text);
-            address = written.front() == '+' ? parent.ResolvedAddress + *delta : parent.ResolvedAddress - *delta;
+            address = (written.front() == '+' ? parent.ResolvedAddress + *delta : parent.ResolvedAddress - *delta) & highest;
             steps.push_back({ AddressStep::Kind::Relative, std::string(written), address });
         }
         else
