@@ -859,6 +859,7 @@ local s = getAddressList().getMemoryRecordByID(99)
                 RecordDeletedWhileRead("a symbol in an offset", freeze, fill, "0", "gonepointer", "goneone-1", "");
             }
         }
+        RecordDeletedWhileRead("a custom type's function", false, "x", "0", "gonebytes", "", "Deletes");
         return Totals().Failures - before;
     }
 }

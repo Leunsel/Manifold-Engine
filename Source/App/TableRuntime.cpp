@@ -216,8 +216,11 @@ namespace Manifold
         const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName);
         if (custom)
         {
+            const int id = record.Id;
             if (!m_engine.Lua().CustomToText(*custom, bytes, record.ResolvedAddress, text))
                 return "??";
+            if (const_cast<Table::AddressList&>(m_table).FindById(id) != &record)  // the type's function deleted the record
+                return text;
             for (const Table::DropDownEntry& entry : DropDownOf(record))
             {
                 if (EqualsNoCase(entry.Value, text))
@@ -441,6 +444,8 @@ namespace Manifold
             return;
         }
         std::string text = FormatRecord(*record, bytes);
+        if (m_table.FindById(id) != record)
+            return;
         m_engine.Lua().DisplayValue(*record, text);
         record = m_table.FindById(id);
         if (!record)
