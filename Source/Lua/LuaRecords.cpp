@@ -284,6 +284,8 @@ namespace Manifold::Lua
                 lua_pushinteger(state, static_cast<lua_Integer>(record->Offsets.size()));
                 lua_setfield(state, -2, "offsets");
                 engine.ResolveRecord(*record);
+                if (Find(state, 1) != record)
+                    return Gone(state, 1);
                 if (record->AddressOk)
                 {
                     lua_pushinteger(state, static_cast<lua_Integer>(record->ResolvedAddress));
@@ -322,12 +324,18 @@ namespace Manifold::Lua
                 return PushFailure(state, ErrorCode::TableRecordNoValue, "\"" + record->Description + "\" (a " + KindName(record->Kind) + ")");
             Engine& engine = Owner(state);
             engine.ResolveRecord(*record);
+            if (Find(state, 1) != record)
+                return Gone(state, 1);
             if (!record->AddressOk)
                 return PushFailure(state, ErrorCode::ReadFailed, record->AddressError.empty() ? record->Address : record->AddressError);
             const std::vector<std::uint8_t> bytes = engine.ReadRecord(*record);
+            if (Find(state, 1) != record)
+                return Gone(state, 1);
             if (bytes.empty())
                 return PushFailure(state, ErrorCode::ReadFailed, engine.Tables().AddressHex(record->ResolvedAddress));
             const std::string text = engine.FormatRecord(*record, bytes);
+            if (Find(state, 1) != record)
+                return Gone(state, 1);
             // ∑ the number is the value itself, also when the address list shows it
             // as hex or as a drop-down entry; the text is what it shows
             const bool numeric = record->CustomTypeName.empty() &&
@@ -511,6 +519,8 @@ namespace Manifold::Lua
             if (record->Kind != RecordKind::Value)
                 return PushFailure(state, ErrorCode::TableRecordNoValue, "\"" + record->Description + "\" (a " + KindName(record->Kind) + ")");
             Owner(state).ResolveRecord(*record);
+            if (Find(state, 1) != record)
+                return Gone(state, 1);
             if (!record->AddressOk)
                 return PushFailure(state, ErrorCode::ReadFailed, record->AddressError.empty() ? record->Address : record->AddressError);
             lua_pushinteger(state, static_cast<lua_Integer>(record->ResolvedAddress));

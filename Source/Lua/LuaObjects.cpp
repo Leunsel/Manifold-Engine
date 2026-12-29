@@ -266,11 +266,13 @@ namespace Manifold::Lua
                 return {};
             if (!record.IsPointer())
                 return record.Address;
+            const int id = record.Id;
             engine.ResolveRecord(record);
-            return record.AddressOk ? "P->" + Hex(record.ResolvedAddress, 8) : "P->????????";
+            return engine.Table().FindById(id) == &record && record.AddressOk ? "P->" + Hex(record.ResolvedAddress, 8) : "P->????????";
         }
 
-        void PushOffsetValue(lua_State* state, Engine& engine, const std::string& text)
+        // ∑ The text is a copy: a symbol lookup callback may delete the record it stands in.
+        void PushOffsetValue(lua_State* state, Engine& engine, const std::string text)
         {
             if (const auto value = engine.Evaluate(text))
                 lua_pushinteger(state, static_cast<lua_Integer>(*value));
@@ -377,8 +379,9 @@ namespace Manifold::Lua
             if (key == "addressstring") { lua_pushstring(state, AddressString(engine, record).c_str()); return 1; }
             if (key == "currentaddress" || key == "realaddress")
             {
+                const int id = record.Id;
                 engine.ResolveRecord(record);
-                lua_pushinteger(state, static_cast<lua_Integer>(record.AddressOk ? record.ResolvedAddress : 0));
+                lua_pushinteger(state, static_cast<lua_Integer>(engine.Table().FindById(id) == &record && record.AddressOk ? record.ResolvedAddress : 0));
                 return 1;
             }
             if (key == "type" || key == "vartype") { lua_pushinteger(state, TypeConstant(record)); return 1; }
@@ -493,10 +496,11 @@ namespace Manifold::Lua
                         lua_pushstring(s, target.Address.c_str());
                         if (!target.IsPointer())
                             return 1;
-                        lua_createtable(s, static_cast<int>(target.Offsets.size()), 0);
-                        for (std::size_t i = 0; i < target.Offsets.size(); ++i)
+                        const std::vector<std::string> offsets = target.Offsets;
+                        lua_createtable(s, static_cast<int>(offsets.size()), 0);
+                        for (std::size_t i = 0; i < offsets.size(); ++i)
                         {
-                            PushOffsetValue(s, Owner(s), target.Offsets[target.Offsets.size() - 1 - i]);
+                            PushOffsetValue(s, Owner(s), offsets[offsets.size() - 1 - i]);
                             lua_rawseti(s, -2, static_cast<lua_Integer>(i + 1));
                         }
                         return 2;

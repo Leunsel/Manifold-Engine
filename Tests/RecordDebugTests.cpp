@@ -809,7 +809,7 @@ local s = getAddressList().getMemoryRecordByID(99)
             gone.CustomTypeName = type;
             // the memory of the records is filled again, as it would be a little later, and nothing may write there after that
             engine.Lua().Run("function filled(i) return string.rep('" + std::string(fill) + "', " + std::to_string(sizeof(Table::MemoryRecord) - 64) + " + i % 80) end", "fill");
-            const Status ready = engine.Lua().Run("local function act() if armed then armed = false getAddressList().getMemoryRecordByID(" + std::to_string(groupId) +
+            const Status ready = engine.Lua().Run("local function act() if armed then armed = armed - 1 end if armed == 0 then armed = nil getAddressList().getMemoryRecordByID(" + std::to_string(groupId) +
                 ").destroy() kept = {} for i = 1, 4000 do kept[i] = filled(i) end end end\n"
                 "registerSymbolLookupCallback(function(name) if name == 'gonebase' then act() return getAddress('gonebytes') elseif name == 'goneone' then act() return 1 end end, slFailure)\n"
                 "registerCustomTypeLua('Deletes', 1, function(a) act() return a end, function(v) return v end)\n"
@@ -821,7 +821,7 @@ local s = getAddressList().getMemoryRecordByID(99)
                 gone.Freeze = Table::FreezeMode::AllowIncrease;
             }
             bytes = { 3, 9 };
-            engine.Lua().Run("armed = true", "arm");
+            engine.Lua().Run("armed = 1", "arm");
             const std::string answer = use ? use(engine, gone) : std::string();
             if (freeze)
                 engine.Tables().UpdateFreezes();
@@ -1025,6 +1025,27 @@ local s = getAddressList().getMemoryRecordByID(99)
             RecordDeletedWhileRead("increased, a symbol in the address", false, fill, "0", "gonebase", "", "", add, "gone");
             RecordDeletedWhileRead("increased, a custom type's function that reads", false, fill, "0", "gonebytes", "", "Deletes", add, "gone");
             RecordDeletedWhileRead("increased, a custom type's function that writes", false, fill, "0", "gonebytes", "", "DeletesOnWrite", add, "gone");
+        }
+        const auto script = [](const char* code)
+            {
+                return [code](Engine& engine, Table::MemoryRecord& record)
+                    {
+                        std::string answer;
+                        const Status status = engine.Lua().RunWithResult("local id = " + std::to_string(record.Id) + " local r, m = getAddressList().getMemoryRecordByID(id), manifold.record.find(id) " + code, "gone", answer);
+                        return status ? answer : status.Text;
+                    };
+            };
+        for (const char* fill : { "\\1", "\\0" })
+        {
+            RecordDeletedWhileRead("CurrentAddress", false, fill, "0", "gonebase", "", "", script("return tostring(r.CurrentAddress)"), "0");
+            RecordDeletedWhileRead("AddressString", false, fill, "0", "gonebase", "0", "", script("return r.AddressString"), "P->????????");
+            RecordDeletedWhileRead("Offset[0]", false, fill, "0", "gonepointer", "goneone-1", "", script("return tostring(r.Offset[0])"), "0");
+            RecordDeletedWhileRead("getAddress of a pointer", false, fill, "0", "gonepointer", "goneone-1", "", script("r.OffsetCount = 2 local _, offsets = r.getAddress() return tostring(#offsets)"), "2");
+            RecordDeletedWhileRead("record.info", false, fill, "0", "gonebase", "", "", script("local v, e = m.info() return tostring(v) .. ' ' .. tostring(e and e.code)"), "nil ME-6009");
+            RecordDeletedWhileRead("record.getAddress", false, fill, "0", "gonebase", "", "", script("local v, e = m.getAddress() return tostring(v) .. ' ' .. tostring(e and e.code)"), "nil ME-6009");
+            RecordDeletedWhileRead("record.getValue, a symbol", false, fill, "0", "gonebase", "", "", script("local v, e = m.getValue() return tostring(v) .. ' ' .. tostring(e and e.code)"), "nil ME-6009");
+            RecordDeletedWhileRead("record.getValue, a symbol asked again", false, fill, "0", "gonebase", "", "", script("armed = 2 local v, e = m.getValue() return tostring(v) .. ' ' .. tostring(e and e.code)"), "nil ME-6009");
+            RecordDeletedWhileRead("record.getValue, a custom type", false, fill, "0", "gonebytes", "", "Deletes", script("local v, e = m.getValue() return tostring(v) .. ' ' .. tostring(e and e.code)"), "nil ME-6009");
         }
         return Totals().Failures - before;
     }
