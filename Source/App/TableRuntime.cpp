@@ -102,9 +102,10 @@ namespace Manifold
         if (!m_engine.Session().Process())
             return fail(AddressStep::Kind::Base, record.Address, ErrorMessage(ErrorCode::NoProcess));
         const std::uint64_t highest = m_engine.Session().Process()->PointerSize() == 4 ? 0xFFFFFFFFull : ~0ull;
+        const auto gone = [this, &record, id = record.Id] { return m_table.FindById(id) != &record; };
         Status error;
         std::uint64_t address = 0;
-        const std::string_view written = TrimView(record.Address);
+        const std::string written(TrimView(record.Address));
         if (Table::IsRelativeAddress(written))
         {
             Table::MemoryRecord* from = Table::RelativeBase(record);
@@ -112,11 +113,15 @@ namespace Manifold
                 return fail(AddressStep::Kind::Parent, std::string(written), "No record above this one has an address to count from.");
             Table::MemoryRecord& parent = *from;
             ResolveRecord(parent);
+            if (gone())
+                return {};
             const std::string name = (parent.Description.empty() ? std::string("Parent") : "\"" + parent.Description + "\"") + " (ID " + std::to_string(parent.Id) + ")";
             if (!parent.AddressOk)
                 return fail(AddressStep::Kind::Parent, name, parent.AddressError.empty() ? ErrorMessage(ErrorCode::ExprUnknownSymbol, parent.Description) : parent.AddressError);
             steps.push_back({ AddressStep::Kind::Parent, name, parent.ResolvedAddress });
             const auto delta = m_engine.Evaluate(written.substr(1), &error);
+            if (gone())
+                return {};
             if (!delta)
                 return fail(AddressStep::Kind::Relative, std::string(written), error.Text);
             address = written.front() == '+' ? parent.ResolvedAddress + *delta : parent.ResolvedAddress - *delta;
@@ -124,7 +129,9 @@ namespace Manifold
         }
         else
         {
-            const auto base = m_engine.Evaluate(record.Address, &error);
+            const auto base = m_engine.Evaluate(written, &error);
+            if (gone())
+                return {};
             if (!base)
                 return fail(AddressStep::Kind::Base, record.Address, error.Text);
             address = *base;
@@ -139,6 +146,8 @@ namespace Manifold
             Status offsetError;
             const std::string shown = offsetText.empty() ? "0" : offsetText;
             const auto offset = m_engine.Evaluate(shown, &offsetError);
+            if (gone())
+                return {};
             if (!offset)
                 return fail(AddressStep::Kind::Offset, shown, offsetError.Text);
             address = (*pointer + *offset) & highest;
@@ -275,11 +284,14 @@ namespace Manifold
 
     Status TableRuntime::WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive)
     {
+        const int id = record.Id;
         if (record.Kind == Table::RecordKind::Value)
         {
             if (!m_engine.Session().Process())
                 return Status::Fail(ErrorCode::NoProcess);
             ResolveRecord(record);
+            if (m_table.FindById(id) != &record)
+                return Status::Fail(ErrorCode::TableRecordGone, std::to_string(id));
             if (!record.AddressOk)
                 return Status::Fail(ErrorCode::ExprSyntax, record.AddressError.empty() ? record.Address : record.AddressError);
             std::string valueText(TrimView(text));
@@ -298,6 +310,8 @@ namespace Manifold
                 std::vector<std::uint8_t> converted;
                 if (!m_engine.Lua().CustomFromText(*custom, valueText, record.ResolvedAddress, converted))
                     return Status::Fail(ErrorCode::ScanBadValue, valueText);
+                if (m_table.FindById(id) != &record)
+                    return Status::Fail(ErrorCode::TableRecordGone, std::to_string(id));
                 const Status written = m_engine.Session().Process()->Write(record.ResolvedAddress, converted);
                 if (!written)
                     return written;
@@ -345,10 +359,14 @@ namespace Manifold
         }
         if (recursive && record.Options.RecursiveSetValue)
         {
+            std::vector<std::pair<int, bool>> children;
             for (const auto& child : record.Children)
+                children.emplace_back(child->Id, child->Kind == Table::RecordKind::Value);
+            for (const auto& [childId, value] : children)
             {
-                const Status status = WriteRecord(*child, text, true);
-                if (!status && child->Kind == Table::RecordKind::Value)
+                Table::MemoryRecord* child = m_table.FindById(childId);
+                const Status status = child ? WriteRecord(*child, text, true) : Status::Success();
+                if (!status && value)
                     return status;
             }
         }
@@ -375,7 +393,11 @@ namespace Manifold
     {
         if (record.Kind != Table::RecordKind::Value || !m_engine.Session().Process())
             return Status::Fail(ErrorCode::NoProcess);
+        const int id = record.Id;
+        const auto gone = [&] { return m_table.FindById(id) != &record; };
         const std::vector<std::uint8_t> bytes = ReadRecord(record);
+        if (gone())
+            return Status::Fail(ErrorCode::TableRecordGone, std::to_string(id));
         if (bytes.empty())
             return Status::Fail(ErrorCode::ReadFailed, Hex(record.ResolvedAddress));
         if (const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName))
@@ -387,7 +409,10 @@ namespace Manifold
             const std::string next = whole ? std::to_string(static_cast<std::int64_t>(static_cast<std::uint64_t>(*whole) + static_cast<std::uint64_t>(std::llround(delta))))
                                            : Format("%.17g", number.value_or(0.0) + delta);
             std::vector<std::uint8_t> converted;
-            if (!number || !m_engine.Lua().CustomFromText(*custom, next, record.ResolvedAddress, converted))
+            const bool fits = number && !gone() && m_engine.Lua().CustomFromText(*custom, next, record.ResolvedAddress, converted);
+            if (gone())
+                return Status::Fail(ErrorCode::TableRecordGone, std::to_string(id));
+            if (!fits)
                 return Status::Fail(ErrorCode::ScanBadValue, record.Description);
             const Status written = m_engine.Session().Process()->Write(record.ResolvedAddress, converted);
             if (written && record.Active)

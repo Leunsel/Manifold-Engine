@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -781,8 +782,9 @@ local s = getAddressList().getMemoryRecordByID(99)
         }
 
         // The refresh and the freeze run Lua for a record: a symbol lookup callback for its address, a custom type's function for its value.
-        // When that deletes the record, they let go of it and go on with the next one.
-        void RecordDeletedWhileRead(const char* what, bool freeze, const char* fill, const char* parentAddress, const char* address, const char* offset, const char* type)
+        // When that deletes the record, they let go of it and go on with the next one. With use it is that function instead, and what it answers.
+        void RecordDeletedWhileRead(const char* what, bool freeze, const char* fill, const char* parentAddress, const char* address, const char* offset, const char* type,
+            const std::function<std::string(Engine&, Table::MemoryRecord&)>& use = {}, const char* wanted = "")
         {
             Settings settings;
             settings.FreezeIntervalMs = 0;
@@ -806,11 +808,12 @@ local s = getAddressList().getMemoryRecordByID(99)
                 gone.Offsets = { offset + rest };
             gone.CustomTypeName = type;
             // the memory of the records is filled again, as it would be a little later, and nothing may write there after that
-            engine.Lua().Run("function filled(i) return string.rep('" + std::string(fill) + "', 200 + i % 1800) end", "fill");
+            engine.Lua().Run("function filled(i) return string.rep('" + std::string(fill) + "', " + std::to_string(sizeof(Table::MemoryRecord) - 64) + " + i % 80) end", "fill");
             const Status ready = engine.Lua().Run("local function act() if armed then armed = false getAddressList().getMemoryRecordByID(" + std::to_string(groupId) +
                 ").destroy() kept = {} for i = 1, 4000 do kept[i] = filled(i) end end end\n"
                 "registerSymbolLookupCallback(function(name) if name == 'gonebase' then act() return getAddress('gonebytes') elseif name == 'goneone' then act() return 1 end end, slFailure)\n"
-                "registerCustomTypeLua('Deletes', 1, function(a) act() return a end, function(v) return v end)", "deletes");
+                "registerCustomTypeLua('Deletes', 1, function(a) act() return a end, function(v) return v end)\n"
+                "registerCustomTypeLua('DeletesOnWrite', 1, function(a) return a end, function(v) act() return v end)", "deletes");
             CHECK_MSG(ready.Ok(), ready.Text);
             if (freeze)
             {
@@ -819,14 +822,16 @@ local s = getAddressList().getMemoryRecordByID(99)
             }
             bytes = { 3, 9 };
             engine.Lua().Run("armed = true", "arm");
+            const std::string answer = use ? use(engine, gone) : std::string();
             if (freeze)
                 engine.Tables().UpdateFreezes();
-            else
+            else if (!use)
                 engine.RefreshValues(true);
             const Status intact = engine.Lua().Run("for i = 1, 4000 do assert(kept[i] == filled(i), 'written after it was freed') end", "intact");
             CHECK_MSG(intact.Ok(), std::string(what) + ": " + intact.Text);
-            CHECK_MSG(engine.Table().Count() == 1 && !engine.Table().FindById(goneId) && bytes[0] == 3 && (freeze ? bytes[1] == 7 : next.ValueText == "9"),
-                Format("%s, %s: %zu records left, ", what, freeze ? "freeze" : "refresh", engine.Table().Count()) + HexBytes(bytes) + ", next shows " + next.ValueText);
+            CHECK_MSG(answer == wanted, std::string(what) + ": the answer is " + answer + ", wanted " + wanted);
+            CHECK_MSG(engine.Table().Count() == 1 && !engine.Table().FindById(goneId) && bytes[0] == 3 && (use || (freeze ? bytes[1] == 7 : next.ValueText == "9")),
+                Format("%s, %s: %zu records left, ", what, use ? "used" : freeze ? "freeze" : "refresh", engine.Table().Count()) + HexBytes(bytes) + ", next shows " + next.ValueText);
         }
 
         // Allow Increase and Allow Decrease compare the numbers a custom type reads, not its raw bytes.
@@ -993,6 +998,34 @@ local s = getAddressList().getMemoryRecordByID(99)
         AllowIncreaseOfTextType();
         TypeFreezesItsRecordAnew();
         FreezeFollowsLength();
+        const auto told = [](const Status& status) { return status ? std::string("done") : status.Code == ErrorCode::TableRecordGone ? "gone" : status.Text; };
+        const auto explain = [](Engine& engine, Table::MemoryRecord& record)
+            {
+                if (record.IsPointer())
+                    record.Offsets.push_back(record.Offsets.front());  // one more to read after the symbol
+                return std::to_string(engine.Tables().ExplainAddress(record).size()) + " steps";
+            };
+        const auto write = [&](Engine& engine, Table::MemoryRecord& record) { return told(engine.WriteRecord(record, "8")); };
+        const auto writeGroup = [&](Engine& engine, Table::MemoryRecord& record)
+            {
+                record.Parent->Options.RecursiveSetValue = true;
+                engine.Table().AddValue("second", "gonebytes", Scan::ValueType::Byte, record.Parent);
+                return told(engine.WriteRecord(*record.Parent, "8"));
+            };
+        const auto add = [&](Engine& engine, Table::MemoryRecord& record) { return told(engine.AddToRecord(record, 1.0)); };
+        for (const char* fill : { "\\1", "\\0" })
+        {
+            RecordDeletedWhileRead("explained, a symbol in the address", false, fill, "0", "gonebase", "", "", explain, "0 steps");
+            RecordDeletedWhileRead("explained, a symbol in the address of the group", false, fill, "gonebase", "+0", "", "", explain, "0 steps");
+            RecordDeletedWhileRead("explained, a symbol behind the +", false, fill, "gonebytes", "+goneone-1", "", "", explain, "0 steps");
+            RecordDeletedWhileRead("explained, a symbol in an offset", false, fill, "0", "gonepointer", "goneone-1", "", explain, "0 steps");
+            RecordDeletedWhileRead("written, a symbol in the address", false, fill, "0", "gonebase", "", "", write, "gone");
+            RecordDeletedWhileRead("written, a custom type's function", false, fill, "0", "gonebytes", "", "DeletesOnWrite", write, "gone");
+            RecordDeletedWhileRead("written with its group, a symbol in the address", false, fill, "0", "gonebase", "", "", writeGroup, "gone");
+            RecordDeletedWhileRead("increased, a symbol in the address", false, fill, "0", "gonebase", "", "", add, "gone");
+            RecordDeletedWhileRead("increased, a custom type's function that reads", false, fill, "0", "gonebytes", "", "Deletes", add, "gone");
+            RecordDeletedWhileRead("increased, a custom type's function that writes", false, fill, "0", "gonebytes", "", "DeletesOnWrite", add, "gone");
+        }
         return Totals().Failures - before;
     }
 }
