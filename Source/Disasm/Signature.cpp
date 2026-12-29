@@ -64,6 +64,9 @@ namespace Manifold::Disasm
             {
                 if (!region.Committed() || !region.Readable() || region.Guarded() || !space.Filter.Accepts(region))
                     continue;
+                // ∑ A match may run on into the next region if that is searched too, as in Scan::FindPattern.
+                for (auto before = chunks.rbegin(); before != chunks.rend() && before->ReadEnd == region.Base; ++before)
+                    before->ReadEnd = std::min(before->Base + before->Size + overlap, region.End());
                 const std::uint64_t start = std::max(region.Base, space.Low);
                 const std::uint64_t end = std::min(region.End(), space.High);
                 for (std::uint64_t at = start; at < end; at += kChunkBytes)
@@ -338,9 +341,9 @@ namespace Manifold::Disasm
         {
             Built built;
             built.Start = start;
-            // ∑ A scan never matches across the end of a memory region (neither
-            //   this search, nor FindPattern, nor aobscanmodule), so a pattern
-            //   that ran into the next region could never be found again.
+            // ∑ A scan matches across the end of a memory region only when it
+            //   searches the next one too, so a pattern that ran into that one
+            //   would not be found by a scan of code or writable memory only.
             const auto region = process.RegionAt(start);
             if (!region)
                 return built;

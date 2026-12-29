@@ -346,6 +346,36 @@ namespace Manifold::Tests
             ::VirtualFree(reserve, 0, MEM_RELEASE);
         }
 
+        // A copy of the code that begins in one region and ends in the next counts, although the two differ in protection.
+        void CopyAcrossRegions(const Target::Process& process, const Disasm::Disassembler& disassembler)
+        {
+            constexpr std::size_t kPage = 0x1000;
+            const std::uint8_t body[] = { 0x89, 0x41, 0x10, 0x89, 0x51, 0x14, 0x89, 0x59, 0x18, 0x89, 0x71, 0x1C, 0xC3 };
+            Block block(kPage * 3, PAGE_EXECUTE_READWRITE);
+            CHECK(block.Data != nullptr);
+            if (!block.Data)
+                return;
+            std::memset(block.Data, 0xCC, block.Size);
+            std::memcpy(block.Data + 0x100, body, sizeof(body));
+            std::memcpy(block.Data + kPage - 5, body, sizeof(body) - 1);
+            Scan::Pattern pattern;
+            pattern.Bytes.assign(body, body + sizeof(body));
+            pattern.Mask.assign(sizeof(body), 0xFF);
+            for (const DWORD protect : { DWORD(PAGE_EXECUTE_READWRITE), DWORD(PAGE_READWRITE) })
+            {
+                DWORD old = 0;
+                CHECK(::VirtualProtect(block.Data + kPage, kPage, protect, &old));
+                const std::size_t need = Disasm::UniqueLength(process, pattern, block.At(0x100), block.At(0), block.At(block.Size), false);
+                CHECK_MSG(need == sizeof(body), Format("12 of 13 bytes occur again across a page of protection %02lX: %zu bytes tell them apart", protect, need));
+                Disasm::SignatureOptions options = InBlock(block);
+                options.CodeOnly = false;
+                options.MinBytes = 0;
+                std::string error;
+                const auto made = Disasm::MakeSignature(process, disassembler, block.At(0x100), options, error);
+                CHECK_MSG(made && made->Verified && made->Bytes.size() == sizeof(body), Format("protection %02lX: ", protect) + (made ? Text(*made) + (made->Verified ? "" : ", not unique") : error));
+            }
+        }
+
         // "Code only" makes a pattern unique among code; aobscan searches all memory and takes the
         // first hit, so a copy of the bytes in data must show in the result and in the AA line.
         void CodeOnlyCopies(const Target::Process& process, const Disasm::Disassembler& disassembler)
@@ -579,6 +609,7 @@ namespace Manifold::Tests
         Masking(*process, disassembler);
         Offsets(*process, disassembler);
         RegionBoundaries(*process, disassembler);
+        CopyAcrossRegions(*process, disassembler);
         CodeOnlyCopies(*process, disassembler);
         SharedPrologue(*process, disassembler);
         Registers(*process, disassembler);
