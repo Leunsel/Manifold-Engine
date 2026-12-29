@@ -2170,6 +2170,29 @@ namespace Manifold::Tests
             CHECK_MSG(engine.SelectedHexAddress == values[0], "Follow Pointer on the marked cell, which holds " + Hex(values[0]) + ", went to " + Hex(engine.SelectedHexAddress));
         }
 
+        // Enter with no byte selected edits the first cell shown.
+        void HexViewEditWithoutASelection()
+        {
+            alignas(16) static std::int32_t values[8] = {};
+            values[0] = 100;
+            Settings settings;
+            settings.MemoryHexView = true;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenMemoryViewer(reinterpret_cast<std::uintptr_t>(&values[0]), false);
+            frames.Frames(workspace, 5);
+            CHECK(frames.Activate(workspace, "##hexarea", "##hex"));
+            frames.Press(workspace, InnerWindow("##hexarea"), ImGuiKey_6, ImGuiMod_Ctrl);
+            CHECK_EQ(engine.SelectedHexAddress, 0ull);
+            frames.Key(workspace, ImGuiKey_Enter, "##hexarea");
+            frames.Frames(workspace, 2);
+            TypeOver(frames, workspace, "7");
+            CHECK_MSG(values[0] == 7, "7 typed after Enter in a hex view with no byte selected: the first cell holds " + std::to_string(values[0]));
+        }
+
         // Without a selected byte, the keys of the hex view count from the first byte shown.
         void HexViewKeysWithoutASelection()
         {
@@ -4176,6 +4199,7 @@ namespace Manifold::Tests
             DissectRenameAfterDrop();
             HexViewEditsTheMarkedCell();
             HexViewCommandsOfTheMarkedCell();
+            HexViewEditWithoutASelection();
             HexViewKeysWithoutASelection();
             HexViewCopiesUpToUnreadableMemory();
             HoneypotEdits();

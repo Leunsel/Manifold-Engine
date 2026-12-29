@@ -1744,7 +1744,10 @@ namespace Manifold::UI
             break;
         case Command::HexEditValue:
             if (m_hexDisplay != 0)
+            {
+                m_hexSelected = hexAddress;
                 m_hexEditing = true;
+            }
             break;
         case Command::HexCopy:
         {
