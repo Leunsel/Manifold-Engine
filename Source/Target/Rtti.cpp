@@ -524,7 +524,8 @@ namespace Manifold::Target
         text += "Virtual function table: " + Hex(hit->VTable) + " (" + ModuleOffset(hit->VTable) + ")\n";
         text += "Defined in: " + type.Module + "\n";
         text += "Class and base classes:";
-        for (const RttiBase& base : *Bases(type))
+        const RttiBases bases = Bases(type);
+        for (const RttiBase& base : *bases)
         {
             const auto offset = BaseOffset(base, hit->Start);
             text += "\n  " + std::string(static_cast<std::size_t>(base.Depth) * 2, ' ') + base.Name + (base.Virtual ? " (virtual)" : "") + "  +" +

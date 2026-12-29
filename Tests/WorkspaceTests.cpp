@@ -4241,6 +4241,103 @@ namespace Manifold::Tests
             answers("the Enter that raised the question", raised, { ImGuiKey_Enter }, "none");
         }
 
+        // The module list read again in the middle of a frame that draws it, as another thread can.
+        void ModulesReadAgainWhileDrawn()
+        {
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            const std::vector<Target::ModuleInfo> modules = *engine.Process()->Modules();
+            CHECK(modules.size() > 5);
+            if (modules.size() <= 5)
+                return;
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenSymbols();
+            frames.Frames(workspace, 5);
+            const auto press = [&](const char* name, const std::function<ImGuiID(ImGuiWindow*)>& item)
+                {
+                    ImGuiWindow* found = nullptr;
+                    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                    {
+                        if (!found && window->WasActive && std::strstr(window->Name, name))
+                            found = window;
+                    }
+                    CHECK_MSG(found != nullptr, std::string("no window ") + name);
+                    if (!found)
+                        return;
+                    frames.Frame([&] {
+                        ImGui::FocusWindow(found);
+                        ImGui::ActivateItemByID(item(found));
+                        workspace.Draw();
+                    });
+                    frames.Frames(workspace, 3);
+                };
+            // ∑ The text a frame draws is collected in a buffer that grows with it. Once the third module is in it, the next time
+            //   it grows is between two modules of the list.
+            struct Reader
+            {
+                Target::Process* Process = nullptr;
+                std::string Third;
+                ImGuiMemAllocFunc Allocate = nullptr;
+                ImGuiMemFreeFunc Free = nullptr;
+                void* User = nullptr;
+                int Reads = 0;
+            } reader{ engine.Process().get(), modules[2].Name };
+            ImGui::GetAllocatorFunctions(&reader.Allocate, &reader.Free, &reader.User);
+            const auto shown = [&](bool readAgain)
+                {
+                    std::string text;
+                    reader.Reads = 0;
+                    frames.Frame([&] {
+                        ImGui::LogToBuffer();
+                        if (readAgain)
+                            ImGui::SetAllocatorFunctions(
+                                [](std::size_t size, void* user)
+                                {
+                                    Reader& own = *static_cast<Reader*>(user);
+                                    if (own.Reads == 0 && std::strstr(ImGui::GetCurrentContext()->LogBuffer.c_str(), own.Third.c_str()))
+                                    {
+                                        ++own.Reads;
+                                        own.Process->RefreshModules();
+                                    }
+                                    return own.Allocate(size, own.User);
+                                },
+                                [](void* block, void* user) { static_cast<Reader*>(user)->Free(block, static_cast<Reader*>(user)->User); }, &reader);
+                        workspace.Draw();
+                        ImGui::SetAllocatorFunctions(reader.Allocate, reader.Free, reader.User);
+                        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                        ImGui::LogFinish();
+                    });
+                    CHECK_EQ(reader.Reads, readAgain ? 1 : 0);
+                    std::vector<std::string> names;
+                    for (const Target::ModuleInfo& module : modules)
+                    {
+                        if (text.find(module.Name) != std::string::npos)
+                            names.push_back(module.Name);
+                    }
+                    return names;
+                };
+            const auto check = [&](const std::string& where)
+                {
+                    const std::vector<std::string> before = shown(false);   // without a name that is cut to its column, which is not in the text
+                    CHECK_MSG(before.size() > 5, where + " shows " + std::to_string(before.size()) + " modules");
+                    const std::vector<std::string> after = shown(true);
+                    CHECK_MSG(after == before, where + " shows " + std::to_string(after.size()) + " of " + std::to_string(before.size()) + " modules when the list is read again while it is drawn");
+                };
+            const auto tab = [](const char* label) { return [label](ImGuiWindow* window) { return ImHashStr(label, 0, window->GetID("##symboltabs")); }; };
+            press("###symbols", tab("Modules"));
+            check("Symbols and Modules > Modules");
+            press("###symbols", tab("Exports"));
+            press("###symbols", [&](ImGuiWindow* window) { return ImHashStr("##module", 0, tab("Exports")(window)); });
+            check("Symbols and Modules > Exports");
+            frames.Key(workspace, ImGuiKey_Escape);
+            press("/##scansettings_", [](ImGuiWindow* window) { return window->GetID("Memory scan options"); });
+            press("/##scansettings_", [](ImGuiWindow* window) { return window->GetID("##module"); });
+            check("Memory scan options > Limit to a module");
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -4309,6 +4406,7 @@ namespace Manifold::Tests
             ScriptFormats();
             ScriptQuestions();
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
+            ModulesReadAgainWhileDrawn();
             return Totals().Failures - before;
         }
     }

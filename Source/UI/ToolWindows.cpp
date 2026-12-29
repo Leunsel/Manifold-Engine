@@ -601,7 +601,8 @@ namespace Manifold::UI
                         ImGui::TableSetupColumn("Size");
                         ImGui::TableSetupColumn("Shown At");
                         ImGui::TableHeadersRow();
-                        for (const Target::ModuleInfo& module : *engine.Process()->Modules())
+                        const Target::ModuleList modules = engine.Process()->Modules();
+                        for (const Target::ModuleInfo& module : *modules)
                         {
                             if (!m_filter.empty() && !ContainsNoCase(module.Name, m_filter))
                                 continue;
@@ -661,7 +662,8 @@ namespace Manifold::UI
                     ImGui::SetNextItemWidth(Px(200.0f));
                     if (ImGui::BeginCombo("##module", m_module.empty() ? "Pick a module" : m_module.c_str(), ImGuiComboFlags_HeightLarge))
                     {
-                        for (const Target::ModuleInfo& module : *engine.Process()->Modules())
+                        const Target::ModuleList modules = engine.Process()->Modules();
+                        for (const Target::ModuleInfo& module : *modules)
                         {
                             ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(module.Base)));
                             if (ImGui::Selectable(module.Name.c_str(), m_module == module.Name))

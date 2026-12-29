@@ -1900,7 +1900,8 @@ namespace Manifold::UI
                     m_start = "0";
                     m_stop = "7FFFFFFFFFFF";
                 }
-                for (const Target::ModuleInfo& module : *engine.Process()->Modules())
+                const Target::ModuleList modules = engine.Process()->Modules();
+                for (const Target::ModuleInfo& module : *modules)
                 {
                     ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(module.Base)));
                     if (ImGui::Selectable(module.Name.c_str()))
