@@ -158,6 +158,7 @@ namespace Manifold::UI
                     return path;
                 }
             }
+            const std::uint64_t highest = engine.Process()->PointerSize() == 4 ? 0xFFFFFFFFull : ~0ull;
             std::optional<std::uint64_t> at = path.Base;
             for (std::size_t i = 0; i < offsets.size() && at; ++i)
             {
@@ -165,7 +166,7 @@ namespace Manifold::UI
                 step.Pointer = engine.Process()->ReadPointer(*at);
                 step.Offset = engine.Evaluate(Trim(offsets[i]).empty() ? "0" : offsets[i]);
                 if (step.Pointer && step.Offset)
-                    step.Address = *step.Pointer + *step.Offset;
+                    step.Address = (*step.Pointer + *step.Offset) & highest;
                 at = step.Address;
             }
             return path;

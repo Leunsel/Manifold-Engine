@@ -739,6 +739,45 @@ namespace Manifold::Tests
             CHECK_MSG(ShowsWindow("###record5"), "opening record 5 of table b showed no record editor");
         }
 
+        // The record editor shows where a pointer leads as the address list does: in a 32-bit process the offset FFFFFFF0 is -10.
+        void PointerPathOfA32BitProcess(const std::filesystem::path& targetPath)
+        {
+            const std::filesystem::path target32 = targetPath.parent_path() / L"TestTarget32.exe";
+            std::wstring command = L"\"" + target32.wstring() + L"\"";
+            STARTUPINFOW startup{ sizeof(startup) };
+            PROCESS_INFORMATION target{};
+            CHECK(::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &target));
+            ::Sleep(300);
+            {
+                Settings settings;
+                Engine engine(settings);
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                CHECK(engine.OpenProcess(MakeProcessId(target.dwProcessId)).Ok());
+                const std::uint64_t world = engine.Evaluate("TestTarget32.g_world").value_or(0);
+                const std::uint64_t pointer = engine.Process()->ReadPointer(world).value_or(0);
+                CHECK(pointer != 0);
+                Table::MemoryRecord& record = engine.Table().AddValue("below the world", Hex(world), Scan::ValueType::FourBytes);
+                record.Offsets = { "FFFFFFF0" };
+                workspace.OpenRecordEditor(record.Id);
+                frames.Frames(workspace, 5);
+                std::string shown;
+                frames.Frame([&] {
+                    ImGui::LogToBuffer();
+                    workspace.Draw();
+                    shown = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                    ImGui::LogFinish();
+                });
+                const std::size_t step = shown.find("[" + Hex(pointer) + "] + FFFFFFF0");
+                CHECK_MSG(step != std::string::npos && shown.substr(step, 60).find(" " + Hex(pointer - 0x10) + " ") != std::string::npos,
+                    "[" + Hex(world) + "] + FFFFFFF0 is " + Hex(pointer - 0x10) + ", the record editor shows " + (step == std::string::npos ? "no step" : shown.substr(step, 60)));
+            }
+            ::TerminateProcess(target.hProcess, 0);
+            ::CloseHandle(target.hProcess);
+            ::CloseHandle(target.hThread);
+        }
+
         // The address list with the record "stays" and below it the double "goes".
         struct TwoRecords
         {
@@ -4172,6 +4211,7 @@ namespace Manifold::Tests
             ValueUndoAfterTableReplaced();
             ValueDialogStartsAtTheValue();
             RecordEditorAfterTableReplaced();
+            PointerPathOfA32BitProcess(target);
             RowOfADeletedRecord();
             HandlerDeletesItsRecord();
             HandlerDeletesASelectedRecord();
