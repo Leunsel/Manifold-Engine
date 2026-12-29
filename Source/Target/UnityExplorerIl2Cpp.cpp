@@ -489,6 +489,7 @@ namespace Manifold::Target
         key += ")";
         if (const auto found = m_il2->Methods.find(key); found != m_il2->Methods.end())
             return found->second;
+        const std::uint64_t failures = m_mono.FailedCalls();
         std::uint64_t handle = 0;
         if (const auto details = m_mono.ClassDetails(className))
         {
@@ -520,6 +521,9 @@ namespace Manifold::Target
                 }
             }
         }
+        // ∑ A question that failed says nothing about the parameters: the method is not called on a guess, and is looked up again.
+        if (m_mono.FailedCalls() != failures)
+            return 0;
         if (!handle)
             LOG_INFO("Unity", "This game's build has no " + key);
         m_il2->Methods[key] = handle;

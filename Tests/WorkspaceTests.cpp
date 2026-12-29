@@ -3597,6 +3597,38 @@ namespace Manifold::Tests
             CHECK_MSG(unnamed.empty(), "a class read again after one late answer keeps fields without a type for good:" + unnamed);
         }
 
+        struct Il2MethodTag {};
+        constexpr auto Private(Il2MethodTag);
+        template struct Reach<Il2MethodTag, static_cast<std::uint64_t (Target::UnityExplorer::*)(std::string_view, std::string_view, std::initializer_list<const char*>)>(&Target::UnityExplorer::Il2Method)>;
+
+        // A method is called with the arguments it was looked up for. While the game does not answer, none is found, and it is looked up again.
+        void MethodOfAStillGameIsNotGuessed(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--il2cpp --il2cpp-scene");
+            if (!game.Window)
+                return;
+            Target::UnityExplorer& unity = game.Unity();
+            unity.ReadScenes();
+            game.Settle();
+            CHECK(game.App.Mono().ClassDetails("UnityEngine.GameObject"));
+            const auto find = [&](const char* parameter)
+                {
+                    std::uint64_t method = 0;
+                    CHECK(unity.RunForScript("A method", [&] { method = (unity.*Private(Il2MethodTag{}))("UnityEngine.GameObject", "SetActive", { parameter }); return Status::Success(); })->Wait(std::chrono::seconds(20)).Ok());
+                    return method;
+                };
+            Target::RemoteCall& call = game.App.Mono().*Private(CallTag{});
+            call.SetTimeout(std::chrono::milliseconds(300));
+            CHECK(game.App.Process()->Suspend());
+            const std::uint64_t still = find("System.String");
+            find("System.Boolean");
+            CHECK(game.App.Process()->Resume());
+            call.SetTimeout(std::chrono::milliseconds(5000));
+            ::Sleep(200);
+            CHECK_MSG(!still && !find("System.String"), "SetActive with a text, which no game has, looked up while the game stands still is SetActive(bool)" + std::string(find("System.String") ? ", and stays so" : ""));
+            CHECK_MSG(find("System.Boolean"), "SetActive(bool), looked up while the game stands still, is missing for good");
+        }
+
         // The Mono test game has no agent, so its scene list is made here and reading the children of an object fails.
         void UnreadableChildrenKeepTheirCount(const std::filesystem::path& target)
         {
@@ -4120,6 +4152,7 @@ namespace Manifold::Tests
             EditKeepsTheMessageBeforeIt(target);
             EndedSearchLeavesTheNewOneWaiting(target);
             LateTypeIsReadAgain(target);
+            MethodOfAStillGameIsNotGuessed(target);
             UnreadableChildrenKeepTheirCount(target);
             EndedRequestLeavesTheNewOneWaiting(target);
             ThreadStaticHasNoAddress(target);
