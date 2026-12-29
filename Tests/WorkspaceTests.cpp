@@ -4201,6 +4201,7 @@ namespace Manifold::Tests
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
+            ClosedWindowsLeaveNoneBehind(target); // first: the notice windows of an earlier test would count here
             Smoke();
             DeleteConfirmAfterDrop();
             EditorAfterTableReplaced();
@@ -4245,7 +4246,6 @@ namespace Manifold::Tests
             HoneypotEdits();
             QuitResumesPausedProcess(target);
             ReopenedWindowsKeepTheirIds();
-            ClosedWindowsLeaveNoneBehind(target);
             InspectorCountsArrayElements(target);
             InspectorEditsTheWholeText(target);
             SceneListWaitsAfterAFailure(target);
