@@ -1035,6 +1035,20 @@ namespace
                     block->ExceptionHandled = 0;
                     block->ResumeCmd = ResumeNone;
                     block->Broken = 0;
+                    // ∑ A thread let go before the breakpoint of its step is armed runs past it. One where the thread stands
+                    //   would stop it before it moved; the sweep below arms that one.
+                    if (block->Applied != block->Command)
+                    {
+                        std::uint64_t addresses[4] = {};
+                        std::uint64_t dr7 = 0;
+                        BuildRegisters(block, addresses, dr7);
+                        for (int slot = 0; slot < 4; ++slot)
+                        {
+                            if (addresses[slot] == InstructionPointer(ctx))
+                                dr7 &= ~(3ull << (slot * 2));
+                        }
+                        ArmThread(block, target, addresses, dr7, false);
+                    }
                 }
                 if (thread)
                     ::CloseHandle(thread);

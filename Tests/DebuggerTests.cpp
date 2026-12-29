@@ -997,31 +997,32 @@ namespace Manifold::Tests
 
     namespace
     {
-        // The Windows debugger on a target of its own with a thread that runs this code round and round; the bytes have to
-        // mean the same in 32 and 64 bit. The target has to outlive it.
-        void WithLoop(const std::filesystem::path& targetPath, std::initializer_list<std::uint8_t> code, const std::function<void(Engine&, std::uint64_t)>& body, const std::wstring& arguments = {})
+        // The Windows debugger, or the in-process one, on a target of its own with a thread that runs this code round and round;
+        // the bytes have to mean the same in 32 and 64 bit. The target has to outlive it.
+        void WithLoop(const std::filesystem::path& targetPath, std::initializer_list<std::uint8_t> code, const std::function<void(Engine&, std::uint64_t)>& body, const std::wstring& arguments = {}, bool veh = false)
         {
             PROCESS_INFORMATION target{};
             if (!StartTestTarget(target, targetPath, arguments))
             {
-                CHECK_MSG(false, "could not start the test target for a loop under the Windows debugger");
+                CHECK_MSG(false, "could not start the test target for a loop under a debugger");
                 return;
             }
             {
                 Settings settings;
+                settings.UseInProcessDebugger = veh;
                 Engine engine(settings);
                 const Status opened = engine.OpenProcess(MakeProcessId(target.dwProcessId));
                 CHECK_MSG(opened.Ok(), opened.Text);
                 const std::uint64_t page = opened ? engine.Process()->Allocate(0x1000, PAGE_EXECUTE_READWRITE).ValueOr(0) : 0;
                 CHECK(page && engine.Process()->Write(page, code.begin(), code.size()).Ok() && engine.Process()->CreateThread(page, 0, false).Ok());
                 const Status attached = page ? engine.EnsureDebugger() : opened;
-                CHECK_MSG(attached.Ok() && !engine.Debugger().UsingVeh(), attached.Text);
+                CHECK_MSG(attached.Ok() && engine.Debugger().UsingVeh() == veh, attached.Text);
                 if (page && attached)
                     body(engine, page);
             }
             DWORD exit = 0;
             EndTestTarget(target, exit);
-            CHECK_MSG(exit == STILL_ACTIVE, targetPath.filename().string() + " ended with " + Hex(exit, 8) + " under the Windows debugger");
+            CHECK_MSG(exit == STILL_ACTIVE, targetPath.filename().string() + " ended with " + Hex(exit, 8) + (veh ? " under the in-process debugger" : " under the Windows debugger"));
         }
 
         bool StopAt(Engine& engine, std::uint64_t address)
@@ -1375,6 +1376,50 @@ namespace Manifold::Tests
                 const Debug::BreakInfo to = Resumed(engine, Debug::ResumeMode::StepOver);
                 CHECK_MSG(to.Address == at["bad"], "Step Over a call to a breakpoint on an instruction that faulted before stopped at " + Place(to, at["over"]) + ", not at +5");
             });
+    }
+
+    // In-process: the thread that Break stopped goes no further than the first step asks for.
+    void CheckStepAfterBreak(const std::filesystem::path& targetPath)
+    {
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC, 0xFF, 0x03, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t code) // pause, jmp to the pause; inc dword [bx], jmp to the inc
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                const auto broken = [&]()
+                    {
+                        const std::uint64_t serial = debugger.Break().Serial;
+                        const bool stopped = debugger.BreakNow().Ok() && WaitForBreak(engine, serial, 3000);
+                        CHECK_MSG(stopped, "in-process: Break did not stop the process");
+                        return stopped;
+                    };
+                const std::uint64_t counter = code + 0x100;
+                const auto rounds = [&]() { return engine.Process()->ReadValue<std::uint32_t>(counter).value_or(0); };
+                if (!broken())
+                    return;
+                Disasm::RegisterValues registers = debugger.Break().Registers; // the main thread, which Break always takes
+                registers.Rip = code + 4;
+                registers.Rbx = counter;
+                debugger.SetRegisters(registers);
+                debugger.Resume(Debug::ResumeMode::Continue);
+                Wait(engine, 200);
+                CHECK(rounds() > 0);
+                for (int round = 1; round <= 5; ++round)
+                {
+                    if (!broken())
+                        return;
+                    const std::uint64_t from = debugger.Break().Address;
+                    const std::uint32_t before = rounds();
+                    CHECK_MSG(from == code + 4 || from == code + 6, "in-process: Break stopped at " + Place(debugger.Break(), code));
+                    // one put where the thread stands does not stop it there again
+                    if (round > 3)
+                        CHECK(debugger.SetBreakpoint(from, Debug::BreakpointType::Execute, 1, false).Ok());
+                    const Debug::BreakInfo at = Resumed(engine, Debug::ResumeMode::StepInto);
+                    CHECK_MSG(at.Address == (from == code + 4 ? code + 6 : code + 4) && rounds() - before <= 1, "in-process: the first step after Break went from +" + Hex(from - code) + " to " + Place(at, code) +
+                        " and " + std::to_string(rounds() - before) + " rounds on");
+                    CHECK(debugger.RemoveBreakpoint(from).Ok());
+                    debugger.Resume(Debug::ResumeMode::Continue);
+                    Wait(engine, 50);
+                }
+            }, {}, true);
     }
 
     int RunVehHost(const std::vector<std::string>& arguments)
@@ -1935,6 +1980,7 @@ namespace Manifold::Tests
         CheckForeignSingleStep(targetPath);
         CheckSlotKindChange(targetPath);
         CheckTraceUnderLoad(targetPath);
+        CheckStepAfterBreak(targetPath);
         return Totals().Failures - before;
     }
 }
