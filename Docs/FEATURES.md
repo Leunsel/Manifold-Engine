@@ -581,7 +581,7 @@ Turning it off sets the speed back to 1.
 
 - If the game's clocks still equal the real ones (the speed never differed from 1), the hooks are taken out at once, every byte is restored and the library is unloaded.
 - After a speed other than 1 the game's clocks are ahead of or behind the real ones. Taking the hooks out would make them jump, backwards after a fast run, which freezes games that wait for a point in time. So the hooks stay and pass time on at normal speed, as in Cheat Engine.
-- *Remove Hooks* (below the switch and in the process menu) takes them out regardless and says what happens.
+- *Remove Hooks* (below the switch and in the process menu) takes them out regardless and says what happens. Only while another program has put a hook of its own over one of them do all of them stay, at normal speed, with a warning in the log: a hook set again later would lead the function round in a circle.
 
 ### When Manifold Engine closes or crashes
 

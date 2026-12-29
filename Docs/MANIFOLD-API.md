@@ -258,7 +258,7 @@ C++ class names from the run-time type information of the opened process, built 
 
 ## manifold.speed
 
-The speedhack: the opened process's clocks run faster or slower by a factor. Setting a speed loads a small library into the process and redirects its time functions (`QueryPerformanceCounter`, `GetTickCount`, `GetTickCount64`, `timeGetTime`) through it; sleeps and the wall clock stay as they are. A speed change never makes a clock jump or run backwards. `disable` goes back to normal speed and takes the hooks out when the clocks were never shifted; after a shift the hooks stay at normal speed so the game's time does not jump, and `remove` takes them out regardless. Works in 64-bit and 32-bit processes. If Manifold Engine ends while a speed is set, the process goes back to normal speed by itself.
+The speedhack: the opened process's clocks run faster or slower by a factor. Setting a speed loads a small library into the process and redirects its time functions (`QueryPerformanceCounter`, `GetTickCount`, `GetTickCount64`, `timeGetTime`) through it; sleeps and the wall clock stay as they are. A speed change never makes a clock jump or run backwards. `disable` goes back to normal speed and takes the hooks out when the clocks were never shifted; after a shift the hooks stay at normal speed so the game's time does not jump, and `remove` takes them out regardless, unless another program has put a hook of its own over one of them: then all stay, at normal speed. Works in 64-bit and 32-bit processes. If Manifold Engine ends while a speed is set, the process goes back to normal speed by itself.
 
 | Function | Returns | |
 | --- | --- | --- |
@@ -266,7 +266,7 @@ The speedhack: the opened process's clocks run faster or slower by a factor. Set
 | `manifold.speed.set(speed)` | true, or nil, error | Turns the speedhack on if needed and sets the factor, from 0 (time stands still) to 1000. `ME-1005` without a process, `ME-1019` when the time functions cannot be redirected. |
 | `manifold.speed.isEnabled()` | boolean | Whether a speed is set. |
 | `manifold.speed.disable()` | true, or nil, error | Goes back to normal speed. The hooks are taken out when the process's clocks still equal the real ones; otherwise they stay and pass time on at normal speed. |
-| `manifold.speed.remove()` | true, or nil, error | Takes the hooks out and restores the time functions byte for byte. After a speed other than 1 the process's clocks jump to the real time at that moment, backwards if the game ran faster. |
+| `manifold.speed.remove()` | true, or nil, error | Takes the hooks out and restores the time functions byte for byte. After a speed other than 1 the process's clocks jump to the real time at that moment, backwards if the game ran faster. While another program has a hook of its own over one of them, all of them stay, at normal speed: the result is `true` as well, `status().installed` stays `true` and the log has a warning. |
 | `manifold.speed.status()` | `{ enabled, speed, installed, clockShifted, hooks }` | The state of the speedhack: `installed` says whether the hooks are in the process, `clockShifted` whether its clocks differ from the real ones, and `hooks` lists `{ name, address }` for every redirected time function. |
 
 ## manifold.signature

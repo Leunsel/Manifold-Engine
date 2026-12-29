@@ -3,6 +3,7 @@
 #include "App/Engine.h"
 #include "App/Settings.h"
 #include "Core/Text.h"
+#include "Disasm/Disassembler.h"
 #include "Lua/LuaEngine.h"
 #include "Table/AddressList.h"
 #include "Target/PatchScan.h"
@@ -575,6 +576,211 @@ namespace Manifold::Tests
             CHECK(session.Target.Alive());
         }
 
+        bool ThreadIn(const Target::Process& process, std::uint64_t first, std::uint64_t end)
+        {
+            for (const std::uint32_t id : process.Threads())
+            {
+                const HANDLE thread = ::OpenThread(THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, id);
+                alignas(16) CONTEXT wide{};
+                wide.ContextFlags = CONTEXT_CONTROL;
+                WOW64_CONTEXT narrow{};
+                narrow.ContextFlags = WOW64_CONTEXT_CONTROL;
+                const bool read = thread && (process.Is64Bit() ? ::GetThreadContext(thread, &wide) : ::Wow64GetThreadContext(thread, &narrow));
+                if (thread)
+                    ::CloseHandle(thread);
+                const std::uint64_t at = process.Is64Bit() ? wide.Rip : narrow.Eip;
+                if (read && at >= first && at < end)
+                    return true;
+            }
+            return false;
+        }
+
+        // Writes code that runs, while no thread is in the middle of it.
+        void Put(const Target::Process& process, std::uint64_t at, const std::vector<std::uint8_t>& code)
+        {
+            CHECK(process.Suspend());
+            for (int i = 0; i < 200 && ThreadIn(process, at + 1, at + code.size()); ++i)
+            {
+                process.Resume();
+                Pause(1);
+                process.Suspend();
+            }
+            CHECK(process.Write(at, code.data(), code.size()).Ok() && process.Resume());
+        }
+
+        // Hooks a function as other programs do: the instructions under the jump move to a stub, which goes on behind them. Gives the stub.
+        std::uint64_t HookForeign(const Target::Process& process, std::uint64_t at)
+        {
+            const auto jump = [](std::uint64_t from, std::uint64_t to)
+                {
+                    std::vector<std::uint8_t> code(Target::Speed::kPatchBytes, 0xE9);
+                    const std::int32_t distance = static_cast<std::int32_t>(to - (from + code.size()));
+                    std::memcpy(code.data() + 1, &distance, sizeof(distance));
+                    return code;
+                };
+            const std::uint64_t stub = process.Allocate(0x1000, PAGE_EXECUTE_READWRITE, at).ValueOr(0);
+            const Disasm::Disassembler disassembler(process.Is64Bit());
+            std::uint8_t bytes[32] = {};
+            bool fits = stub && process.ReadExact(at, bytes, sizeof(bytes));
+            std::vector<std::uint8_t> code;
+            std::size_t moved = 0;
+            while (fits && moved < Target::Speed::kPatchBytes)
+            {
+                const Disasm::Instruction one = disassembler.Decode(at + moved, bytes + moved, sizeof(bytes) - moved);
+                fits = one.Valid && !(one.Memory.Present && one.Memory.RipRelative) && (!one.Target || bytes[moved] == 0xE9);
+                const std::vector<std::uint8_t> part = one.Target ? jump(stub + code.size(), *one.Target) : std::vector<std::uint8_t>(bytes + moved, bytes + moved + one.Length);
+                code.insert(code.end(), part.begin(), part.end());
+                moved += one.Length;
+            }
+            CHECK_MSG(fits, "no foreign hook at " + Hex(at));
+            if (!fits)
+                return 0;
+            const std::vector<std::uint8_t> back = jump(stub + code.size(), at + moved);
+            code.insert(code.end(), back.begin(), back.end());
+            CHECK(process.Write(stub, code.data(), code.size()).Ok());
+            Put(process, at, jump(at, stub));
+            return stub;
+        }
+
+        std::vector<Target::SpeedhackHook>::const_iterator HookOf(const std::vector<Target::SpeedhackHook>& hooks, std::uint32_t source)
+        {
+            return std::find_if(hooks.begin(), hooks.end(), [&](const Target::SpeedhackHook& hook) { return hook.Source == source; });
+        }
+
+        bool Runs(const Session& session, const std::string& what)
+        {
+            Pause(300);
+            const bool runs = session.Target.Alive() && ReadProbe(*session.Core.Process(), session.ProbeAt);
+            CHECK_MSG(runs, session.Label + ": the target " + (session.Target.Alive() ? "hangs, " : "ended, ") + what);
+            return runs;
+        }
+
+        // Another program hooks a function over our hook, which stays under it until that one goes.
+        void CheckForeignHook(Session& session)
+        {
+            Engine& engine = session.Core;
+            const DWORD pid = session.Target.Info.dwProcessId;
+            for (const std::uint32_t source : { static_cast<std::uint32_t>(Target::Speed::SourceMultimedia), static_cast<std::uint32_t>(Target::Speed::SourceCounter) })
+            {
+                CHECK(engine.Speed().SetSpeed(2.0).Ok());
+                const std::vector<Target::SpeedhackHook> hooks = engine.Speed().Hooks();
+                const auto hook = HookOf(hooks, source);
+                if (hook == hooks.end() || !HookForeign(*engine.Process(), hook->Address))
+                    return;
+                CheckRates(session, 2.0, ("speed 2, another hook over " + hook->Name).c_str());
+                CHECK(engine.Speed().Remove().Ok());
+                CheckRates(session, 1.0, ("removed, another hook over " + hook->Name).c_str());
+                if (source == Target::Speed::SourceMultimedia)
+                {
+                    engine.CloseProcess();
+                    CHECK(engine.OpenProcess(MakeProcessId(pid)).Ok());
+                }
+                CHECK(engine.Speed().SetSpeed(3.0).Ok());
+                if (!Runs(session, "after the speed was set again, another hook over " + hook->Name))
+                    return;
+                CheckRates(session, 3.0, ("speed 3, another hook over " + hook->Name).c_str());
+                Put(*engine.Process(), hook->Address, hook->Patch); // the other program takes its hook back
+                CHECK(engine.Speed().Remove().Ok());
+                CheckRestored(session, hooks, ("removed, no other hook over " + hook->Name).c_str());
+                CHECK_MSG(WaitAgentGone(session, 5000), session.Label + ": the agent library stayed loaded after the other program took its hook back");
+                CheckRates(session, 1.0, "removed after another hook");
+            }
+        }
+
+        // Another program had its hook there first and takes it back while ours is on: it writes the bytes it had found.
+        void CheckForeignHookGone(Session& session)
+        {
+            Target::Speedhack& speedhack = session.Core.Speed();
+            for (const bool freed : { false, true })
+            {
+                CHECK(speedhack.SetSpeed(1.0).Ok());
+                const std::vector<Target::SpeedhackHook> clean = speedhack.Hooks();
+                const auto hook = HookOf(clean, Target::Speed::SourceCounter);
+                CHECK(speedhack.Disable().Ok() && !speedhack.Installed());
+                const std::uint64_t stub = hook != clean.end() ? HookForeign(*session.Core.Process(), hook->Address) : 0;
+                CHECK(stub && speedhack.SetSpeed(2.0).Ok());
+                if (!stub)
+                    return;
+                const std::vector<Target::SpeedhackHook> hooks = speedhack.Hooks();
+                Put(*session.Core.Process(), hook->Address, hook->Original);
+                Pause(200);
+                if (freed)
+                    CHECK(session.Core.Process()->Free(stub).Ok());
+                const std::string what = std::string("removed after a hook that was there first went") + (freed ? " with its code" : "");
+                CHECK(speedhack.Remove().Ok());
+                if (!Runs(session, what))
+                    return;
+                CHECK_MSG(!speedhack.Installed(), session.Label + ": the hooks stay, " + what);
+                CheckRestored(session, hooks, what.c_str());
+                CheckRates(session, 1.0, what.c_str());
+                CHECK(speedhack.SetSpeed(3.0).Ok());
+                CheckRates(session, 3.0, ("speed 3, " + what).c_str());
+                CHECK(speedhack.Remove().Ok());
+                CHECK_MSG(WaitAgentGone(session, 5000), session.Label + ": the agent library stayed loaded, " + what);
+            }
+        }
+
+        // Another instance of the program takes the hooks out first: what is in their place by then is not ours.
+        void CheckTwoInstances(Session& session)
+        {
+            Engine& engine = session.Core;
+            for (const bool unloaded : { false, true })
+            {
+                CHECK(engine.Speed().SetSpeed(2.0).Ok());
+                std::set<std::uint64_t> pages;
+                for (const Target::SpeedhackHook& hook : engine.Speed().Hooks())
+                    pages.insert(hook.Page);
+                Settings settings;
+                Engine other(settings);
+                CHECK(other.OpenProcess(MakeProcessId(session.Target.Info.dwProcessId)).Ok() && other.Speed().Installed() && other.Speed().Remove().Ok());
+                for (const std::uint64_t page : pages)
+                    CHECK(::VirtualAllocEx(session.Target.Info.hProcess, reinterpret_cast<void*>(page), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != nullptr);
+                if (unloaded)
+                    CHECK(WaitAgentGone(session, 5000));
+                CHECK(engine.Speed().Remove().Ok() && !engine.Speed().Installed());
+                for (const std::uint64_t page : pages)
+                {
+                    const auto region = engine.Process()->RegionAt(page);
+                    CHECK_MSG(region && region->State == MEM_COMMIT, session.Label + ": the second of two instances to remove the hooks freed memory of the process at " + Hex(page) + (unloaded ? ", the agent unloaded" : ""));
+                    ::VirtualFreeEx(session.Target.Info.hProcess, reinterpret_cast<void*>(page), 0, MEM_RELEASE);
+                }
+                CheckRates(session, 1.0, "removed by two instances");
+            }
+        }
+
+        bool StandAt(HANDLE thread, bool wide, std::uint64_t address)
+        {
+            alignas(16) CONTEXT context{};
+            context.ContextFlags = CONTEXT_CONTROL;
+            WOW64_CONTEXT narrow{};
+            narrow.ContextFlags = WOW64_CONTEXT_CONTROL;
+            if (!(wide ? ::GetThreadContext(thread, &context) : ::Wow64GetThreadContext(thread, &narrow)))
+                return false;
+            context.Rip = address;
+            narrow.Eip = static_cast<DWORD>(address);
+            return wide ? ::SetThreadContext(thread, &context) : ::Wow64SetThreadContext(thread, &narrow);
+        }
+
+        // A thread stands in the hook page during a removal, then in a time function while a speed is set: that fails and leaves nothing behind.
+        void CheckFailedSet(Session& session)
+        {
+            Target::Speedhack& speedhack = session.Core.Speed();
+            CHECK(speedhack.SetSpeed(2.0).Ok());
+            const std::vector<Target::SpeedhackHook> hooks = speedhack.Hooks();
+            const auto hook = HookOf(hooks, Target::Speed::SourceTick64);
+            CHECK(hook != hooks.end());
+            if (hook == hooks.end())
+                return;
+            const bool wide = session.Core.Process()->Is64Bit();
+            const HANDLE thread = ::CreateRemoteThread(session.Target.Info.hProcess, nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(hook->Address), nullptr, CREATE_SUSPENDED, nullptr);
+            CHECK(StandAt(thread, wide, hook->Page) && speedhack.Remove().Ok() && AgentLoaded(session));
+            CHECK(StandAt(thread, wide, hook->Address + 1));
+            CHECK(!speedhack.SetSpeed(2.0).Ok() && !speedhack.Installed());
+            CHECK(::TerminateThread(thread, 0) && ::CloseHandle(thread));
+            CHECK_MSG(WaitAgentGone(session, 5000), session.Label + ": the agent library stayed loaded after a speed could not be set");
+            CheckRates(session, 1.0, "after a speed could not be set");
+        }
+
         void CheckTarget(const std::filesystem::path& path, const std::filesystem::path& tests, const char* label)
         {
             Child target;
@@ -610,6 +816,10 @@ namespace Manifold::Tests
             CheckLua(session);
             CheckPause(session);
             CheckHostLoss(session, tests);
+            CheckForeignHook(session);
+            CheckTwoInstances(session);
+            CheckForeignHookGone(session);
+            CheckFailedSet(session);
             engine.CloseProcess();
             CHECK_MSG(target.Alive(), std::string(label) + ": the target ended during the speedhack tests");
         }

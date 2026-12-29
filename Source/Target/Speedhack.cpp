@@ -6,6 +6,7 @@
 #include "Core/RuntimeLog.h"
 #include "Core/Text.h"
 #include "Disasm/Disassembler.h"
+#include "Target/PatchScan.h"
 #include "Target/SpeedhackProtocol.h"
 
 #include <algorithm>
@@ -262,6 +263,15 @@ namespace Manifold::Target
         Status WriteField(const Process& process, std::uint64_t block, std::size_t offset, const T& value)
         {
             return process.Write(block + offset, &value, sizeof(T));
+        }
+
+        // Whether the code is what the file of its module has there, so nobody hooks it.
+        bool AsInFile(const Process& process, std::uint64_t address, const std::uint8_t (&now)[kPatch])
+        {
+            DiskImage image;
+            const auto module = process.ModuleAt(address);
+            return module && MapDiskImage(module->Path, module->Base, module->Size, image) && address - module->Base + kPatch <= image.Bytes.size() &&
+                std::memcmp(image.Bytes.data() + (address - module->Base), now, kPatch) == 0;
         }
 
         std::optional<Plan> Prepare(const Process& process, const Disasm::Disassembler& disassembler, std::uint64_t address, std::uint32_t source, std::uint64_t page,
@@ -867,6 +877,14 @@ namespace Manifold::Target
             reset();
             return Status::Success();
         }
+        // ∑ Another instance of the program may have taken the hooks out: the pages and the agent are no longer ours then.
+        //   With no hooks here a set-up failed, and the agent still has to let go.
+        std::uint32_t live = 0;
+        if (!process->ReadExact(m_block + offsetof(Speed::Block, HookCount), &live, sizeof(live)) || (!live && !m_hooks.empty()))
+        {
+            reset();
+            return Status::Success();
+        }
         std::vector<Range> ranges;
         ranges.push_back({ m_imageBase, m_imageBase + m_imageSize });
         for (std::uint64_t page : m_pages)
@@ -884,21 +902,32 @@ namespace Manifold::Target
                 return !ThreadInside(*process, ranges);
             };
         bool clean = false;
-        int kept = 0;
         Status result = Status::Success();
         {
             Frozen frozen(*process);
             if (!frozen.Held)
                 return Failed("the process could not be paused");
+            std::vector<const SpeedhackHook*> ours;
+            int changed = 0;
             for (const SpeedhackHook& hook : m_hooks)
             {
                 std::uint8_t now[kPatch] = {};
-                if (!process->ReadExact(hook.Address, now, kPatch) || std::memcmp(now, hook.Patch.data(), kPatch) != 0)
-                {
-                    ++kept;
-                    continue;
-                }
-                if (Status written = process->Write(hook.Address, hook.Original.data(), kPatch); !written)
+                const bool read = process->ReadExact(hook.Address, now, kPatch);
+                if (read && std::memcmp(now, hook.Patch.data(), kPatch) == 0)
+                    ours.push_back(&hook);
+                else if (!read || (std::memcmp(now, hook.Original.data(), kPatch) != 0 && !AsInFile(*process, hook.Address, now)))
+                    ++changed;
+            }
+            if (changed)
+            {
+                // ∑ Another program's hook leads on into ours. Hooked again later, the function would call itself without end, so
+                //   none of the hooks goes and the clocks run on together.
+                LOG_WARN("Speedhack", Format("%d of the speedhack's hooks in %s were changed by something else, so all of them stay, at normal speed", changed, process->Name().c_str()));
+                return WriteSpeed(1.0);
+            }
+            for (const SpeedhackHook* hook : ours)
+            {
+                if (Status written = process->Write(hook->Address, hook->Original.data(), kPatch); !written)
                     result = written;
             }
             for (int attempt = 0; attempt < kDrainTries && result && frozen.Held && !clean; ++attempt)
@@ -914,15 +943,12 @@ namespace Manifold::Target
         }
         if (!result)
             return result;
-        if (kept)
-            LOG_WARN("Speedhack", Format("%d of the speedhack's hooks in %s were changed by something else and were left as they are", kept, process->Name().c_str()));
-        // ∑ The hooks that stay (changed by something else) still jump into the agent: their
-        //   number tells it to stay loaded; with none left it lets go (Agent/Life.cpp).
-        const std::uint32_t left = clean ? static_cast<std::uint32_t>(kept) : static_cast<std::uint32_t>(std::max<int>(kept, 1));
+        // ∑ The number tells the agent to stay loaded while a thread may be in its code; with none left it lets go (Agent/Life.cpp).
+        const std::uint32_t left = clean ? 0u : 1u;
         WriteField(*process, m_block, offsetof(Speed::Block, HookCount), left);
         if (Status released = Call(Speed::CallRelease); !released)
             LOG_WARN("Speedhack", released.Text);
-        if (clean && !kept)
+        if (clean)
         {
             const std::uint64_t originals[Speed::SourceCount] = {};
             process->Write(m_block + offsetof(Speed::Block, Originals), originals, sizeof(originals));
@@ -930,7 +956,7 @@ namespace Manifold::Target
                 process->Free(page);
             LOG_INFO("Speedhack", "Speedhack removed from " + process->Name() + "; its time functions are as they were");
         }
-        else if (!kept)
+        else
         {
             LOG_WARN("Speedhack", "The time functions of " + process->Name() + " are restored, but a thread did not leave the speedhack's code in time, so its library stays loaded");
         }

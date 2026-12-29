@@ -453,8 +453,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI ManifoldSpeedCall(LPVOID parameter
         return g_block.Watching ? 0u : 1u;
     case CallRelease:
         Unwatch();
-        // ∑ The host leaves HookCount at the hooks it could not take back (something else
-        //   changed their bytes): those still jump here, so the agent must stay.
+        // ∑ The host leaves HookCount above 0 when a thread did not leave the hooks in time,
+        //   so the agent must stay.
         if (g_block.HookCount == 0)
         {
             Reset();
