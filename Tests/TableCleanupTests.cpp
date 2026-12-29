@@ -45,6 +45,8 @@ namespace Manifold::Tests
             CHECK_MSG(crlf == "[ENABLE]\r\nnop\r\n", crlf);
             CHECK(StripAutoAssemblerComments("nop") == "nop");
             CHECK(StripAutoAssemblerComments("{ never closed\nnop") == "{ never closed\nnop");
+            const std::string masked = StripAutoAssemblerComments("vmovups [rax]{k1},zmm0 { store }\n{\n// vmovups zmmword ptr [rax] {k1},zmm0\nmov eax,1\n}\nret\n{ key {k1}\nnop {z}\n");
+            CHECK_MSG(masked == "vmovups [rax]{k1},zmm0\nret\nnop\n", masked);
             // C code keeps its braces up to {$asm}, as Lua does
             const std::string c = StripAutoAssemblerComments("{$c}\nint add(int a, int b) { return a + b; } // sum\n{$asm}\nnop // x\n");
             CHECK_MSG(c == "{$c}\nint add(int a, int b) { return a + b; } // sum\n{$asm}\nnop\n", c);

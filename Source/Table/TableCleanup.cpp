@@ -1,5 +1,6 @@
 #include "Table/TableCleanup.h"
 
+#include "Asm/AutoAssembler.h"
 #include "Core/Text.h"
 
 #include <algorithm>
@@ -342,9 +343,11 @@ namespace Manifold::Table
                 continue;
             }
             const bool slashBlock = c == '/' && at + 1 < script.size() && script[at + 1] == '*';
-            if (c == '{' || slashBlock)
+            if ((c == '{' && !Asm::IsDecoratorBrace(script, at)) || slashBlock)
             {
-                const std::size_t close = slashBlock ? script.find("*/", at + 2) : script.find('}', at + 1);
+                std::size_t close = slashBlock ? script.find("*/", at + 2) : script.find('}', at + 1);
+                while (!slashBlock && close != std::string_view::npos && Asm::IsDecoratorBrace(script, close))
+                    close = script.find('}', close + 1);
                 if (at + 1 < script.size() && script[at + 1] == '$')
                 {
                     const std::size_t end = close == std::string_view::npos ? script.size() : close + 1;
