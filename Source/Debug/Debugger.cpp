@@ -1116,7 +1116,7 @@ namespace Manifold::Debug
             found->second.Entries.clear();
             found->second.Hits = 0;
             ++found->second.Generation;
-            if (m_backend == Backend::Veh && m_vehBlock && found->second.Slot >= 0 && found->second.Slot < Veh::kMaxWatches)
+            if (m_backend == Backend::Veh && m_vehBlock && found->second.Running && found->second.Slot >= 0 && found->second.Slot < Veh::kMaxWatches)
             {
                 const std::uint64_t slotAddress = m_vehBlock + offsetof(Veh::Block, Watches) + static_cast<std::uint64_t>(found->second.Slot) * sizeof(Veh::Watch);
                 std::uint32_t clear = 0;
@@ -2897,7 +2897,8 @@ namespace Manifold::Debug
         auto found = m_watches.find(id);
         if (found == m_watches.end())
             return;
-        if (m_vehBlock && m_process && found->second.Slot >= 0 && found->second.Slot < Veh::kMaxWatches)
+        // ∑ The register of a watch that was stopped may belong to a later one by now.
+        if (found->second.Running && m_vehBlock && m_process && found->second.Slot >= 0 && found->second.Slot < Veh::kMaxWatches)
         {
             const std::uint64_t slotAddress = m_vehBlock + offsetof(Veh::Block, Watches) + static_cast<std::uint64_t>(found->second.Slot) * sizeof(Veh::Watch);
             std::uint32_t value = active ? 1u : 0u;

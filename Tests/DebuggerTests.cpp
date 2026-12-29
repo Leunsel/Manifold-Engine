@@ -1591,7 +1591,20 @@ namespace Manifold::Tests
                     const std::uint64_t before = hits(accesses);
                     Wait(engine, 500);
                     CHECK_MSG(hits(writes) == stopped && hits(accesses) > before, backend + ": the end of one watch on an address did not leave the other one alone");
+                    int later = 0; // in the debug register of the stopped one, whose window is still open
+                    CHECK(debugger.StartWatch(Debug::WatchKind::Accesses, shared, 4, later).Ok());
+                    Wait(engine, 500);
+                    const std::uint64_t recorded = hits(later);
+                    debugger.ClearWatch(writes);
+                    Wait(engine, 100);
+                    const std::uint64_t cleared = hits(later);
+                    CHECK_MSG(recorded > 0 && cleared >= recorded, backend + ": clearing a stopped watch took a later one from " + std::to_string(recorded) + " to " + std::to_string(cleared) + " hits");
                     debugger.RemoveWatch(writes);
+                    Wait(engine, 100);
+                    const std::uint64_t removed = hits(later);
+                    Wait(engine, 500);
+                    CHECK_MSG(hits(later) > removed, backend + ": removing a stopped watch ended a later one at " + std::to_string(removed) + " hits");
+                    debugger.RemoveWatch(later);
                     debugger.RemoveWatch(accesses);
                     CHECK_EQ(debugger.FreeHardwareSlots(), 4);
                 }, {}, veh);
