@@ -1628,11 +1628,10 @@ namespace Manifold::Debug
                         context.Write();
                         return DBG_CONTINUE;
                     }
-                    const bool stepOut = breakpoint.AboveStack != 0;
                     m_breakpoints.erase(found);
                     context.Write();
                     enterBreak = true;
-                    reason = stepOut ? "Returned to the caller" : "Stepped over";
+                    reason = m_resumeMode == ResumeMode::RunToReturn ? "Returned to the caller" : "Stepped over";
                     return DBG_CONTINUE;
                 }
                 Disasm::RegisterValues values = context.Values();
@@ -2115,6 +2114,9 @@ namespace Manifold::Debug
                                 temporary.Address = current.Next();
                                 temporary.Temporary = true;
                                 temporary.OwnerThread = thread.Id;
+                                // ∑ A deeper call of the same function comes back here first. Not in 32 bit: helpers like
+                                //   _chkstk come back with less stack than they were called with.
+                                temporary.AboveStack = m_is64Bit && current.Target != current.Next() ? context.Sp() - 1 : 0;
                                 const auto behind = m_breakpoints.find(temporary.Address);
                                 if (behind == m_breakpoints.end() && InsertSoftware(temporary))
                                     m_breakpoints[temporary.Address] = temporary;
@@ -2449,6 +2451,10 @@ namespace Manifold::Debug
                 }
             }
             std::vector<std::uint64_t> targets = m_vehStepOut ? std::vector<std::uint64_t>{} : VehStepTargets(current, m_break.Registers, mode);
+            BreakAction frame; // as in the Windows debugger, a step over a call waits for its own frame
+            if (m_is64Bit && mode == ResumeMode::StepOver && current.Kind == Disasm::Flow::Call && current.Target != current.Next())
+                frame.Condition = Format("RSP >= 0x%llX", static_cast<unsigned long long>(m_break.Registers.Rsp));
+            CompileAction(frame, m_is64Bit, [](std::string_view) { return std::optional<std::uint64_t>(); });
             for (std::uint64_t target : targets)
             {
                 if (!target || target == m_break.Address)
@@ -2457,7 +2463,7 @@ namespace Manifold::Debug
                 if (slot < 0)
                     break;
                 m_vehTempSlots.push_back(slot);
-                VehWriteAction(slot, nullptr, m_break.ThreadId, false);
+                VehWriteAction(slot, &frame, m_break.ThreadId, false);
                 VehWriteSlot(slot, Veh::ModeBreak, target, 1, true);
             }
             if (m_vehTempSlots.empty())

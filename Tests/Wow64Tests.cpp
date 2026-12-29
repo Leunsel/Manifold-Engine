@@ -819,6 +819,7 @@ namespace Manifold::Tests
     void CheckGoOnFromBreakpoint(const std::filesystem::path& targetPath);
     void CheckStepOverToBreakpoint(const std::filesystem::path& targetPath);
     void CheckStepAfterBreak(const std::filesystem::path& targetPath);
+    void CheckStepOverRecursion(const std::filesystem::path& targetPath);
     void CheckMono(Engine& engine);
     void CheckIl2CppTarget(const std::filesystem::path& targetPath);
     void CheckManagedDumperTarget(const std::filesystem::path& targetPath);
@@ -899,6 +900,7 @@ namespace Manifold::Tests
         CheckGoOnFromBreakpoint(targetPath);
         CheckStepOverToBreakpoint(targetPath);
         CheckStepAfterBreak(targetPath);
+        CheckStepOverRecursion(targetPath);
         CheckManaged32(targetPath);
         return Totals().Failures - before;
     }

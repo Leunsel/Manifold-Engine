@@ -1464,6 +1464,53 @@ namespace Manifold::Tests
             }, {}, true);
     }
 
+    // Step Over a function that calls itself stops in the frame of the call, not when a deeper one comes back to the same place.
+    void CheckStepOverRecursion(const std::filesystem::path& targetPath)
+    {
+        for (const bool veh : { false, true })
+        {
+            // mov ecx 3, call, pause, jmp to the mov; dec ecx, jle to the ret, call itself, ret; for 32 bit: pop eax, sub esp 10, push eax, ret
+            WithLoop(targetPath, { 0xB9, 0x03, 0, 0, 0, 0xE8, 0x04, 0, 0, 0, 0xF3, 0x90, 0xEB, 0xF2, 0xFF, 0xC9, 0x7E, 0x05, 0xE8, 0xF7, 0xFF, 0xFF, 0xFF, 0xC3, 0x58, 0x83, 0xEC, 0x10, 0x50, 0xC3 }, [veh](Engine& engine, std::uint64_t code)
+                {
+                    Debug::Debugger& debugger = engine.Debugger();
+                    const char* backend = veh ? "in-process" : "windows";
+                    const std::uint64_t call = code + 0x12;
+                    CHECK(debugger.SetBreakpoint(call, Debug::BreakpointType::Execute, 1, false, Action(engine, "ECX == 2", {}, true)).Ok() && WaitForBreak(engine, 0, 3000));
+                    const Debug::BreakInfo from = debugger.Break();
+                    CHECK(debugger.RemoveBreakpoint(call).Ok());
+                    if (engine.Process()->Is64Bit())
+                    {
+                        const Debug::BreakInfo at = Resumed(engine, Debug::ResumeMode::StepOver);
+                        CHECK_MSG(at.Address == call + 5 && at.Registers.Rsp == from.Registers.Rsp, std::string(backend) + ": Step Over a call of itself at stack " + Hex(from.Registers.Rsp) + " stopped at " + Place(at, code) +
+                            ", stack " + Hex(at.Registers.Rsp));
+                    }
+                    else
+                    {
+                        // a helper that makes room on the stack for its caller, as compilers have them, comes back with less of it
+                        const std::int32_t helper = 0x18 - 0x17;
+                        CHECK(engine.Process()->Write(call + 1, &helper, sizeof(helper)).Ok());
+                        const Debug::BreakInfo at = Resumed(engine, Debug::ResumeMode::StepOver);
+                        CHECK_MSG(at.Address == call + 5 && at.Registers.Rsp == from.Registers.Rsp - 0x10, std::string(backend) + ": Step Over a call that lowers the stack stopped at " + Place(at, code));
+                        Disasm::RegisterValues registers = at.Registers;
+                        registers.Rsp = from.Registers.Rsp;
+                        debugger.SetRegisters(registers);
+                        const std::int32_t itself = 0xE - 0x17;
+                        CHECK(engine.Process()->Write(call + 1, &itself, sizeof(itself)).Ok());
+                    }
+                    debugger.Resume(Debug::ResumeMode::Continue);
+                    Wait(engine, 100);
+                }, {}, veh);
+            // a call of the next instruction, how code finds out where it is, never comes back to its own frame
+            WithLoop(targetPath, { 0xE8, 0, 0, 0, 0, 0x58, 0xF3, 0x90, 0xEB, 0xF6 }, [veh](Engine& engine, std::uint64_t code) // call the pop, pop eax, pause, jmp to the call
+                {
+                    if (!StopAt(engine, code))
+                        return;
+                    const Debug::BreakInfo at = Resumed(engine, Debug::ResumeMode::StepOver);
+                    CHECK_MSG(at.Address == code + 5, std::string(veh ? "in-process" : "windows") + ": Step Over a call of the next instruction stopped at " + Place(at, code) + ", not at +5");
+                }, {}, veh);
+        }
+    }
+
     int RunVehHost(const std::vector<std::string>& arguments)
     {
         DWORD pid = 0;
