@@ -340,7 +340,8 @@ namespace Manifold::Lua
             }
             lua_newtable(state);
             int index = 1;
-            for (const Target::ModuleInfo& module : *process->Modules())
+            const Target::ModuleList modules = process->Modules();
+            for (const Target::ModuleInfo& module : *modules)
             {
                 lua_newtable(state);
                 lua_pushstring(state, module.Name.c_str());

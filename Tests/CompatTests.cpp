@@ -14,6 +14,7 @@
 #include "lua.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -1973,6 +1974,30 @@ namespace Manifold::Tests
         engine.NewTable();
     }
 
+    // A script that loads a library and the start of the crash watch read the module list again on their own thread, here all the time for a second.
+    void ModulesReadAgain()
+    {
+        Settings settings;
+        Engine engine(settings);
+        CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+        std::atomic<bool> stop = false;
+        std::thread other([&, process = engine.Process()]
+            {
+                while (!stop)
+                    process->RefreshModules();
+            });
+        LuaCheck(engine, "enumModules while another thread reads the list again", R"LUA(
+            local stop = getTickCount() + 1000
+            while getTickCount() < stop do
+                local modules = enumModules()
+                if #modules == 0 or modules[1].Name == "" then return "module 1 of " .. #modules end
+            end
+            return "ok")LUA");
+        stop = true;
+        other.join();
+        engine.CloseProcess();
+    }
+
     int RunCompatTests()
     {
         const int before = Totals().Failures;
@@ -2021,6 +2046,7 @@ namespace Manifold::Tests
         CheatEngineCoverage(engine);
         OutsideTraces(engine);
         StreamTables(engine);
+        ModulesReadAgain();
         return Totals().Failures - before;
     }
 }
