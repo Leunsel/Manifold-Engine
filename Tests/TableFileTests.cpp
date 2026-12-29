@@ -461,6 +461,15 @@ namespace Manifold::Tests
             CHECK(!Table::WriteFileSafely(folder / L"missing" / L"x.CT", "lost"));
             CHECK(!std::filesystem::exists(folder / L"missing", ignored));
 
+            // the longest path a program without long paths can write to
+            std::filesystem::path deep = folder;
+            while (deep.wstring().size() < 200)
+                deep /= std::wstring(std::min<std::size_t>(40, 220 - deep.wstring().size()), L'd');
+            std::filesystem::create_directories(deep, ignored);
+            deep /= std::wstring(255 - deep.wstring().size(), L'n') + L".CT";
+            CHECK_EQ(deep.wstring().size(), 259u);
+            CHECK_MSG(Table::WriteFileSafely(deep, "deep") && content(deep) == "deep", "a table with a path of 259 characters was not saved");
+
             // Each write has a temporary file of its own: a file that happens to be called
             // table.CT.tmp stays, nothing is left behind, and two writers at once (two
             // instances, a background save and a copy) always leave one whole file.

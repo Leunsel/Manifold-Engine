@@ -12,7 +12,11 @@ namespace Manifold
     {
         static std::atomic<unsigned long> s_writes{ 0 };
         std::filesystem::path temporary = path;
-        temporary += L"." + std::to_wstring(::GetCurrentProcessId()) + L"-" + std::to_wstring(++s_writes) + L".tmp";
+        const std::wstring name = L"." + std::to_wstring(::GetCurrentProcessId()) + L"-" + std::to_wstring(++s_writes) + L".tmp";
+        temporary += name;
+        // ∑ A path near the limit of MAX_PATH has no room for the longer name.
+        if (temporary.native().size() >= MAX_PATH)
+            temporary.replace_filename(name);
         const HANDLE file = ::CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
             return false;
