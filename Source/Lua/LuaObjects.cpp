@@ -401,7 +401,7 @@ namespace Manifold::Lua
             if (key == "numericalvalue")
             {
                 const std::vector<std::uint8_t> bytes = record.Kind == Table::RecordKind::Value ? engine.ReadRecord(record) : std::vector<std::uint8_t>();
-                const CustomType* custom = record.CustomTypeName.empty() ? nullptr : EngineOf(state).FindCustomType(record.CustomTypeName);
+                const CustomType* custom = bytes.empty() || record.CustomTypeName.empty() ? nullptr : EngineOf(state).FindCustomType(record.CustomTypeName);
                 std::optional<double> value;
                 if (custom && !bytes.empty())
                 {

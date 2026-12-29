@@ -1039,6 +1039,7 @@ local s = getAddressList().getMemoryRecordByID(99)
         {
             RecordDeletedWhileRead("CurrentAddress", false, fill, "0", "gonebase", "", "", script("return tostring(r.CurrentAddress)"), "0");
             RecordDeletedWhileRead("AddressString", false, fill, "0", "gonebase", "0", "", script("return r.AddressString"), "P->????????");
+            RecordDeletedWhileRead("NumericalValue", false, fill, "0", "gonebase", "", "", script("return tostring(r.NumericalValue)"), "nil");
             RecordDeletedWhileRead("Offset[0]", false, fill, "0", "gonepointer", "goneone-1", "", script("return tostring(r.Offset[0])"), "0");
             RecordDeletedWhileRead("getAddress of a pointer", false, fill, "0", "gonepointer", "goneone-1", "", script("r.OffsetCount = 2 local _, offsets = r.getAddress() return tostring(#offsets)"), "2");
             RecordDeletedWhileRead("record.info", false, fill, "0", "gonebase", "", "", script("local v, e = m.info() return tostring(v) .. ' ' .. tostring(e and e.code)"), "nil ME-6009");
