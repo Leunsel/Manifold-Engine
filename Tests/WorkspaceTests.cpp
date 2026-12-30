@@ -4387,7 +4387,8 @@ namespace Manifold::Tests
                         text = ImGui::GetCurrentContext()->LogBuffer.c_str();
                         ImGui::LogFinish();
                     });
-                    return std::string(text.find(ownRow) != std::string::npos ? "own " : "") + (text.find(mappedRow) != std::string::npos ? "mapped" : "");
+                    return std::string(text.find(ownRow) != std::string::npos ? "own " : "") + (text.find(mappedRow) != std::string::npos ? "mapped" : "") +
+                        (text.find("Original bytes") == std::string::npos ? "no table" : "");
                 };
                 workspace.OpenPatchScan();
                 frames.Frames(workspace, 3);
@@ -4398,6 +4399,9 @@ namespace Manifold::Tests
                 CHECK_EQ(rows(), std::string("mapped"));
                 scan();
                 CHECK_EQ(rows(), std::string("mapped"));
+                flip(image + headers->OptionalHeader.AddressOfEntryPoint);
+                scan();
+                CHECK_EQ(rows(), std::string("no table"));
                 ::FreeLibrary(mapped);
                 scan();
                 CHECK_EQ(rows(), std::string("own "));

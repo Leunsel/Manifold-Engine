@@ -437,6 +437,11 @@ namespace Manifold::UI
             EmptyState(ICON_FA_CHECK_CIRCLE, "No patches found", "The code of " + std::to_string(modules) + (modules == 1 ? " module" : " modules") + " (" + ByteSize(code) + ") matches the files on disk.", {}, false);
             return;
         }
+        if (visible.empty())
+        {
+            EmptyState(ICON_FA_SEARCH, "No patches to show", "The patches found are in another module or do not match the filter.", {}, false);
+            return;
+        }
         const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable;
         if (ImGui::BeginTable("##patches", 6, flags))
         {
