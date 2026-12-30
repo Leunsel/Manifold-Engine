@@ -18,6 +18,7 @@ Every window of the program and every script window (`manifold.ui`) is drawn on 
 - **Text ends in `...`** when its place is too narrow, and its tooltip shows all of it. Wrapping, clipping or keeping the full width are chosen explicitly. In places without a bound (an auto-sizing popup, an auto-fitting table column) text keeps its width, so the place can grow to it.
 - **Nothing leaves its place.** Every cell of a row, every column and every card is a region: ImGui widgets inside take its width, and a clip rect keeps drawing and mouse hover inside it.
 - **Nothing collapses.** A field is at least 80 points wide, a button at least its padding and a few characters, a card 120 × 40 points, a text three characters and the ellipsis. Below that a row wraps (if it may) or reports that it is too narrow.
+- **A dragged table column moves every column right of it along.** The last stretching one gives or takes the width, fixed ones only when no other can, so the table never leaves its window.
 - **One set of measures.** Gaps, paddings, roundings and minimums come from `Layout::Rules`, in points; the components scale them by the monitor's DPI.
 - **Windows know their content's minimum.** Script windows cannot be made narrower than their widgets need.
 

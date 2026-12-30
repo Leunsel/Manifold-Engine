@@ -95,6 +95,7 @@ namespace Manifold::Layout
     // ∑ declares the content of an auto-fitting window or column as this wide, without taking more room now
     void WantWidth(float x, float width);
 
-    // Called by the host once per frame around building the interface: checks every region was closed.
+    // Called by the host once per frame around building the interface: checks every region was closed, and lets a
+    // dragged table column move those right of it along.
     void NewFrame();
 }

@@ -25,6 +25,63 @@ namespace Manifold::Layout
             const int salt = 0x4D696E;
             return ImHashData(&salt, sizeof(salt), id);
         }
+
+        // ∑ Dear ImGui takes the width of a dragged column from its right neighbour alone, so the columns behind that one
+        //   stay where they are. Here all of them move along and the rightmost pays, those that stretch before the fixed
+        //   ones. The dragged width waits in the table for the next BeginTable, so this reaches every table. Every frame
+        //   counts from the widths at the start of the drag, or since the table last got wider or narrower, so a column that
+        //   paid gets its width back on the way back. What was taken since then grows until the edge is at the mouse, also in
+        //   a table without room for all its columns.
+        void MoveColumnsWithTheDragged()
+        {
+            static std::vector<float> start;
+            static float taken = 0.0f;
+            static float room = 0.0f;
+            ImGuiContext& g = *ImGui::GetCurrentContext();
+            for (int i = 0; i < g.Tables.GetMapSize(); ++i)
+            {
+                ImGuiTable* table = g.Tables.TryGetMapData(i);
+                if (!table || table->LastFrameActive != g.FrameCount - 1 || table->ResizedColumn < 0 || table->ResizedColumnNextWidth == FLT_MAX ||
+                    table->LeftMostStretchedColumn < 0 || table->ResizedColumn == table->RightMostEnabledColumn)
+                    continue;
+                // ∑ not the table's width: when its scroll bar goes away, the columns get that room a frame later. Rounding moves
+                //   the sum by less than a pixel.
+                float sum = 0.0f;
+                for (const ImGuiTableColumn& column : table->Columns)
+                    sum += column.WidthRequest;
+                if (table->LastResizedColumn != table->ResizedColumn || static_cast<int>(start.size()) != table->Columns.size() || std::abs(room - sum) >= 1.0f)
+                {
+                    room = sum;
+                    taken = 0.0f;
+                    start.clear();
+                    for (const ImGuiTableColumn& column : table->Columns)
+                        start.push_back(column.WidthRequest);
+                }
+                ImGuiTableColumn& dragged = table->Columns[table->ResizedColumn];
+                const float least = table->MinColumnWidth;
+                const float wanted = std::clamp(table->ResizedColumnNextWidth, least, std::max(least, dragged.WidthMax));
+                if (wanted == dragged.WidthGiven)
+                    continue;
+                taken += wanted - dragged.WidthRequest;
+                float open = taken;
+                for (const bool stretch : { true, false })
+                {
+                    for (int at = table->RightMostEnabledColumn; at >= 0 && at != table->ResizedColumn; at = table->Columns[at].PrevEnabledColumn)
+                    {
+                        ImGuiTableColumn& column = table->Columns[at];
+                        if (((column.Flags & ImGuiTableColumnFlags_WidthStretch) != 0) != stretch)
+                            continue;
+                        column.WidthRequest = std::max(least, start[at] - open);
+                        open -= start[at] - column.WidthRequest;
+                    }
+                }
+                taken -= open;
+                dragged.WidthRequest = start[table->ResizedColumn] + taken;
+                ImGui::TableUpdateColumnsWeightFromWidth(table);
+                table->IsSettingsDirty = true;
+                table->ResizedColumnNextWidth = FLT_MAX;
+            }
+        }
     }
 
     Region::Region(const RegionOptions& options)
@@ -210,5 +267,6 @@ namespace Manifold::Layout
         std::vector<Region*>& stack = Stack();
         IM_ASSERT(stack.empty() && "A layout region was left open in the last frame");
         stack.clear();
+        MoveColumnsWithTheDragged();
     }
 }

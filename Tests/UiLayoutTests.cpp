@@ -589,6 +589,158 @@ namespace Manifold::Tests
             Layout::Audit::SetEnabled(false);
         }
 
+        // Dragging the edge of a column moves every column right of it along, and the last stretching one gives or takes the width.
+        void DraggedColumnTakesTheOthersAlong()
+        {
+            constexpr int stretch = ImGuiTableColumnFlags_WidthStretch;
+            constexpr int fixed = ImGuiTableColumnFlags_WidthFixed;
+            const std::vector<int> layouts[] = { { stretch, fixed, stretch, stretch }, { stretch, fixed, fixed } };
+            for (int round = 0; round < 8; ++round)
+            {
+                const std::vector<int>& columns = layouts[round % 2];
+                const bool scrolls = round % 4 >= 2;
+                const float fixedWidth = round < 4 ? 80.0f : 87.5f;   // 70 at a scale of 125 %
+                const std::string what = std::to_string(columns.size()) + (scrolls ? " columns that scroll, " : " columns, ") + std::to_string(fixedWidth) + " fixed: ";
+                Headless ui;
+                ImGuiIO& io = ImGui::GetIO();
+                std::vector<float> edges;   // the right edge of each column
+                float first = 0.0f;         // the width of the first
+                float top = 0.0f;
+                float width = 600.0f;
+                int rows = 1;
+                const auto draw = [&](int frames) {
+                    for (int frame = 0; frame < frames; ++frame)
+                    {
+                        ui.Frame([&] {
+                            ui.Window("drag", width, [&] {
+                                if (!ImGui::BeginTable("##drag", static_cast<int>(columns.size()), ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | (scrolls ? ImGuiTableFlags_ScrollY : 0), ImVec2(0.0f, scrolls ? 200.0f : 0.0f)))
+                                    return;
+                                for (const int flags : columns)
+                                    ImGui::TableSetupColumn("Column", flags, flags == fixed ? fixedWidth : 1.0f);
+                                ImGui::TableHeadersRow();
+                                const ImGuiTable* table = ImGui::GetCurrentTable();
+                                top = table->OuterRect.Min.y;
+                                edges.clear();
+                                for (int i = 0; i < table->ColumnsCount; ++i)
+                                    edges.push_back(table->Columns[i].MaxX);
+                                first = table->Columns[0].WidthGiven;
+                                for (int row = 0; row < rows; ++row)
+                                {
+                                    ImGui::TableNextRow();
+                                    ImGui::TableNextColumn();
+                                    ImGui::TextUnformatted("Row");
+                                }
+                                ImGui::EndTable();
+                            });
+                        });
+                    }
+                };
+                draw(3);
+                const std::vector<float> before = edges;
+                const float start = first;
+                const auto drag = [&](float by) {
+                    io.AddMousePosEvent(before[0] + by, top + 4.0f);
+                    draw(4);
+                };
+                drag(0.0f);
+                io.AddMouseButtonEvent(0, true);
+                for (const float by : { 60.0f, 0.0f, -60.0f })
+                {
+                    drag(by);
+                    for (std::size_t i = 0; i < edges.size(); ++i)
+                    {
+                        const float wanted = i + 1 < edges.size() ? by : 0.0f;
+                        CHECK_MSG(Near(edges[i] - before[i], wanted, 1.01f), what + "the first dragged by " + std::to_string(by) +
+                            ": the edge of column " + std::to_string(i) + " moved by " + std::to_string(edges[i] - before[i]) + " instead of " + std::to_string(wanted));
+                    }
+                }
+                drag(5000.0f);
+                CHECK_MSG(std::is_sorted(edges.begin(), edges.end()) && Near(edges.back(), before.back(), 1.01f), "a column dragged past the table pushed another one out of it");
+                drag(0.0f);
+                for (std::size_t i = 0; i < edges.size(); ++i)
+                    CHECK_MSG(Near(edges[i], before[i], 1.01f), what + "the first dragged past the table and back: the edge of column " +
+                        std::to_string(i) + " is off by " + std::to_string(edges[i] - before[i]));
+                drag(60.0f);
+                rows = 100;       // a scroll bar appears, or without one the window gets narrower
+                width = scrolls ? width : 589.0f;
+                drag(60.0f);
+                drag(60.0f);
+                CHECK_MSG(Near(edges[0] - before[0], 60.0f, 1.01f), what + "less room during the drag: the edge is " +
+                    std::to_string(edges[0] - before[0]) + " from its start, the mouse 60");
+                rows = 1;         // and more room than before
+                width = scrolls ? width : 611.0f;
+                bool still = true;
+                for (float to = start + 60.0f; to >= 5.0f; to -= 1.0f)
+                {
+                    drag(to - start);
+                    const float at = edges[0];
+                    draw(1);
+                    still = still && edges[0] == at;
+                }
+                CHECK_MSG(still, what + "more room during the drag: the edge moved while the mouse stood still");
+                drag(60.0f);
+                CHECK_MSG(Near(edges[0] - before[0], 60.0f, 1.01f), what + "more room during the drag: the edge is " +
+                    std::to_string(edges[0] - before[0]) + " from its start, the mouse 60");
+                io.AddMouseButtonEvent(0, false);
+                draw(1);
+            }
+        }
+
+        // A fixed column that finds less room than it asks for keeps what it asks for when its edge is only clicked, and
+        // the edge of the column before it still follows the mouse.
+        void ColumnsWithoutRoomForTheirWidth()
+        {
+            Headless ui;
+            ImGuiIO& io = ImGui::GetIO();
+            ImVec2 edges[2];
+            float wanted = 0.0f, given = 0.0f;
+            const auto draw = [&] {
+                for (int frame = 0; frame < 4; ++frame)
+                {
+                    ui.Frame([&] {
+                        ui.Window("click", 600.0f, [&] {
+                            if (!ImGui::BeginTable("##click", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+                                return;
+                            ImGui::TableSetupColumn("Stretch", ImGuiTableColumnFlags_WidthStretch);
+                            ImGui::TableSetupColumn("Wide", ImGuiTableColumnFlags_WidthFixed, 700.0f);
+                            ImGui::TableSetupColumn("Last", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+                            ImGui::TableHeadersRow();
+                            const ImGuiTable* table = ImGui::GetCurrentTable();
+                            for (int i = 0; i < 2; ++i)
+                                edges[i] = ImVec2(table->Columns[i].MaxX, table->OuterRect.Min.y + 4.0f);
+                            wanted = table->Columns[1].WidthRequest;
+                            given = table->Columns[1].WidthGiven;
+                            ImGui::EndTable();
+                        });
+                    });
+                }
+            };
+            draw();
+            CHECK_MSG(wanted == 700.0f && given < wanted, "the column was meant to find less room than it asks for");
+            io.AddMousePosEvent(edges[1].x, edges[1].y);
+            draw();
+            io.AddMouseButtonEvent(0, true);
+            draw();
+            CHECK_MSG(ImGui::GetCurrentContext()->ActiveId != 0, "the click did not take hold of the edge");
+            io.AddMouseButtonEvent(0, false);
+            draw();
+            CHECK_MSG(wanted == 700.0f, "a click on the edge of a column changed its width from 700 to " + std::to_string(wanted));
+            const ImVec2 first = edges[0];
+            io.AddMousePosEvent(first.x, first.y);
+            draw();
+            io.AddMouseButtonEvent(0, true);
+            draw();
+            for (const float by : { 60.0f, 300.0f, 0.0f })
+            {
+                io.AddMousePosEvent(first.x + by, first.y);
+                draw();
+                draw();
+                CHECK_MSG(Near(edges[0].x - first.x, by, 1.01f), "without room for all columns: the edge moved by " + std::to_string(edges[0].x - first.x) + ", the mouse by " + std::to_string(by));
+            }
+            io.AddMouseButtonEvent(0, false);
+            draw();
+        }
+
         // ∑ a tree node ends its label in "..." within its place and keeps the
         //   natural width for windows and columns that fit their content
         void TreeNodesFitTheirPlace()
@@ -754,6 +906,8 @@ namespace Manifold::Tests
             CardsClipTheirContent();
             AuditFindsRawOverflow();
             AuditFindsCutColumns();
+            DraggedColumnTakesTheOthersAlong();
+            ColumnsWithoutRoomForTheirWidth();
             TreeNodesFitTheirPlace();
             RawCallsStayLocked();
             return Totals().Failures - before;
