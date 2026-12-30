@@ -253,7 +253,8 @@ namespace Manifold::UI
         void TurnOffEverything();
         bool QuitConfirmed() const { return m_quitConfirmed; }
 
-        void CopyRecords(const std::vector<int>& ids);
+        // Whether the clipboard holds the records now.
+        bool CopyRecords(const std::vector<int>& ids);
         void PasteRecords(int parentId);
 
         std::uint64_t LastCodeAddress = 0;

@@ -1637,7 +1637,7 @@ namespace Manifold::UI
         }
     }
 
-    void Workspace::CopyRecords(const std::vector<int>& ids)
+    bool Workspace::CopyRecords(const std::vector<int>& ids)
     {
         std::vector<const Table::MemoryRecord*> records;
         for (int id : ids)
@@ -1655,10 +1655,24 @@ namespace Manifold::UI
                 records.push_back(record);
         }
         if (records.empty())
-            return;
+            return false;
         const std::string xml = Table::RecordsToXml(records);
-        ImGui::SetClipboardText(xml.c_str());
-        m_engine.Notify(LogLevel::Info, "Copied " + std::to_string(records.size()) + (records.size() == 1 ? " record" : " records"));
+        // ∑ The clipboard holds UTF-16: bytes that are no UTF-8, as in a name in Latin-1, come back as U+FFFD.
+        const auto plain = [](std::string_view text) { std::string held = WideToUtf8(Utf8ToWide(text)); std::erase(held, '\r'); return held; };
+        // ∑ Another program, such as a clipboard history, can hold the clipboard for a moment.
+        for (int attempt = 0; attempt < 5; ++attempt)
+        {
+            if (attempt > 0)
+                ::Sleep(10);
+            ImGui::SetClipboardText(xml.c_str());
+            const char* held = ImGui::GetClipboardText();
+            if (!held || plain(held) != plain(xml))
+                continue;
+            m_engine.Notify(LogLevel::Info, "Copied " + std::to_string(records.size()) + (records.size() == 1 ? " record" : " records"));
+            return true;
+        }
+        m_engine.Notify(LogLevel::Warning, "The clipboard could not be written.");
+        return false;
     }
 
     void Workspace::PasteRecords(int parentId)

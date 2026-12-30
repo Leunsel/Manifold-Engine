@@ -1332,6 +1332,52 @@ namespace Manifold::Tests
             }
         };
 
+        // Cut deletes the records only when the clipboard holds them.
+        void CutKeepsWhatIsNotCopied()
+        {
+            static std::string clipboard;
+            static int held;     // so many calls more another program holds the clipboard
+            static bool changes; // the clipboard changes the line ends
+            const auto cut = [](const char* what, int calls, bool ends, bool deleted, const char* name = "goes")
+                {
+                    TwoRecords list;
+                    list.App.Table().FindById(list.Goes)->Description = name;
+                    clipboard = "before";
+                    held = calls;
+                    changes = ends;
+                    ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text)
+                        {
+                            if (held > 0 && held--)
+                                return;
+                            // through UTF-16, as Dear ImGui does it on Windows
+                            std::vector<wchar_t> wide(static_cast<std::size_t>(::MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0)));
+                            ::MultiByteToWideChar(CP_UTF8, 0, text, -1, wide.data(), static_cast<int>(wide.size()));
+                            std::vector<char> narrow(static_cast<std::size_t>(::WideCharToMultiByte(CP_UTF8, 0, wide.data(), -1, nullptr, 0, nullptr, nullptr)));
+                            ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), -1, narrow.data(), static_cast<int>(narrow.size()), nullptr, nullptr);
+                            clipboard.clear();
+                            for (text = narrow.data(); *text; ++text)
+                                clipboard += changes && *text == '\n' ? "\r\n" : std::string(1, *text);
+                        };
+                    ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext*) -> const char* { return held > 0 && held-- ? nullptr : clipboard.c_str(); };
+                    list.Press(ImGuiKey_X, true);
+                    std::string said;
+                    for (const Notice& notice : list.App.Notifications().Visible(list.App.Now(), 3600.0))
+                        said += " | " + notice.Text;
+                    const bool gone = !list.App.Table().FindById(list.Goes);
+                    CHECK_MSG(gone == deleted && gone == (clipboard.find("goes") != std::string::npos) && list.App.Table().FindById(list.Stays), std::string(what) + ": Cut " +
+                        (gone ? "deleted" : "kept") + " the record, the clipboard holds " + clipboard);
+                    CHECK_MSG((said.find("The clipboard could not be written.") != std::string::npos) == !deleted && (said.find("Copied 1 record") != std::string::npos) == deleted, std::string(what) + ": Cut says" + said);
+                };
+            cut("a clipboard that takes nothing", 1000000, false, false);
+            cut("a clipboard held for a moment", 3, false, true);
+            cut("a clipboard that changes the line ends", 0, true, true);
+            cut("a clipboard", 0, false, true);
+            cut("a name with umlauts and an emoji", 0, false, true, "goes \xC3\xBC \xF0\x9F\x98\x80");
+            cut("a name in Latin-1", 0, false, true, "goes \xFC");
+            cut("a UTF-8 name cut in the middle", 0, false, true, "goes \xE4\xB8");
+            cut("a surrogate in UTF-8", 0, false, true, "goes \xED\xA0\xBD");
+        }
+
         // Cut, or a handler of the table, deletes the record whose row is being drawn: the row ends there and reads nothing more of it.
         void RowOfADeletedRecord()
         {
@@ -4841,6 +4887,7 @@ namespace Manifold::Tests
                     ValueUndoOfADeletedRecord(bits, lookup);
             }
             ValueDialogStartsAtTheValue();
+            CutKeepsWhatIsNotCopied();
             RecordEditorAfterTableReplaced();
             PointerPathOfA32BitProcess(target);
             RelativeAddressInTheEditor(target);

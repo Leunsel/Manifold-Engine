@@ -2806,11 +2806,8 @@ namespace Manifold::UI
             break;
         }
         case Command::CutRecords:
-            if (!list.Selection().empty())
-            {
-                m_workspace.CopyRecords(list.Selection());
+            if (m_workspace.CopyRecords(list.Selection()))
                 DeleteSelectedRecords(false);
-            }
             break;
         case Command::CopyRecords:
             if (!list.Selection().empty())
