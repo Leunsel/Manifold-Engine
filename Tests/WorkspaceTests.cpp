@@ -4512,7 +4512,8 @@ namespace Manifold::Tests
         constexpr auto Private(ClassShapeTag);
         template struct Reach<ClassShapeTag, &Target::UnityExplorer::m_classShape>;
 
-        // The first the explorer is asked for, while the game is held: what it learns once about the runtime waits for the game.
+        // An object opened while the game is held is read once it runs, without another click. It is the first the explorer is asked for:
+        // what it learns once about the runtime waits for the game too.
         void ObjectOpenedInAHeldGameIsReadLater(const std::filesystem::path& target, bool byUser)
         {
             UnityGame game(target, L"--mono-api");
@@ -4535,8 +4536,54 @@ namespace Manifold::Tests
             if (!byUser)
                 game.App.Mono().SetPauseCheck({});
             game.Draw();
+            CHECK_MSG(game.Draw().find("health") != std::string::npos,
+                "an object opened while " + holder + " shows no fields after the game runs again");
             game.Settle();
             CHECK_MSG((game.Unity().*Private(ClassShapeTag{})).Ready, "the explorer, first used while " + holder + ", never learns how the runtime keeps its classes");
+        }
+
+        // An object opened at a break is not read between a step and its stop.
+        void StepsDoNotReadTheObjectShown(const std::filesystem::path& target)
+        {
+            for (const bool inProcess : { false, true })
+            {
+                const std::string label = std::string(inProcess ? "in-process debugger, " : "Windows debugger, ") + "an object opened at the break: ";
+                UnityGame game(target, L"--mono-api");
+                if (!game.Window)
+                    return;
+                std::string hero;
+                CHECK(game.App.Lua().RunWithResult("return tostring(manifold.mono.value('Game.Hero:s_main'))", "hero", hero).Ok());
+                game.Unity().ReadScenes();
+                game.Settle();
+                (game.App.Mono().*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(1000));
+                game.Config.UseInProcessDebugger = inProcess;
+                Debug::Debugger& debugger = game.App.Debugger();
+                const auto broken = [&]
+                    {
+                        for (int i = 0; i < 300 && !debugger.Broken(); ++i)
+                            ::Sleep(10);
+                        return debugger.Broken();
+                    };
+                CHECK_MSG(game.App.EnsureDebugger().Ok() && debugger.BreakNow().Ok() && broken(), label + "no break");
+                game.Shot([&] { (*game.Window.*Private(OpenObjectTag{}))(ParseDecimal(hero).value_or(0), true, true); });
+                game.Settle();
+                game.Shot();
+                double longest = 0;
+                double job = 0;
+                int steps = 0;
+                for (; steps < 200 && longest < 500 && job < 500 && broken(); ++steps)
+                {
+                    debugger.Resume(Debug::ResumeMode::StepInto);
+                    const auto from = std::chrono::steady_clock::now();
+                    game.Shot();
+                    longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+                    game.Settle();
+                    job = std::max(job, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+                }
+                CHECK_MSG(longest < 500 && job < 500, label + Format("with a limit of 1000 ms for a call, step %d holds the window for %.0f ms and the explorer for %.0f ms", steps, longest, job));
+                CHECK_MSG(steps > 10, label + Format("only %d steps", steps));
+                debugger.Detach();
+            }
         }
 
         // An edit takes away the message that stands there when the user makes it, not one that comes while it waits.
@@ -5801,6 +5848,7 @@ namespace Manifold::Tests
             MethodsOfAHeldGameAreAskedAgain(target);
             StepsDoNotAskForTheClassShown(target, false);
             StepsDoNotAskForTheClassShown(target, true);
+            StepsDoNotReadTheObjectShown(target);
             ObjectOpenedInAHeldGameIsReadLater(target, false);
             EditKeepsTheMessageBeforeIt(target);
             EndedSearchLeavesTheNewOneWaiting(target);
