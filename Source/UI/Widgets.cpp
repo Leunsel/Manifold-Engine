@@ -1566,6 +1566,9 @@ namespace Manifold::UI
     {
         const ImGuiContext* context = ImGui::GetCurrentContext();
         const ImGuiWindow* window = context ? context->CurrentWindow : nullptr;
+        // ∑ A menu that does not fit into its window has a viewport of its own, and that is gone when the dialog opens.
+        while (window && window->ParentWindow && (window->Flags & (ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Popup)) && !(window->Flags & ImGuiWindowFlags_Modal))
+            window = window->ParentWindow;
         if (!window || window->IsFallbackWindow || !window->Viewport)
             return ImGui::GetMainViewport()->ID;
         return window->Viewport->ID;

@@ -80,7 +80,8 @@ namespace Manifold::Tests
         class UiFrames
         {
         public:
-            UiFrames()
+            // With ownWindows, tool windows and what does not fit into its window get a platform window each, as in the program; nothing is shown.
+            explicit UiFrames(bool ownWindows = false)
             {
                 m_context = ImGui::CreateContext();
                 ImGuiIO& io = ImGui::GetIO();
@@ -91,6 +92,19 @@ namespace Manifold::Tests
                 io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
                 io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
                 io.Fonts->AddFontDefault();
+                if (!ownWindows)
+                    return;
+                io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+                io.BackendFlags |= ImGuiBackendFlags_PlatformHasViewports | ImGuiBackendFlags_RendererHasViewports;
+                ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+                platform.Platform_CreateWindow = platform.Platform_DestroyWindow = platform.Platform_ShowWindow = [](ImGuiViewport*) {};
+                platform.Platform_SetWindowPos = platform.Platform_SetWindowSize = [](ImGuiViewport*, ImVec2) {};
+                platform.Platform_GetWindowPos = [](ImGuiViewport* viewport) { return viewport->Pos; };
+                platform.Platform_GetWindowSize = [](ImGuiViewport* viewport) { return viewport->Size; };
+                platform.Platform_SetWindowTitle = [](ImGuiViewport*, const char*) {};
+                ImGuiPlatformMonitor monitor;
+                monitor.MainSize = monitor.WorkSize = ImVec2(1920.0f, 1200.0f);
+                platform.Monitors.push_back(monitor);
             }
 
             ~UiFrames()
@@ -116,6 +130,8 @@ namespace Manifold::Tests
                 draw();
                 Layout::Audit::EndFrame();
                 ImGui::Render();
+                if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+                    ImGui::UpdatePlatformWindows();
                 for (ImTextureData* texture : ImGui::GetPlatformIO().Textures)
                 {
                     if (texture->Status == ImTextureStatus_WantCreate)
@@ -2471,6 +2487,42 @@ namespace Manifold::Tests
                     CHECK_MSG(PlayerFields(engine) == "b0", std::string(all ? "Delete All Structures" : "Delete the Structure") + (menu ? " in the menu" : " in the toolbar") +
                         ", asked for one table, deleted the structure of the table opened meanwhile: " + PlayerFields(engine));
                 }
+            }
+        }
+
+        // The menu lists every structure: with many of them it does not fit into the window and gets one of its own, which is gone when the question comes.
+        void DeleteStructuresAsksInItsWindow()
+        {
+            for (const bool menu : { false, true })
+            {
+                Settings settings;
+                Engine engine(settings);
+                for (int i = 0; i < 80; ++i)
+                    engine.Structures().Add("Structure" + std::to_string(i));
+                UiFrames frames(true);
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                workspace.OpenStructure(0, "Structure0");
+                frames.Frames(workspace, 5);
+                AskToDeleteStructures(frames, workspace, true, menu);
+                frames.Frames(workspace, 5);
+                const ImGuiWindow* question = nullptr;
+                const ImGuiWindow* dissect = nullptr;
+                for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (window->Active && std::string(window->Name).find("Confirm##workspace") != std::string::npos)
+                        question = window;
+                    if (window->Active && !window->ParentWindow && std::string(window->Name).find("Structure Dissect") != std::string::npos)
+                        dissect = window;
+                }
+                CHECK(question && dissect && dissect->Viewport != ImGui::GetMainViewport());
+                if (!question || !dissect)
+                    continue;
+                const std::string from = menu ? "Delete All Structures in a long menu: " : "Delete All Structures in the toolbar: ";
+                const ImRect shown = [&] { ImRect part = question->Rect(); part.ClipWith(question->Viewport->GetMainRect()); return part; }();
+                CHECK_MSG(shown.GetWidth() >= question->Size.x && shown.GetHeight() >= question->Size.y, from + "of the question, " + std::to_string(static_cast<int>(question->Size.x)) + " x " +
+                    std::to_string(static_cast<int>(question->Size.y)) + ", " + std::to_string(static_cast<int>(shown.GetWidth())) + " x " + std::to_string(static_cast<int>(shown.GetHeight())) + " can be seen");
+                CHECK_MSG(question->Viewport == dissect->Viewport, from + "the question is not in the window that asks it");
             }
         }
 
@@ -5298,6 +5350,7 @@ namespace Manifold::Tests
             DissectDeletesTheSelectedFields();
             DissectUndoAfterTableReplaced();
             DeleteStructuresAfterDrop();
+            DeleteStructuresAsksInItsWindow();
             DissectFillsAfterASave();
             DissectLookupAfterTableReplaced();
             DissectChangesTheTable();
