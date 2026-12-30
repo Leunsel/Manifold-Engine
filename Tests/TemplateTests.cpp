@@ -2,6 +2,7 @@
 
 #include "App/Engine.h"
 #include "App/Settings.h"
+#include "Asm/Assembler.h"
 #include "Asm/AutoAssembler.h"
 #include "Disasm/Disassembler.h"
 #include "Core/Text.h"
@@ -689,6 +690,120 @@ namespace Manifold::Tests
             }
             engine.CloseProcess();
         }
+        // A PDB names functions like a label of the script (exit), or two functions alike. The code of a template means the function that is
+        // called there; a name of a class stays when the assembler reads it as one word, and the comment about the place keeps every name.
+        void CallsOfNamedFunctions(Engine& engine)
+        {
+            static std::uint8_t code[64] = {};
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            const auto module = engine.Process()->ModuleAt(reinterpret_cast<std::uint64_t>(code));
+            CHECK(module.has_value());
+            if (!module)
+                return;
+            const std::uint64_t start = module->Base + 0x1100;
+            const char* const names[] = { "exit", "Twice", "Player::Hit", "Player:Hit" };
+            engine.Symbols().SetSymbolProvider(
+                [&](std::string_view name) -> std::optional<std::uint64_t>
+                {
+                    for (std::uint64_t i = 0; i < std::size(names); ++i)
+                    {
+                        if (name == names[i])
+                            return start + (i == 1 ? 0x900 : i * 0x100);
+                    }
+                    return std::nullopt;
+                },
+                [&](std::uint64_t address) -> std::optional<std::string>
+                {
+                    const std::uint64_t index = (address - start) / 0x100;
+                    return address >= start && address % 0x100 == start % 0x100 && index < std::size(names) ? std::optional<std::string>(names[index]) : std::nullopt;
+                });
+            for (std::uint64_t i = 0; i < std::size(names); ++i)
+            {
+                const std::int32_t distance = static_cast<std::int32_t>(start + i * 0x100 - (reinterpret_cast<std::uint64_t>(code) + 5));
+                code[0] = 0xE8;
+                std::memcpy(code + 1, &distance, sizeof(distance));
+                std::memset(code + 5, 0x90, sizeof(code) - 5);
+                GenerationRequest request;
+                request.Address = reinterpret_cast<std::uint64_t>(code);
+                request.Ask.Ask = [](const std::string&, const std::string&, const std::string& value) -> std::optional<std::string> { return value; };
+                Library library;
+                library.Load(engine.Lua().State());
+                const GenerationResult result = Run(engine, library, "manifold.builtin.aob-injection", request);
+                CHECK_MSG(result.Ok(), Describe(result.Failure, names[i]));
+                if (!result.Text)
+                    continue;
+                const std::string wanted = i != 2 ? "\"" + module->Name + "\"+" + Hex(start + i * 0x100 - module->Base) : names[i];
+                const std::size_t at = result.Text->find("\ncode:\n");
+                const std::string line = Trim(result.Text->substr(at + 7, result.Text->find('\n', at + 7) - at - 7));
+                CHECK_MSG(line == "call " + wanted, "the code of a template has \"" + line + "\" for a call of " + wanted + ", which is named " + names[i]);
+                Asm::AssembleOptions options;
+                options.Address = request.Address;
+                options.Resolve = [&](std::string_view name) -> Asm::SymbolValue
+                    {
+                        const auto value = engine.Symbols().Resolve(name);
+                        return value ? Asm::SymbolValue{ Asm::SymbolState::Known, *value } : Asm::SymbolValue{};
+                    };
+                const Asm::AssembleResult again = Asm::Assemble(line, options);
+                CHECK_MSG(again.Ok && std::equal(again.Bytes.begin(), again.Bytes.end(), code, code + 5), "\"" + line + "\" of a template, assembled again, is not the call it was made from: " + again.Message);
+                CHECK_MSG(result.Text->find(std::string("- call ") + names[i]) != std::string::npos, std::string("the comment about the place does not name ") + names[i]);
+            }
+            engine.Symbols().SetSymbolProvider({}, {});
+            engine.CloseProcess();
+        }
+
+        // A script is used on the next start of the game too, when what lies outside every module is somewhere else. A call of it stays a name
+        // where it has one, also with an offset.
+        void CallsOutsideTheModules(Engine& engine)
+        {
+            static std::uint8_t code[64] = {};
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            const auto module = engine.Process()->ModuleAt(reinterpret_cast<std::uint64_t>(code));
+            CHECK(module.has_value());
+            if (!module)
+                return;
+            std::uint64_t page = 0;
+            for (std::uint64_t at = module->Base + module->Size + 0x100000; !page && at < module->Base + 0x40000000; at += 0x10000)
+                page = reinterpret_cast<std::uint64_t>(::VirtualAlloc(reinterpret_cast<void*>(at & ~std::uint64_t(0xFFFF)), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+            CHECK(page != 0);
+            Library library;
+            library.Load(engine.Lua().State());
+            for (const auto& [name, offset] : { std::pair<std::string, std::uint64_t>("my_hook", 0), { "my-hook", 0 }, { "Game.Player:Hit", 0 }, { "Game.Player:Hit", 5 }, { "Game.List`1:Add", 0 } })
+            {
+                std::uint64_t now = page + 0x100;
+                const bool registered = name.starts_with("my");
+                if (registered)
+                    CHECK(engine.Symbols().Register(name, now, "test", true).Ok());
+                else
+                    engine.Symbols().SetSymbolProvider([&](std::string_view asked) { return asked == name ? std::optional(now) : std::nullopt; },
+                        [&](std::uint64_t address) { return address == now + offset ? std::optional(offset ? name + "+" + Hex(offset) : name) : std::nullopt; });
+                const std::int32_t distance = static_cast<std::int32_t>(now + offset - (reinterpret_cast<std::uint64_t>(code) + 5));
+                std::memset(code, 0x90, sizeof(code));
+                code[0] = 0xE8;
+                std::memcpy(code + 1, &distance, sizeof(distance));
+                GenerationRequest request;
+                request.Address = reinterpret_cast<std::uint64_t>(code);
+                request.Ask.Ask = [](const std::string&, const std::string&, const std::string& value) -> std::optional<std::string> { return value; };
+                const GenerationResult result = Run(engine, library, "manifold.builtin.code-injection", request);
+                CHECK_MSG(result.Ok(), Describe(result.Failure, name));
+                now = page + 0x200;   // the next start
+                if (registered)
+                    CHECK(engine.Symbols().Register(name, now, "test", true).Ok());
+                const std::string script = result.Text.value_or("");
+                Asm::AaMemory memory;
+                const Asm::AaResult on = engine.AutoAssemble(script, Asm::AaSection::Whole, memory, false, "test");
+                const std::uint64_t called = on.Ok() && !memory.Allocations.empty() ? engine.Disassembler().Read(*engine.Process(), memory.Allocations.front().Address).Target.value_or(0) : 0;
+                const std::size_t at = script.find("  call ");
+                CHECK_MSG(called == now + offset, "a script with \"" + (at == std::string::npos ? "" : script.substr(at + 2, script.find('\n', at) - at - 2)) + "\" for a call of " + name + " calls " + Hex(called)
+                    + " on the next start, where that is at " + Hex(now + offset) + (on.Ok() ? "" : ": " + on.Error.Text));
+                for (const Asm::AaAllocation& allocation : memory.Allocations)
+                    engine.Process()->Free(allocation.Block);
+                engine.Symbols().Unregister(name);
+                engine.Symbols().SetSymbolProvider({}, {});
+            }
+            ::VirtualFree(reinterpret_cast<void*>(page), 0, MEM_RELEASE);
+            engine.CloseProcess();
+        }
+
         void Folder(Engine& engine)
         {
             wchar_t value[MAX_PATH] = L"";
@@ -753,6 +868,8 @@ namespace Manifold::Tests
         Manager(engine, root);
         BuiltIns(engine);
         Live(engine);
+        CallsOfNamedFunctions(engine);
+        CallsOutsideTheModules(engine);
         Folder(engine);
         std::filesystem::remove_all(root, ignored);
         return Totals().Failures - before;

@@ -177,8 +177,9 @@ namespace Manifold::Disasm
 
         bool Is64Bit() const { return m_is64Bit; }
 
-        Instruction Decode(std::uint64_t address, const std::uint8_t* bytes, std::size_t available, const Target::Symbols* symbols = nullptr) const;
-        Instruction Read(const Target::Process& process, std::uint64_t address, const Target::Symbols* symbols = nullptr) const;
+        Instruction Decode(std::uint64_t address, const std::uint8_t* bytes, std::size_t available, const Target::Symbols* symbols = nullptr, bool readBack = false) const;
+        // readBack: the text is assembled again, so it names only what leads back to the same address (Symbols::DescribeReadBack).
+        Instruction Read(const Target::Process& process, std::uint64_t address, const Target::Symbols* symbols = nullptr, bool readBack = false) const;
         // One line as Cheat Engine's Lua disassemble() writes it, for scripts that parse it:
         // "ADDRESS - BYTES - opcode parameters", no symbols, addresses with at least 8 digits,
         // bytes grouped by instruction part, immediates as wide as encoded.
@@ -207,7 +208,7 @@ namespace Manifold::Disasm
 
     private:
         std::size_t Window(const std::vector<bool>& readable, std::size_t offset, std::uint64_t at, const CodeHints* hints) const;
-        Instruction DecodeWindow(std::uint64_t address, const std::uint8_t* bytes, std::size_t available, std::size_t raw, const Target::Symbols* symbols) const;
+        Instruction DecodeWindow(std::uint64_t address, const std::uint8_t* bytes, std::size_t available, std::size_t raw, const Target::Symbols* symbols, bool readBack = false) const;
         std::size_t StepLength(const std::uint8_t* bytes, std::size_t window, std::size_t raw) const;
 
         struct State;

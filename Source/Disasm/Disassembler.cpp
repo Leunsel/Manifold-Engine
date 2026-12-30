@@ -301,12 +301,12 @@ namespace Manifold::Disasm
         delete m_state;
     }
 
-    Instruction Disassembler::Decode(std::uint64_t address, const std::uint8_t* bytes, std::size_t available, const Target::Symbols* symbols) const
+    Instruction Disassembler::Decode(std::uint64_t address, const std::uint8_t* bytes, std::size_t available, const Target::Symbols* symbols, bool readBack) const
     {
-        return DecodeWindow(address, bytes, available, available, symbols);
+        return DecodeWindow(address, bytes, available, available, symbols, readBack);
     }
 
-    Instruction Disassembler::DecodeWindow(std::uint64_t address, const std::uint8_t* bytes, std::size_t available, std::size_t raw, const Target::Symbols* symbols) const
+    Instruction Disassembler::DecodeWindow(std::uint64_t address, const std::uint8_t* bytes, std::size_t available, std::size_t raw, const Target::Symbols* symbols, bool readBack) const
     {
         Instruction result;
         result.Address = address;
@@ -429,9 +429,9 @@ namespace Manifold::Disasm
                 {
                     const std::string written = Hex(value);
                     // ∑ Not the name of a PDB or a managed program: several places can share it, or it is not read back. The bare number always was.
-                    std::string name = loaded ? symbols->RegisteredName(value).value_or(symbols->ModuleOffset(value)) : symbols->DescribeForAssembly(value);
+                    std::string name = readBack ? symbols->DescribeReadBack(value) : loaded ? symbols->RegisteredName(value).value_or(symbols->ModuleOffset(value)) : symbols->DescribeForAssembly(value);
                     // Nothing but the + and the two quotes: the module's name is one word and needs none.
-                    if (loaded && std::ranges::count_if(name, [](char c) { return !Target::Symbols::IsNameChar(c); }) == 3)
+                    if ((loaded || readBack) && std::ranges::count_if(name, [](char c) { return !Target::Symbols::IsNameChar(c); }) == 3 && name == symbols->ModuleOffset(value))
                         name = ReplaceAll(name, "\"", "");
                     if (name == written)
                         return;
@@ -481,7 +481,7 @@ namespace Manifold::Disasm
         return result;
     }
 
-    Instruction Disassembler::Read(const Target::Process& process, std::uint64_t address, const Target::Symbols* symbols) const
+    Instruction Disassembler::Read(const Target::Process& process, std::uint64_t address, const Target::Symbols* symbols, bool readBack) const
     {
         std::uint8_t bytes[16]{};
         const std::size_t got = process.Read(address, bytes, sizeof(bytes));
@@ -494,7 +494,7 @@ namespace Manifold::Disasm
             unreadable.Mnemonic = "??";
             return unreadable;
         }
-        return Decode(address, bytes, got, symbols);
+        return Decode(address, bytes, got, symbols, readBack);
     }
 
     std::vector<Instruction> Disassembler::ReadMany(const Target::Process& process, std::uint64_t address, int count, const Target::Symbols* symbols,

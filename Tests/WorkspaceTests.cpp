@@ -2764,6 +2764,116 @@ namespace Manifold::Tests
             CHECK_MSG(PlayerFields(engine) == "b0" && !engine.Table().Dirty(), "Rename, opened for one table, renamed the structure of the table opened meanwhile: " + PlayerFields(engine));
         }
 
+        // What the Assemble box starts with after a double click on a line in the middle of the listing.
+        std::string DoubleClickedLine(UiFrames& frames, Workspace& workspace, const ImGuiWindow& area)
+        {
+            ImGuiIO& io = ImGui::GetIO();
+            io.AddMousePosEvent(area.Rect().Max.x - 60.0f, area.Rect().GetCenter().y);   // the comment column: on a call itself a double click follows it
+            frames.Frames(workspace, 2);
+            for (const bool down : { true, false, true, false })
+            {
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                frames.Frames(workspace, 1);
+            }
+            frames.Frames(workspace, 2);
+            std::string text;
+            frames.Frame([&] {
+                ImGui::LogToBuffer();
+                workspace.Draw();
+                text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                ImGui::LogFinish();
+            });
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            for (const char* start : { "{ call ", "{ mov ", "{ int3" })
+            {
+                if (const std::size_t at = text.find(start); at != std::string::npos)
+                    return text.substr(at + 2, text.find(" }", at) - at - 2);
+            }
+            return "";
+        }
+
+        // The Assemble box, opened with a double click, starts with a text that means what is there: the name in the listing can be that of
+        // two functions.
+        void AssembleBoxMeansTheSame()
+        {
+            static std::uint8_t code[0x400] = {};
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            const auto module = engine.Process()->ModuleAt(reinterpret_cast<std::uint64_t>(code));
+            CHECK(module.has_value());
+            if (!module)
+                return;
+            const std::uint64_t called = module->Base + 0x1100;
+            for (std::size_t i = 0; i + 5 <= sizeof(code); i += 5)
+            {
+                const std::int32_t distance = static_cast<std::int32_t>(called - (reinterpret_cast<std::uint64_t>(code) + i + 5));
+                code[i] = 0xE8;
+                std::memcpy(code + i + 1, &distance, sizeof(distance));
+            }
+            engine.Symbols().SetSymbolProvider([&](std::string_view name) { return name == "Twice" ? std::optional(called + 0x500) : std::nullopt; },
+                [&](std::uint64_t address) { return address == called ? std::optional<std::string>("Twice") : std::nullopt; });
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenMemoryViewer(reinterpret_cast<std::uint64_t>(code), false);
+            frames.Frames(workspace, 5);
+            const ImGuiWindow* area = ImGui::FindWindowByName(InnerWindow("##codearea").c_str());
+            CHECK(area != nullptr);
+            if (!area)
+                return;
+            const std::string box = DoubleClickedLine(frames, workspace, *area);
+            const std::string wanted = "call \"" + module->Name + "\"+" + Hex(called - module->Base);
+            CHECK_MSG(box == wanted, "the Assemble box starts with \"" + box + "\" for " + wanted);
+        }
+
+        // It starts with the instruction of the listing also where a breakpoint has put its int3.
+        void AssembleBoxOnABreakpoint(const std::filesystem::path& targetPath)
+        {
+            std::wstring command = L"\"" + targetPath.wstring() + L"\"";
+            STARTUPINFOW startup{ sizeof(startup) };
+            PROCESS_INFORMATION target{};
+            if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &target))
+            {
+                Skip("the test target could not be started");
+                return;
+            }
+            {
+                Settings settings;
+                Engine engine(settings);
+                bool opened = false;
+                for (int attempt = 0; attempt < 40 && !opened; ++attempt)
+                {
+                    ::Sleep(100);
+                    opened = engine.OpenProcess(MakeProcessId(target.dwProcessId)).Ok();
+                }
+                std::vector<std::uint8_t> code;
+                for (int i = 0; i < 200; ++i)
+                    code.insert(code.end(), { 0xB8, 0x78, 0x56, 0x34, 0x12 });
+                void* const at = ::VirtualAllocEx(target.hProcess, nullptr, code.size(), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                CHECK_MSG(opened && at && ::WriteProcessMemory(target.hProcess, at, code.data(), code.size(), nullptr) && engine.EnsureDebugger().Ok(), "the debugger did not attach to the test target");
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                workspace.OpenMemoryViewer(reinterpret_cast<std::uint64_t>(at), false);
+                frames.Frames(workspace, 5);
+                const ImGuiWindow* area = ImGui::FindWindowByName(InnerWindow("##codearea").c_str());
+                CHECK(area != nullptr);
+                if (opened && area)
+                {
+                    for (int i = 0; i < 100; ++i)
+                        CHECK(engine.Debugger().SetBreakpoint(reinterpret_cast<std::uint64_t>(at) + i * 5, Debug::BreakpointType::Execute, 1, false).Ok());
+                    const std::string box = DoubleClickedLine(frames, workspace, *area);
+                    CHECK_MSG(box == "mov eax,12345678", "the Assemble box starts with \"" + box + "\" on a line with a breakpoint");
+                }
+                engine.Debugger().Detach();
+            }
+            ::TerminateProcess(target.hProcess, 0);
+            ::WaitForSingleObject(target.hProcess, 3000);
+            ::CloseHandle(target.hThread);
+            ::CloseHandle(target.hProcess);
+        }
+
         // The hex view with cells of several bytes marks the cell that holds the selected byte, and Enter edits that cell.
         void HexViewEditsTheMarkedCell()
         {
@@ -5422,6 +5532,8 @@ namespace Manifold::Tests
             DissectNextOfAClass();
             DissectOpensAPointerToItsOwnStructure();
             DissectRenameAfterDrop();
+            AssembleBoxMeansTheSame();
+            AssembleBoxOnABreakpoint(target);
             HexViewEditsTheMarkedCell();
             HexViewCommandsOfTheMarkedCell();
             HexViewEditWithoutASelection();

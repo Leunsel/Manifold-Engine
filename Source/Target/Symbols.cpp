@@ -1053,6 +1053,28 @@ namespace Manifold::Target
         return StemOf(*module) + "." + found->Name + offset;
     }
 
+    std::string Symbols::DescribeReadBack(std::uint64_t address) const
+    {
+        const auto leadsBack = [&](std::string_view name)
+            {
+                const std::size_t plus = name.rfind('+');
+                const auto start = Resolve(name.substr(0, plus));
+                const auto offset = plus == std::string_view::npos ? std::optional<std::uint64_t>(0) : ParseHex(name.substr(plus + 1));
+                return start && offset && *start + *offset == address;
+            };
+        // ∑ A name of a PDB with no class or module in it, such as exit, can be a label of the script as well.
+        const std::string name = DescribeForAssembly(address);
+        const bool known = (name.find_first_of(".:!") != std::string::npos || RegisteredName(address)) && leadsBack(name);
+        // ∑ The assembler reads neither a name with a < or a space as one word nor a managed one, with its single colon.
+        const std::size_t end = std::min(name.size(), name.rfind('+'));
+        if (known && std::ranges::all_of(name.substr(0, end), IsNameChar) && ReplaceAll(name, "::", "").find(':') == std::string::npos)
+            return name;
+        if (const std::string place = ModuleOffset(address); leadsBack(place))
+            return place;
+        // ∑ Outside every module the address is another one on the next start; in quotes any name is read as one.
+        return known ? "\"" + name.substr(0, end) + "\"" + name.substr(end) : Hex(address);
+    }
+
     Evaluation Symbols::Evaluate(std::string_view expression, const ExtraResolver& extra) const
     {
         Parser parser(TrimView(expression), *this, extra, m_process);

@@ -1209,7 +1209,7 @@ namespace Manifold::UI
                 {
                     m_assembleOpen = true;
                     m_assembleAddress = line.Address;
-                    m_assembleText = line.Valid ? line.Text() : "";
+                    m_assembleText = line.Valid ? disassembler.Decode(line.Address, line.Bytes.data(), line.Length, showSymbols ? &m_engine.Symbols() : nullptr, true).Text() : "";
                     m_assembleError.clear();
                 }
             }

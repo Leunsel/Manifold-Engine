@@ -2,6 +2,7 @@
 
 #include "App/Engine.h"
 #include "App/Settings.h"
+#include "Asm/Assembler.h"
 #include "Core/Text.h"
 #include "Lua/InputBox.h"
 #include "Lua/LuaEngine.h"
@@ -1504,8 +1505,55 @@ namespace Manifold::Tests
         }
     }
 
+    // The text that is assembled again (the Assemble box, a template) for code that names a managed method: the assembler reads it and means
+    // the same address.
+    void CheckManagedReadBack(const std::filesystem::path& targetPath)
+    {
+        Il2CppTarget target;
+        CHECK(target.Start(targetPath));
+        Settings settings;
+        Engine engine(settings);
+        CHECK(engine.OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok() && engine.Managed().Ensure().Ok());
+        const std::uint64_t take = engine.Evaluate("Player:TakeDamage").value_or(0);
+        const auto main = engine.Process()->MainModule();
+        CHECK(take && main);
+        if (!take || !main)
+            return;
+        CHECK_EQ(engine.Describe(take), std::string("Game.Player:TakeDamage"));
+        const bool wide = engine.Disassembler().Is64Bit();
+        const std::uint64_t at = main->Base + 0x1000;
+        const auto line = [&](std::vector<std::uint8_t> bytes, bool relative)
+            {
+                const std::uint32_t value = static_cast<std::uint32_t>(relative ? take - (at + bytes.size() + 4) : take);
+                bytes.insert(bytes.end(), reinterpret_cast<const std::uint8_t*>(&value), reinterpret_cast<const std::uint8_t*>(&value) + 4);
+                return bytes;
+            };
+        Asm::AssembleOptions options;
+        options.Is64Bit = wide;
+        options.Address = at;
+        options.DefaultToDword = true;
+        options.Resolve = [&](std::string_view name) -> Asm::SymbolValue
+            {
+                const auto value = engine.Symbols().Resolve(name);
+                return value ? Asm::SymbolValue{ Asm::SymbolState::Known, *value } : Asm::SymbolValue{};
+            };
+        std::vector<std::vector<std::uint8_t>> codes = { line({ 0xE8 }, true), line(wide ? std::vector<std::uint8_t>{ 0x48, 0x8D, 0x0D } : std::vector<std::uint8_t>{ 0x8D, 0x0D }, wide) };
+        if (!wide)
+            codes.push_back(line({ 0xB8 }, false));
+        for (const std::vector<std::uint8_t>& code : codes)
+        {
+            const std::string plain = engine.Disassembler().Decode(at, code.data(), code.size()).Text();
+            const std::string text = engine.Disassembler().Decode(at, code.data(), code.size(), &engine.Symbols(), true).Text();
+            const Asm::AssembleResult again = Asm::Assemble(text, options);
+            const std::string back = again.Ok ? engine.Disassembler().Decode(at, again.Bytes.data(), again.Bytes.size()).Text() : again.Message;
+            CHECK_MSG(back == plain, "\"" + text + "\" for \"" + plain + "\", assembled again: " + back);
+        }
+        engine.CloseProcess();
+    }
+
     void CheckIl2CppTarget(const std::filesystem::path& targetPath)
     {
+        CheckManagedReadBack(targetPath);
         CheckFrameStub();
         CheckIl2CppSceneTarget(targetPath, false);
         CheckIl2CppSceneTarget(targetPath, true);

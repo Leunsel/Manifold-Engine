@@ -1136,6 +1136,92 @@ namespace Manifold::Tests
             CHECK_MSG(lost == 0, std::to_string(lost) + " of " + std::to_string(count) + " lea of a global mean something else when assembled again:" + sample);
         }
 
+        // Overloads, constructors and the functions of a static C runtime share one name in a PDB. Whatever the listing shows, the
+        // text that is assembled again (the Assemble box, an injection template) means the same address.
+        void AssembledAgain(const Disasm::Disassembler& disassembler, const Target::Process& process, const Target::ModuleInfo& module, const Target::Symbols& symbols, const char* label)
+        {
+            Asm::AssembleOptions options;
+            options.Is64Bit = disassembler.Is64Bit();
+            options.Resolve = [&](std::string_view text) -> Asm::SymbolValue
+                {
+                    if (const auto value = symbols.Resolve(text))
+                        return { Asm::SymbolState::Known, *value };
+                    return {};
+                };
+            int named = 0;
+            int kept = 0;
+            int refused = 0;
+            int wrong = 0;
+            std::string sample;
+            for (const Disasm::CodeSpan& span : Disasm::ExecutableSpans(process, { module }))
+            {
+                for (std::uint64_t at = span.Start; at < span.End;)
+                {
+                    const Disasm::Instruction plain = disassembler.Read(process, at);
+                    options.Address = at;
+                    at = plain.Next();
+                    const std::string shown = disassembler.Read(process, plain.Address, &symbols).Text();
+                    if (shown == plain.Text() || !Asm::Assemble(plain.Text(), options).Ok)
+                        continue;
+                    ++named;
+                    const std::string text = disassembler.Read(process, plain.Address, &symbols, true).Text();
+                    kept += text == shown;
+                    const Asm::AssembleResult again = Asm::Assemble(text, options);
+                    const std::string back = again.Ok ? disassembler.Decode(plain.Address, again.Bytes.data(), again.Bytes.size()).Text() : again.Message;
+                    refused += !again.Ok;
+                    wrong += again.Ok && back != plain.Text();
+                    if (back != plain.Text() && refused + wrong <= 3)
+                        sample += "\n    \"" + text + "\" at " + Hex(plain.Address) + " is " + plain.Text() + ", assembled again: " + back;
+                }
+            }
+            std::printf("  %s: %d instructions with a name, %d keep it in the text to assemble\n", label, named, kept);
+            CHECK_MSG(named > 100 && wrong == 0 && refused == 0,
+                std::string(label) + ": " + std::to_string(wrong) + " of " + std::to_string(named) + " instructions with a name mean another address when assembled again, " + std::to_string(refused) + " are refused:" + sample);
+        }
+
+        // The same in a 32-bit program.
+        void PdbOf32BitProgram(Engine& engine)
+        {
+            wchar_t self[MAX_PATH] = L"";
+            ::GetModuleFileNameW(nullptr, self, MAX_PATH);
+            const std::filesystem::path path = std::filesystem::path(self).replace_filename(L"TestTarget32.exe");
+            STARTUPINFOW startup{ sizeof(startup) };
+            PROCESS_INFORMATION child{};
+            std::wstring command = L"\"" + path.wstring() + L"\" --crash";
+            if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child))
+            {
+                Skip("the test target " + path.string() + " could not be started");
+                return;
+            }
+            std::optional<Target::ModuleInfo> module;
+            for (int i = 0; i < 200 && !module; ++i)
+            {
+                ::Sleep(20);
+                if (engine.OpenProcess(MakeProcessId(child.dwProcessId)).Ok())
+                {
+                    engine.Process()->RefreshModules();
+                    if (engine.Process()->FindModule("kernel32.dll"))
+                        module = engine.Process()->FindModule(path.filename().string());
+                }
+            }
+            CHECK(module.has_value());
+            if (module)
+            {
+                Target::PdbSymbols pdb;
+                CHECK(pdb.Begin(engine.Process()->Handle(), { *module }, false) && pdb.WaitUntilLoaded(60000) && pdb.Resolve("main").has_value());
+                Target::Symbols symbols;
+                symbols.Attach(engine.Process());
+                symbols.SetSymbolProvider([&](std::string_view name) { return pdb.Resolve(name); }, [&](std::uint64_t address) { return pdb.Describe(address); });
+                AssembledAgain(engine.Disassembler(), *engine.Process(), *module, symbols, "32-bit with a PDB");
+                pdb.End();
+            }
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            ::TerminateProcess(child.hProcess, 0);
+            ::WaitForSingleObject(child.hProcess, 3000);
+            ::CloseHandle(child.hThread);
+            ::CloseHandle(child.hProcess);
+        }
+
         // A program with its PDB beside it, whose path in the program is only a file name.
         void PdbBesideProgram(Engine& engine)
         {
@@ -1156,6 +1242,7 @@ namespace Manifold::Tests
             symbols.Attach(process);
             symbols.SetSymbolProvider([&](std::string_view name) { return pdb.Resolve(name); }, [&](std::uint64_t address) { return pdb.Describe(address); });
             LoadedAddresses(engine, *module, symbols);
+            AssembledAgain(engine.Disassembler(), *process, *module, symbols, "64-bit with a PDB");
             pdb.End();
             ::FreeLibrary(mapped);
             process->RefreshModules();
@@ -1192,6 +1279,21 @@ namespace Manifold::Tests
                         return at & 0x10 ? std::optional<std::string>("Player:Hit") : at & 0x20 ? std::optional<std::string>("Twice") : std::nullopt;
                     });
                 LoadedAddresses(engine, *module, symbols);
+                AssembledAgain(engine.Disassembler(), *engine.Process(), *module, symbols, "a dash and a space");
+                // a second module of the same name, from another folder: its name means the first one
+                const std::filesystem::path folder = path.parent_path() / stem;
+                std::filesystem::create_directory(folder, ignored);
+                std::filesystem::copy_file(path, folder / path.filename(), ignored);
+                const HMODULE twin = ::LoadLibraryExW((folder / path.filename()).c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+                engine.Process()->RefreshModules();
+                const auto second = engine.Process()->ModuleAt(reinterpret_cast<std::uint64_t>(twin));
+                CHECK(twin && twin != mapped && second);
+                if (second)
+                    AssembledAgain(engine.Disassembler(), *engine.Process(), *second, symbols, "two modules of one name");
+                if (twin)
+                    ::FreeLibrary(twin);
+                std::filesystem::remove(folder / path.filename(), ignored);
+                std::filesystem::remove(folder, ignored);
             }
             if (mapped)
                 ::FreeLibrary(mapped);
@@ -1287,6 +1389,7 @@ namespace Manifold::Tests
         InstructionHelp();
         PdbBesideProgram(engine);
         DashedModule(engine);
+        PdbOf32BitProgram(engine);
         NumbersStayNumbers(engine);
         WrappedBranch();
         engine.CloseProcess();

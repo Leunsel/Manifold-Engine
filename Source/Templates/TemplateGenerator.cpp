@@ -373,7 +373,7 @@ return setmetatable(env, { __index = index })
 
             Disasm::Instruction Instruction(std::uint64_t address)
             {
-                const Disasm::Instruction instruction = m_engine.Disassembler().Read(Process(), address, &m_engine.Symbols());
+                const Disasm::Instruction instruction = m_engine.Disassembler().Read(Process(), address, &m_engine.Symbols(), true);
                 if (!instruction.Valid || instruction.Length == 0)
                     throw Fail(ErrorCode::TemplateContext, "Unable to disassemble the instruction at " + Hex(address));
                 return instruction;

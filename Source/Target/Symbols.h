@@ -92,6 +92,9 @@ namespace Manifold::Target
         // (a C twin, overloads) gets its export table name, so that text
         // assembled again reaches the same address.
         std::string DescribeForAssembly(std::uint64_t address) const;
+        // For text that is assembled again, in the Assemble box or in a script: a name that was looked up, leads back to the
+        // address and is one word to the assembler, or else the place in the module; outside every module the name in quotes.
+        std::string DescribeReadBack(std::uint64_t address) const;
         std::string ModuleOffset(std::uint64_t address) const;
         std::string AddressText(std::uint64_t address, AddressStyle style) const;
         // The address as a rebased module shows it (see Rebases), or nullopt
