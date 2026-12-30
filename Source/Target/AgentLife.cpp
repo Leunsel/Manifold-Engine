@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <mutex>
 
 #include <windows.h>
 
@@ -16,6 +17,7 @@ namespace Manifold::Target
     {
         std::atomic<std::uint32_t> g_grace{ Life::kDefaultGraceMs };
         std::function<void(std::uint64_t)> g_loadProbe;
+        std::mutex g_counting;
     }
 
     void SetAgentLoadProbe(std::function<void(std::uint64_t)> probe)
@@ -81,6 +83,8 @@ namespace Manifold::Target
             return loaded;
         if (Process::DryRun())
             return Status::Success();
+        // ∑ Two parts load at the same moment, one on a worker: a count lost here is a load the agent never gives back.
+        const std::lock_guard counting(g_counting);
         const std::uint64_t block = process.FindExport(name, "ManifoldLife");
         Life::Block life{};
         if (!block || !process.ReadExact(block, &life, sizeof(life)) || life.Magic != Life::kMagic || life.Version != Life::kVersion)

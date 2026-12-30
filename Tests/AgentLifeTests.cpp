@@ -8,6 +8,7 @@
 #include "Target/AgentLifeProtocol.h"
 #include "Target/Process.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -255,6 +256,39 @@ namespace Manifold::Tests
             CHECK_MSG(target.Alive(), what + ": the game ended when the agent unloaded");
         }
 
+        // Two parts can load the agent at the same moment, one of them on a worker. Every load is counted, or the agent keeps one for good.
+        void CheckLoadsAtOnce(const std::filesystem::path& path, const char* label)
+        {
+            const std::string what = std::string(label) + " loads at once";
+            Child target;
+            if (!Launch(path, L"--crash", target))
+            {
+                Skip("the test target " + path.string() + " could not be started");
+                return;
+            }
+            Result<std::shared_ptr<Target::Process>> opened = Target::Process::Open(MakeProcessId(target.Info.dwProcessId));
+            CHECK_MSG(opened.Ok(), what + ": the test target could not be opened");
+            if (!opened)
+                return;
+            Target::Process& process = **opened;
+            CHECK(WaitFor(5000, [&] { process.RefreshModules(); return process.FindExport("kernel32.dll", "LoadLibraryW") != 0; }));
+            constexpr std::uint32_t kThreads = 4;
+            constexpr std::uint32_t kEach = 50;
+            std::atomic<int> failed = 0;
+            std::vector<std::thread> threads;
+            for (std::uint32_t i = 0; i < kThreads; ++i)
+                threads.emplace_back([&]
+                    {
+                        for (std::uint32_t round = 0; round < kEach; ++round)
+                            failed += !Target::LoadAgent(process).Ok();
+                    });
+            for (std::thread& thread : threads)
+                thread.join();
+            const Look look = LookAt(target.Info.dwProcessId);
+            CHECK_MSG(failed == 0 && look.Life.HostLoads == kThreads * kEach, what + Format(": the agent counts %u of %u loads, %d failed", look.Life.HostLoads, kThreads * kEach, failed.load()));
+            CHECK_MSG(Unloads(target.Info.dwProcessId, static_cast<int>(kGrace) + 3000), what + ": the agent stayed although no part needs it");
+        }
+
         void CheckOtherCopy(const std::filesystem::path& path, const char* label)
         {
             const std::string what = std::string(label) + " agent from another folder";
@@ -383,6 +417,7 @@ namespace Manifold::Tests
             for (const auto& [path, label] : { std::pair{ target, "64-bit" }, std::pair{ target.parent_path() / L"TestTarget32.exe", "32-bit" } })
             {
                 CheckCountedLoad(path, label);
+                CheckLoadsAtOnce(path, label);
                 CheckOtherCopy(path, label);
                 CheckLoadAtStart(path, label);
                 CheckLoadIntoHeld(path, label);
