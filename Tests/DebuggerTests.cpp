@@ -1687,12 +1687,12 @@ namespace Manifold::Tests
         WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t) // pause, jmp to the pause
             {
                 Debug::Debugger& debugger = engine.Debugger();
-                std::string script = "alloc(counting,$1000)\nlabel(again)\nlabel(bad)\nlabel(handler)\nlabel(more)\nlabel(right)\nlabel(other)\nlabel(count)\nlabel(wrong)\ncounting:\n"
+                std::string script = "alloc(counting,$1000)\nalloc(counted,$1000)\nlabel(again)\nlabel(bad)\nlabel(handler)\nlabel(more)\nlabel(right)\nlabel(other)\nlabel(count)\nlabel(wrong)\ncounting:\n"
                     "sub rsp,28\nmov ecx,1\nmov rdx,handler\nmov rax," + Hex(engine.Evaluate("ntdll.RtlAddVectoredExceptionHandler").value_or(0)) + "\ncall rax\nagain:\nxor eax,eax\nbad:\nmov eax,[rax]\npause\njmp again\n"
                     "handler:\nmov rax,[rcx]\ncmp dword ptr [rax],C0000005\njne other\nmov rax,[rcx+8]\nadd qword ptr [rax+F8],2\nmov rdx,count\nmov dword ptr [rdx],0\nmov eax,#1000000\nmore:\n";
                 for (int i = 0; i < 64; ++i)
                     script += "inc dword ptr [rdx]\n";
-                script += "dec eax\njg more\ncmp dword ptr [rdx],#64000000\nje right\nmov rdx,wrong\ninc dword ptr [rdx]\nright:\nmov eax,FFFFFFFF\nret\nother:\nxor eax,eax\nret\ncount:\ndd 0\nwrong:\ndd 0\n";
+                script += "dec eax\njg more\ncmp dword ptr [rdx],#64000000\nje right\nmov rdx,wrong\ninc dword ptr [rdx]\nright:\nmov eax,FFFFFFFF\nret\nother:\nxor eax,eax\nret\ncounted:\ncount:\ndd 0\nwrong:\ndd 0\n"; // on a page without code: beside it an efficiency core takes 1.9 s
                 Asm::AaMemory memory;
                 const Asm::AaResult result = engine.AutoAssemble(script, Asm::AaSection::Whole, memory, false, "counting");
                 CHECK_MSG(result.Ok() && !memory.Allocations.empty(), result.Error.Text + " in line " + std::to_string(result.Line));
