@@ -551,7 +551,7 @@ namespace Manifold::UI
             if (ImGui::MenuItem(ICON_FA_BUG "  Attach Debugger", nullptr, false, !debugger.Attached()))
                 m_workspace.Report(m_engine.EnsureDebugger());
             if (ImGui::MenuItem(ICON_FA_UNLINK "  Detach Debugger", nullptr, false, debugger.Attached()))
-                debugger.Detach();
+                m_workspace.Report(m_engine.DetachDebugger());
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Tools", process))

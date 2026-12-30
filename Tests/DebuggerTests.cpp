@@ -7,6 +7,7 @@
 #include "Core/Text.h"
 #include "Debug/BreakAction.h"
 #include "Debug/Trace.h"
+#include "Lua/LuaEngine.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1714,6 +1715,67 @@ namespace Manifold::Tests
                 CHECK(engine.Process()->ReadExact(at.at("wrong"), &wrong, sizeof(wrong)));
                 CHECK_MSG(wrong == 0, "a handler counted wrong in " + std::to_string(wrong) + " of 5 detaches at its exception");
             });
+    }
+
+    // A script pauses the process, detaches the debugger and lets the process go on, while threads run into a breakpoint or one is stopped at it.
+    void CheckDetachWhilePaused(const std::filesystem::path& targetPath)
+    {
+        for (const bool veh : { false, true })
+        {
+            WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [veh](Engine& engine, std::uint64_t code) // pause, jmp to the pause
+                {
+                    const std::string label = veh ? "in-process: " : "windows: ";
+                    const std::uint64_t count = engine.Process()->Allocate(0x1000, PAGE_READWRITE).ValueOr(0);
+                    const std::size_t pointer = engine.Process()->Is64Bit() ? 8 : 4;
+                    std::vector<std::uint8_t> bytes = { 0x48, 0xB8 }; // mov rax, count
+                    if (pointer == 4)
+                        bytes = { 0xB8 }; // mov eax, count
+                    bytes.insert(bytes.end(), reinterpret_cast<const std::uint8_t*>(&count), reinterpret_cast<const std::uint8_t*>(&count) + pointer);
+                    const std::uint64_t at = code + 0x100 + bytes.size();
+                    bytes.insert(bytes.end(), { 0xFF, 0x00, 0xF3, 0x90, 0xEB, 0xFA }); // inc dword [rax], pause, jmp to the inc
+                    CHECK(count && engine.Process()->Write(code + 0x100, bytes.data(), bytes.size()).Ok());
+                    for (int i = 0; i < 6; ++i)
+                        CHECK(engine.Process()->CreateThread(code + 0x100, 0, false).Ok());
+                    const auto lua = [&](const char* text)
+                        {
+                            std::string result;
+                            const Status status = engine.Lua().RunWithResult(text, "detach", result);
+                            CHECK_MSG(status.Ok(), label + text + ": " + status.Text);
+                        };
+                    const auto runs = [&](int milliseconds)
+                        {
+                            std::uint32_t before = 0;
+                            std::uint32_t after = 0;
+                            const bool read = engine.HasProcess() && engine.Process()->ReadExact(count, &before, sizeof(before));
+                            Wait(engine, milliseconds);
+                            return read && engine.HasProcess() && engine.Process()->ReadExact(count, &after, sizeof(after)) && after != before;
+                        };
+                    // a round under the Windows debugger can go well by chance
+                    for (int round = 1; round <= (veh ? 4 : 12); ++round)
+                    {
+                        const bool stops = round % 4 == 0;
+                        const std::string what = label + "round " + std::to_string(round) + (stops ? ", stopped at a breakpoint" : "") + ": ";
+                        CHECK(engine.EnsureDebugger().Ok());
+                        const std::uint64_t serial = engine.Debugger().Break().Serial;
+                        CHECK(engine.Debugger().SetBreakpoint(at, Debug::BreakpointType::Execute, 1, false, stops ? Debug::BreakAction{} : Action(engine, "1 == 2", {}, true)).Ok());
+                        if (stops)
+                            CHECK(WaitForBreak(engine, serial, 3000));
+                        else
+                            Wait(engine, 60);
+                        const auto from = std::chrono::steady_clock::now();
+                        lua("pause() assert(detachIfPossible())");
+                        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from).count();
+                        CHECK_MSG(took < 3000, what + "the detach of a paused process took " + std::to_string(took) + " ms");
+                        CHECK_MSG(engine.Paused() && !engine.Debugger().Attached() && !runs(60), what + "the process is not paused any more after the detach");
+                        lua("unpause()");
+                        if (!runs(200))
+                        {
+                            CHECK_MSG(false, what + (engine.HasProcess() && engine.Process()->Alive() ? "the target stands still" : "the target ended") + " after pause, detach, resume");
+                            return;
+                        }
+                    }
+                }, {}, veh);
+        }
     }
 
     // A hardware breakpoint where the thread stands already does not stop it before the instruction ran.

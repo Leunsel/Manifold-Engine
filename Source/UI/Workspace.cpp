@@ -1097,23 +1097,29 @@ namespace Manifold::UI
         StartAtTop(m_watches.back()->WindowId());
     }
 
-    void Workspace::UseVehForWatches()
+    Status Workspace::UseVehForWatches()
     {
         Debug::Debugger& debugger = m_engine.Debugger();
         if (debugger.UsingVeh())
-            return;
-        m_engine.Options().UseInProcessDebugger = true;
+            return Status::Success();
         if (debugger.Attached())
-            debugger.Detach();
+        {
+            const Status detached = m_engine.DetachDebugger();
+            if (debugger.Attached())
+                return detached;
+            Report(detached);
+        }
+        m_engine.Options().UseInProcessDebugger = true;
         Status status = m_engine.EnsureDebugger();
         if (!status)
         {
             Report(status);
-            return;
+            return Status::Success();
         }
         for (auto& watch : m_watches)
             if (watch)
                 watch->Rearm();
+        return Status::Success();
     }
 
     void Workspace::AddAddress(std::uint64_t address, Scan::ValueType type, std::string description)

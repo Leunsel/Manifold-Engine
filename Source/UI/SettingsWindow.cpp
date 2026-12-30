@@ -2085,7 +2085,9 @@ namespace Manifold::UI
             if (ToggleSwitch("##veh", &settings.UseInProcessDebugger))
             {
                 if (m_workspace.Core().Debugger().Attached())
-                    m_workspace.Core().Debugger().Detach();
+                    m_workspace.Report(m_workspace.Core().DetachDebugger());
+                if (m_workspace.Core().Debugger().Attached())
+                    settings.UseInProcessDebugger = !settings.UseInProcessDebugger; // it could not detach
                 changed = true;
             }
             list.EndRow();

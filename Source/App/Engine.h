@@ -139,6 +139,8 @@ namespace Manifold
         Debug::Tracer& Tracer() { return m_tracer; }
         bool Tracing() const { return m_tracer.Running(); }
         Status EnsureDebugger();
+        // Fails when the process could not be resumed (nothing is detached then) or not be paused again (it runs then).
+        Status DetachDebugger();
         Status ApplyExceptionBreak();
         ManagedSession& Managed() { return m_managed; }
         const ManagedSession& Managed() const { return m_managed; }

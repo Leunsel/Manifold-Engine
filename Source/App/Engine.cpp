@@ -349,6 +349,17 @@ namespace Manifold
         return attached;
     }
 
+    // ∑ A thread that was paused between its int3 and the event for it is out of the debugger's sight, and the int3 ends the process
+    //   once it runs without a debugger; the in-process agent answers only while the process runs. So it runs while the debugger goes.
+    Status Engine::DetachDebugger()
+    {
+        const bool paused = m_paused;
+        if (Status resumed = paused ? SetPaused(false) : Status::Success(); !resumed)
+            return resumed;
+        m_debugger.Detach();
+        return paused ? SetPaused(true) : Status::Success();
+    }
+
     Status Engine::ApplyExceptionBreak()
     {
         const int mode = std::clamp(m_settings.BreakOnException, 0, 2);

@@ -217,7 +217,7 @@ namespace Manifold::UI
             if (ImGui::MenuItem(ICON_FA_BUG "  Attach", nullptr, false, m_engine.HasProcess() && !debugger.Attached()))
                 m_workspace.Report(m_engine.EnsureDebugger());
             if (ImGui::MenuItem(ICON_FA_UNLINK "  Detach", nullptr, false, debugger.Attached()))
-                debugger.Detach();
+                m_workspace.Report(m_engine.DetachDebugger());
             ImGui::Separator();
             ImGui::TextDisabled("%s, %d of 4 debug registers free", debugger.UsingVeh() ? "In-process debugger" : "Windows debugger", debugger.Attached() ? debugger.FreeHardwareSlots() : 4);
             ImGui::EndMenu();

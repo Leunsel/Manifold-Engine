@@ -1887,11 +1887,11 @@ namespace Manifold::Lua
 
         int DetachIfPossible(lua_State* state)
         {
-            Debug::Debugger& debugger = Owner(state).Debugger();
-            const bool attached = debugger.Attached();
+            Engine& engine = Owner(state);
+            const bool attached = engine.Debugger().Attached();
             if (attached)
-                debugger.Detach();
-            lua_pushboolean(state, attached);
+                engine.Notify(engine.DetachDebugger());
+            lua_pushboolean(state, attached && !engine.Debugger().Attached());
             return 1;
         }
 

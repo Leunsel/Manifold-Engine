@@ -93,7 +93,7 @@ namespace Manifold::UI
             ImGui::Spacing();
             if (mainHidden && onWindows && m_engine.Options().UseInProcessForHiddenThreads)
             {
-                // The user asked Manifold to make the move itself; do it quietly.
+                // The user asked Manifold to make the move itself; do it quietly, and again in the next frame when the debugger could not detach.
                 m_workspace.UseVehForWatches();
             }
             else if (mainHidden && onWindows)
@@ -104,7 +104,7 @@ namespace Manifold::UI
                       "The in-process debugger can follow hidden threads - switch this watch over to catch them.").c_str());
                 ImGui::PopStyleColor();
                 if (ImGui::Button(ICON_FA_EXCHANGE_ALT "  Switch to the In-Process Debugger"))
-                    m_workspace.UseVehForWatches();
+                    m_workspace.Report(m_workspace.UseVehForWatches());
                 ItemTooltip("Re-runs this watch through the in-process (VEH) debugger, which sees threads that hide from the Windows debugger. It attaches from inside the process.");
             }
             else
