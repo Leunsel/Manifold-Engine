@@ -39,6 +39,7 @@ namespace Manifold::Tests
     void CheckTwoWatchesOnAddress(const std::filesystem::path& targetPath);
     void CheckDetachAtFault(const std::filesystem::path& targetPath);
     void CheckDetachKeepsPlace(const std::filesystem::path& targetPath);
+    void CheckDetachBeforeHandler(const std::filesystem::path& targetPath);
     void CheckDetachWhilePaused(const std::filesystem::path& targetPath);
     void CheckDetachWhileScanPauses(const std::filesystem::path& targetPath);
     void CheckStepFromHardware(const std::filesystem::path& targetPath);
@@ -1539,6 +1540,7 @@ namespace Manifold::Tests
         CheckTwoWatchesOnAddress(targetPath);
         CheckDetachAtFault(targetPath);
         CheckDetachKeepsPlace(targetPath);
+        CheckDetachBeforeHandler(targetPath);
         CheckDetachWhilePaused(targetPath);
         CheckDetachWhileScanPauses(targetPath);
         CheckStepFromHardware(targetPath);

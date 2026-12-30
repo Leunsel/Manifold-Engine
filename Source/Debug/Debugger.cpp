@@ -399,6 +399,7 @@ namespace Manifold::Debug
         std::uint32_t Id = 0;
         std::uint64_t Reinsert = 0;
         std::uint64_t FaultStack = 0; // where the stack was when the instruction of a step faulted
+        std::uint64_t FaultAddress = 0;
         std::uint64_t StepInstruction = 0;
         std::uint64_t StepFirst = 0;
         std::uint64_t StepLast = 0;
@@ -1887,8 +1888,11 @@ namespace Manifold::Debug
             reason = DescribeException(m_cause);
             breakpointAddress = 0;
         }
-        if (ContextHolder context(m_is64Bit); (thread.Reinsert || thread.Stepping) && context.Read(thread.Handle, ContextHolder::Scope::Control))
-            thread.FaultStack = std::max(thread.FaultStack, context.Sp());
+        if (ContextHolder context(m_is64Bit); (thread.Reinsert || thread.Stepping) && context.Read(thread.Handle, ContextHolder::Scope::Control) && context.Sp() >= thread.FaultStack)
+        {
+            thread.FaultStack = context.Sp();
+            thread.FaultAddress = context.Ip();
+        }
         return DBG_EXCEPTION_NOT_HANDLED;
     }
 
@@ -2194,7 +2198,8 @@ namespace Manifold::Debug
             //   it. Without breakpoints HandleException takes each as a late one and lets the thread run on.
             m_breakpoints.clear();
             // ∑ In 64 bit a handler of the process that still works on a fault goes on with the flags of the fault, the trap flag of
-            //   the debugger's step among them: that step is yet to come, within one more wait after the handler ended.
+            //   the debugger's step among them: that step is yet to come, within one more wait after the handler ended. A thread that has
+            //   not come to its handler yet still stands at the fault.
             bool late = m_is64Bit;
             const std::uint64_t until = ::GetTickCount64() + kDetachDrainMilliseconds;
             while (!exited && ::GetTickCount64() < until)
@@ -2206,7 +2211,8 @@ namespace Manifold::Debug
                     late = std::any_of(m_threads.begin(), m_threads.end(), [this](const auto& item)
                         {
                             ContextHolder context(m_is64Bit);
-                            return item.second->FaultStack && context.Read(item.second->Handle, ContextHolder::Scope::Control) && context.Sp() < item.second->FaultStack;
+                            return item.second->FaultStack && context.Read(item.second->Handle, ContextHolder::Scope::Control) &&
+                                (context.Sp() < item.second->FaultStack || (context.Sp() == item.second->FaultStack && context.Ip() == item.second->FaultAddress));
                         });
                     continue;
                 }

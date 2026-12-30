@@ -1717,6 +1717,48 @@ namespace Manifold::Tests
             });
     }
 
+    // A detach at an exception in a step also waits for a thread that has not come to its handler yet: here it gets no processor for 100 ms. 64 bit.
+    void CheckDetachBeforeHandler(const std::filesystem::path& targetPath)
+    {
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t) // pause, jmp to the pause
+            {
+                Debug::Debugger& debugger = engine.Debugger();
+                const std::string script = "alloc(faulting,$1000)\nlabel(again)\nlabel(bad)\nlabel(handler)\nlabel(more)\nlabel(right)\nlabel(other)\nlabel(count)\nlabel(wrong)\nfaulting:\n"
+                    "sub rsp,28\nmov ecx,1\nmov rdx,handler\nmov rax," + Hex(engine.Evaluate("ntdll.RtlAddVectoredExceptionHandler").value_or(0)) + "\ncall rax\n"
+                    "again:\nmov ecx,64\nmov rax," + Hex(engine.Evaluate("kernel32.Sleep").value_or(0)) + "\ncall rax\nxor eax,eax\nbad:\nmov eax,[rax]\npause\njmp again\n"
+                    "handler:\nmov rax,[rcx]\ncmp dword ptr [rax],C0000005\njne other\nmov rax,[rcx+8]\nadd qword ptr [rax+F8],2\nmov rdx,count\nmov dword ptr [rdx],0\nmov eax,#100000\nmore:\n"
+                    "inc dword ptr [rdx]\ndec eax\njg more\ncmp dword ptr [rdx],#100000\nje right\nmov rdx,wrong\ninc dword ptr [rdx]\nright:\nmov eax,FFFFFFFF\nret\nother:\nxor eax,eax\nret\ncount:\ndd 0\nwrong:\ndd 0\n";
+                Asm::AaMemory memory;
+                const Asm::AaResult result = engine.AutoAssemble(script, Asm::AaSection::Whole, memory, false, "faulting");
+                CHECK_MSG(result.Ok() && !memory.Allocations.empty(), result.Error.Text + " in line " + std::to_string(result.Line));
+                if (!result.Ok() || memory.Allocations.empty())
+                    return;
+                const std::map<std::string, std::uint64_t> at(result.Labels.begin(), result.Labels.end());
+                CHECK(engine.Process()->CreateThread(memory.Allocations.front().Address, 0, false).Ok());
+                for (int round = 1; round <= 3; ++round)
+                {
+                    CHECK(engine.EnsureDebugger().Ok());
+                    if (!StopAt(engine, at.at("bad")))
+                        return;
+                    debugger.SetExceptionBreak(Debug::ExceptionBreak::Always, 0, 0);
+                    const Debug::BreakInfo exception = Resumed(engine, Debug::ResumeMode::Continue);
+                    const HANDLE thread = ::OpenThread(THREAD_SUSPEND_RESUME, FALSE, exception.ThreadId);
+                    CHECK(exception.Exception.Raised && thread && ::SuspendThread(thread) == 0);
+                    std::thread letGo([thread] { ::Sleep(100); ::ResumeThread(thread); });
+                    debugger.Detach();
+                    letGo.join();
+                    ::CloseHandle(thread);
+                    debugger.SetExceptionBreak(Debug::ExceptionBreak::Never, 0, 0);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                    std::uint32_t wrong = 1;
+                    const bool lives = engine.Process()->Alive() && engine.Process()->ReadExact(at.at("wrong"), &wrong, sizeof(wrong));
+                    CHECK_MSG(lives && wrong == 0, "round " + std::to_string(round) + ": " + (lives ? "the handler counted wrong" : "the target ended") + " after a detach before the thread came to its handler");
+                    if (!lives)
+                        return;
+                }
+            });
+    }
+
     // A script pauses the process, detaches the debugger and lets the process go on, while threads run into a breakpoint or one is stopped at it.
     void CheckDetachWhilePaused(const std::filesystem::path& targetPath)
     {
