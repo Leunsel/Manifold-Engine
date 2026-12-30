@@ -1003,8 +1003,36 @@ namespace Manifold::Tests
             }
         }
 
+        // The Auto Assembler's own command for a method reads the class first: that asks a held game nothing either.
+        void CheckFindMethodInAHeldGame(const std::filesystem::path& targetPath)
+        {
+            for (const auto& [mode, method] : { std::pair(L"--mono-api", "Game:Hero:TakeDamage"), std::pair(L"--il2cpp", "Game:Player:TakeDamage") })
+            {
+                const std::string label = targetPath.filename().string() + " " + WideToUtf8(mode) + ": ";
+                const std::string script = "FINDMONOMETHOD(mm," + std::string(method) + ")\n";
+                AgentTarget target;
+                CHECK(target.Start(targetPath, mode));
+                Settings settings;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok() && engine.Managed().Ensure().Ok() && engine.EnsureDebugger().Ok() && engine.Debugger().BreakNow().Ok());
+                for (int i = 0; i < 300 && !engine.Debugger().Broken(); ++i)
+                    ::Sleep(10);
+                CHECK_MSG(engine.Debugger().Broken(), label + "the debugger does not hold the game");
+                const auto start = std::chrono::steady_clock::now();
+                engine.AutoAssemble(script, false);
+                const long long took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+                CHECK_MSG(took < 1000, label + "FINDMONOMETHOD took " + std::to_string(took) + " ms while the debugger holds the game");
+                engine.Debugger().Detach();
+                ::Sleep(100);
+                const Asm::AaResult after = engine.AutoAssemble(script, false);
+                CHECK_MSG(after.Ok(), label + "FINDMONOMETHOD after the game runs again: " + after.Error.Text);
+                engine.CloseProcess();
+            }
+        }
+
         void CheckAgentTarget(const std::filesystem::path& targetPath)
         {
+            CheckFindMethodInAHeldGame(targetPath);
             CheckNamesOfAHeldGame(targetPath);
             CheckMonoApi(targetPath);
             CheckLateClassRead(targetPath);

@@ -98,6 +98,7 @@ namespace Manifold::UI
         std::vector<Target::MonoField> m_statics;
         std::string m_parent;
         bool m_generic = false;
+        bool m_unread = false;   // picked while the game was held, before its members were read
         std::string m_pendingClass;
         std::map<std::size_t, std::uint64_t> m_resolved;
         float m_listWidth = 0.0f;

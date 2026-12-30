@@ -148,6 +148,7 @@ namespace Manifold::UI
         m_statics.clear();
         m_parent.clear();
         m_generic = false;
+        m_unread = false;
         m_resolved.clear();
         if (index < 0 || index >= static_cast<int>(m_classes.size()))
             return;
@@ -162,6 +163,7 @@ namespace Manifold::UI
             m_statics = details->Statics;
             m_parent = details->Parent;
             m_generic = details->Generic;
+            m_unread = !details->MembersLoaded && m_engine.Mono().Held();
         }
     }
 
@@ -262,6 +264,9 @@ namespace Manifold::UI
                 SelectClass(found == m_classes.end() ? -1 : static_cast<int>(found - m_classes.begin()));
             }
         }
+        // ∑ Between a step and its stop the game is not held, but what is asked then meets the stop and waits for its time limit.
+        if (m_unread && !m_engine.Debugger().Stepping() && !mono.Held())
+            SelectClass(m_selected);
         if (!m_pendingClass.empty())
         {
             // "Player", "Game.Player" or "Assembly-CSharp:Game.Player"; the
