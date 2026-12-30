@@ -6,6 +6,7 @@
 #include "Core/Text.h"
 #include "Target/AgentLife.h"
 #include "Target/AgentLifeProtocol.h"
+#include "Target/CrashProtocol.h"
 #include "Target/Process.h"
 
 #include <atomic>
@@ -289,6 +290,41 @@ namespace Manifold::Tests
             CHECK_MSG(Unloads(target.Info.dwProcessId, static_cast<int>(kGrace) + 3000), what + ": the agent stayed although no part needs it");
         }
 
+        // A call into the agent can wait in a game that stands still, at a debugger's stop or paused, for longer than the grace time. The
+        // agent is still there when the game goes on and the call starts.
+        void CheckCallAfterAStop(const std::filesystem::path& path, const char* label)
+        {
+            const std::string what = std::string(label) + " call after a stop";
+            Child target;
+            if (!Launch(path, L"--crash", target))
+            {
+                Skip("the test target " + path.string() + " could not be started");
+                return;
+            }
+            Result<std::shared_ptr<Target::Process>> opened = Target::Process::Open(MakeProcessId(target.Info.dwProcessId));
+            CHECK_MSG(opened.Ok(), what + ": the test target could not be opened");
+            if (!opened)
+                return;
+            Target::Process& process = **opened;
+            CHECK(WaitFor(5000, [&] { process.RefreshModules(); return process.FindExport("kernel32.dll", "LoadLibraryW") != 0; }));
+            Target::SetAgentGrace(1000);
+            CHECK(Target::LoadAgent(process).Ok());
+            const std::uint64_t call = process.FindExport(Target::AgentFileName(process.Is64Bit()), "ManifoldCrashCall");
+            const HANDLE thread = ::CreateRemoteThread(process.Handle(), nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(call), reinterpret_cast<LPVOID>(static_cast<std::uintptr_t>(Target::Crash::CallStop)),
+                CREATE_SUSPENDED, nullptr);
+            CHECK(call && thread && process.Suspend());
+            ::Sleep(2500);
+            CHECK(process.Resume());
+            WaitFor(600, [&] { return !LookAt(target.Info.dwProcessId).Loaded; });   // the other threads of the game run first
+            ::ResumeThread(thread);
+            ::WaitForSingleObject(thread, 2000);
+            ::CloseHandle(thread);
+            ::Sleep(100);
+            CHECK_MSG(target.Alive(), what + ": the game ended, the agent left before the call had run");
+            CHECK_MSG(Unloads(target.Info.dwProcessId, 4000), what + ": the agent stayed although no part needs it");
+            Target::SetAgentGrace(kGrace);
+        }
+
         void CheckOtherCopy(const std::filesystem::path& path, const char* label)
         {
             const std::string what = std::string(label) + " agent from another folder";
@@ -418,6 +454,7 @@ namespace Manifold::Tests
             {
                 CheckCountedLoad(path, label);
                 CheckLoadsAtOnce(path, label);
+                CheckCallAfterAStop(path, label);
                 CheckOtherCopy(path, label);
                 CheckLoadAtStart(path, label);
                 CheckLoadIntoHeld(path, label);

@@ -10,6 +10,7 @@ extern "C" __declspec(dllexport) Block ManifoldLife = {};
 
 std::uint64_t RealTickCount64();
 void CrashHostGone();
+void LifeTouch();
 
 namespace
 {
@@ -60,9 +61,16 @@ namespace
     //   and the counts still agree once the host writes it.
     DWORD WINAPI LifeLoop(LPVOID)
     {
+        std::uint64_t last = RealTickCount64();
         for (;;)
         {
             ::Sleep(kLoopMs);
+            // ∑ The game stood still, at a debugger's stop or paused: a call the host made meanwhile has not run yet, and
+            //   would start in memory that is gone.
+            const std::uint64_t woke = RealTickCount64();
+            if (woke - last > 4 * kLoopMs)
+                LifeTouch();
+            last = woke;
             WatchHost();
             const std::uint32_t grace = g_life.GraceMs ? g_life.GraceMs : kDefaultGraceMs;
             {
