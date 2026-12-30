@@ -1053,7 +1053,12 @@ namespace Manifold::UI
                         return method.Address;
                     auto it = m_resolved.find(index);
                     if (it == m_resolved.end())
-                        it = m_resolved.emplace(index, m_engine.Mono().AddressOf(m_selectedName + ":" + method.Name).value_or(0)).first;
+                    {
+                        const auto address = m_engine.Mono().AddressOf(m_selectedName + ":" + method.Name);
+                        if (!address && m_engine.Mono().Held())
+                            return 0;
+                        it = m_resolved.emplace(index, address.value_or(0)).first;
+                    }
                     return it->second;
                 };
             ImGuiListClipper clipper;

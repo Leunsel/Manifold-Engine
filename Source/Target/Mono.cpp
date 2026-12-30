@@ -698,7 +698,8 @@ namespace Manifold::Target
         if (colon == std::string_view::npos || colon == 0 || colon + 1 >= name.size())
             return std::nullopt;
         const int index = FindClass(name.substr(0, colon));
-        if (index < 0)
+        const bool held = Held();
+        if (index < 0 || (held && !m_classes[static_cast<std::size_t>(index)].MembersLoaded))
             return std::nullopt;
         EnsureMembers(index);
         const std::string_view methodName = name.substr(colon + 1);
@@ -713,6 +714,8 @@ namespace Manifold::Target
             // so an overload of the same name may still have code.
             if (!m_backend || !m_backend->CompilesOnDemand())
                 continue;
+            if (held)
+                return std::nullopt;
             const auto address = m_backend->Compile(method.Handle);
             // .NET: this overload has no code yet, another one may. Mono: a
             // failed compile means the worker is in trouble, so stop asking.

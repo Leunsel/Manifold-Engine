@@ -4310,6 +4310,31 @@ namespace Manifold::Tests
             CHECK(process.Resume());
         }
 
+        // The Mono window asks for the code of a method when it draws its row. A game the debugger holds is asked again once it runs.
+        void MethodsOfAHeldGameAreAskedAgain(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::MonoBridge& bridge = game.App.Mono();
+            (bridge.*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(1000));
+            CHECK(bridge.ClassDetails("Game.Hero").has_value());
+            const Target::Process& process = *game.App.Process();
+            bridge.SetPauseCheck([] { return true; });
+            CHECK(process.Suspend());
+            game.Window->ShowClass("Game.Hero");
+            std::string text;
+            for (int i = 0; i < 5; ++i)
+                text = game.Shot();
+            CHECK_MSG(text.find("TakeDamage") != std::string::npos, "the Mono window does not show the methods of the class");
+            CHECK(process.Resume());
+            bridge.SetPauseCheck({});
+            for (int i = 0; i < 5; ++i)
+                text = game.Shot();
+            const std::uint64_t address = bridge.AddressOf("Game.Hero:TakeDamage").value_or(0);
+            CHECK_MSG(address && text.find(Hex(address)) != std::string::npos, "a method drawn while the debugger held the game has no address after the game runs again");
+        }
+
         // An edit takes away the message that stands there when the user makes it, not one that comes while it waits.
         void EditKeepsTheMessageBeforeIt(const std::filesystem::path& target)
         {
@@ -5411,6 +5436,7 @@ namespace Manifold::Tests
             SceneListWaitsAfterAFailure(target);
             UnreadableListsTakeNoMemory(target);
             SteppingDoesNotHoldTheWindow(target);
+            MethodsOfAHeldGameAreAskedAgain(target);
             EditKeepsTheMessageBeforeIt(target);
             EndedSearchLeavesTheNewOneWaiting(target);
             LateTypeIsReadAgain(target);

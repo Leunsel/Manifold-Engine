@@ -967,8 +967,45 @@ namespace Manifold::Tests
             engine.CloseProcess();
         }
 
+        // The address of a managed name while the debugger holds the game: nothing is asked of the game then, the call would only wait for its
+        // time limit. A name found before keeps its address, and one that was not is found once the game runs.
+        void CheckNamesOfAHeldGame(const std::filesystem::path& targetPath)
+        {
+            for (const auto& [mode, name] : { std::pair(L"--mono-api", "Game.Hero:TakeDamage"), std::pair(L"--il2cpp", "Game.Player:TakeDamage") })
+            {
+                const std::string label = targetPath.filename().string() + " " + WideToUtf8(mode) + ": ";
+                AgentTarget target;
+                CHECK(target.Start(targetPath, mode));
+                Settings settings;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok() && engine.Managed().Ensure().Ok() && engine.EnsureDebugger().Ok());
+                const auto whileHeld = [&]
+                    {
+                        CHECK(engine.Debugger().BreakNow().Ok());
+                        for (int i = 0; i < 300 && !engine.Debugger().Broken(); ++i)
+                            ::Sleep(10);
+                        CHECK_MSG(engine.Debugger().Broken(), label + "the debugger does not hold the game");
+                        const auto start = std::chrono::steady_clock::now();
+                        const std::uint64_t address = engine.Symbols().Resolve(name).value_or(0);
+                        const long long took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+                        CHECK_MSG(took < 1000, label + "the address of a managed name took " + std::to_string(took) + " ms while the debugger holds the game");
+                        engine.Debugger().Resume(Debug::ResumeMode::Continue);
+                        for (int i = 0; i < 300 && engine.Debugger().Broken(); ++i)
+                            ::Sleep(10);
+                        return address;
+                    };
+                whileHeld();
+                const std::uint64_t found = engine.Symbols().Resolve(name).value_or(0);
+                CHECK_MSG(found, label + "a managed name asked for while the debugger held the game is not found afterwards");
+                CHECK_MSG(whileHeld() == found, label + "a managed name found before has no address while the debugger holds the game");
+                engine.Debugger().Detach();
+                engine.CloseProcess();
+            }
+        }
+
         void CheckAgentTarget(const std::filesystem::path& targetPath)
         {
+            CheckNamesOfAHeldGame(targetPath);
             CheckMonoApi(targetPath);
             CheckLateClassRead(targetPath);
             CheckChildDomain(targetPath);

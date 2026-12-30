@@ -708,6 +708,11 @@ namespace Manifold::Tests
                 CHECK(nested.count("Manifold.FakeGame.Vector2"));
             }
 
+            // The helper reads the game from outside, so it is asked while the debugger holds the game too.
+            mono.SetPauseCheck([] { return true; });
+            CHECK_MSG(mono.AddressOf("Manifold.FakeGame.World:LocalPlayer").has_value(), label + ": World:LocalPlayer has no address while the debugger holds the game");
+            mono.SetPauseCheck({});
+
             // Statics: Class:Field resolves to where the value is.
             const auto slot = mono.AddressOf("Manifold.FakeGame.World:LocalPlayer");
             CHECK_MSG(slot.has_value(), label + ": World:LocalPlayer");

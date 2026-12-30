@@ -211,10 +211,13 @@ namespace Manifold::Target
         // the worker thread is frozen too), address lookups answer from the cache
         // only instead of waiting for a remote call that cannot finish.
         void SetPauseCheck(std::function<bool()> paused) { m_paused = std::move(paused); }
+        // Whether that is so now and the runtime cannot answer. The .NET helper reads from outside the game and still can.
+        bool Held() const { return m_runtime.load() != ManagedRuntime::Clr && m_paused && m_paused(); }
 
         // "Class:Method", "Namespace.Class:Method" or "Image:Class:Method";
         // compiles the method on the first call (Mono) and caches the address.
-        // Returns nullopt when no runtime is attached or the method is unknown.
+        // Returns nullopt when no runtime is attached or the method is unknown,
+        // and while the game is Held when it would have to be asked.
         std::optional<std::uint64_t> AddressOf(std::string_view name);
 
         // .NET: the GC heap counted per type, the objects of one class and
