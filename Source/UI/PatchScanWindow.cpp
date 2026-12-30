@@ -267,7 +267,7 @@ namespace Manifold::UI
             return;
         m_result = std::move(collected);
         m_seconds = m_task.Seconds();
-        if (std::none_of(m_result->Modules.begin(), m_result->Modules.end(), [&](const Target::ModulePatchSummary& summary) { return summary.Module == m_module; }))
+        if (!m_task.State().Cancel && std::none_of(m_result->Modules.begin(), m_result->Modules.end(), [&](const Target::ModulePatchSummary& summary) { return summary.Module == m_module; }))
             m_module.clear();
         const std::size_t count = m_result->Patches.size();
         LOG_INFO("Patches", std::to_string(count) + (count == 1 ? " patch in " : " patches in ") + std::to_string(m_result->Modules.size()) + " modules");

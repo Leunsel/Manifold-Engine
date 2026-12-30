@@ -4369,8 +4369,10 @@ namespace Manifold::Tests
                 Workspace workspace(engine, shell);
                 const std::string ownRow = engine.Process()->MainModule()->Name + "+";
                 const std::string mappedRow = WideToUtf8(targetPath.filename().wstring()) + "+";
-                const auto scan = [&] {
+                const auto scan = [&](bool cancel = false) {
                     CHECK(frames.Activate(workspace, "###patchscan", ICON_FA_SEARCH "  Scan"));
+                    if (cancel)
+                        frames.Activate(workspace, "###patchscan", "Cancel");
                     for (int i = 0; i < 1000 && (i < 2 || engine.Work().Busy()); ++i)
                     {
                         ::Sleep(i < 2 ? 0 : 10);
@@ -4397,6 +4399,11 @@ namespace Manifold::Tests
                 frames.Activate(workspace, "###patchscan", "##module");
                 frames.Activate(workspace, "##Combo_", ("###" + WideToUtf8(targetPath.filename().wstring())).c_str());
                 CHECK_EQ(rows(), std::string("mapped"));
+                scan();
+                CHECK_EQ(rows(), std::string("mapped"));
+                for (int i = 0; i < 20 && rows() == "mapped"; ++i)
+                    scan(true);
+                CHECK_EQ(rows(), std::string("no table"));   // one was cancelled before it came to the picked module
                 scan();
                 CHECK_EQ(rows(), std::string("mapped"));
                 flip(image + headers->OptionalHeader.AddressOfEntryPoint);
