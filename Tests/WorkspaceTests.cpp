@@ -657,6 +657,402 @@ namespace Manifold::Tests
             engine.NewTable();
         }
 
+        // The records of an address list on the test program itself, changed all at once in the Change Value dialog, and undone.
+        struct ValueUndoStage
+        {
+            Settings Config;
+            Engine App{ Config };
+            UiFrames Frames;
+            FakeShell Shell;
+            Workspace Space{ App, Shell };
+
+            ValueUndoStage() { CHECK(App.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok()); }
+            ~ValueUndoStage() { App.NewTable(); }
+
+            Table::MemoryRecord& Add(const char* name, const volatile void* at, Scan::ValueType type, Table::MemoryRecord* parent = nullptr)
+            {
+                return App.Table().AddValue(name, Hex(reinterpret_cast<std::uintptr_t>(at)), type, parent);
+            }
+
+            // The first record decides how the dialog looks, so it has no drop-down list.
+            void Change(const std::string& text, bool children = false)
+            {
+                App.RefreshValues(true);
+                Frames.Frames(Space, 3);
+                Frames.Key(Space, ImGuiKey_Home, "##addresslist");
+                for (const auto& record : App.Table().Roots())
+                    App.Table().Select(record->Id, true);
+                if (children)
+                    App.Table().ForEach([&](Table::MemoryRecord& record) { App.Table().Select(record.Id, true); });
+                Frames.Key(Space, ImGuiKey_Enter, "##addresslist");
+                Frames.Frames(Space, 2);
+                ImGui::GetIO().AddInputCharactersUTF8(text.c_str());
+                Frames.Frames(Space, 2);
+                Frames.Key(Space, ImGuiKey_Enter);
+                Frames.Frames(Space, 3);
+            }
+
+            // What the notices since the last one say.
+            std::string Undo()
+            {
+                App.Notifications().Visible(App.Now() + 3600.0, 0.0);
+                Frames.Press(Space, "##addresslist", ImGuiKey_Z, ImGuiMod_Ctrl);
+                Frames.Frames(Space, 3);
+                std::string said;
+                for (const Notice& notice : App.Notifications().Visible(App.Now(), 3600.0))
+                    said += " | " + notice.Text;
+                return said;
+            }
+
+            void Freeze()
+            {
+                ::Sleep(150);
+                App.Tick();
+            }
+        };
+
+        std::string BytesAt(const void* at, std::size_t size)
+        {
+            return Scan::FormatValue(Scan::ValueType::ByteArray, { static_cast<const std::uint8_t*>(at), size }, {});
+        }
+
+        struct UndoBlock
+        {
+            float Rounded = 123456.75f;
+            std::int32_t Choice = 1;
+            void* Pointer = ::GetModuleHandleW(L"kernel32.dll");
+            std::int32_t Parent = 5;
+            std::int32_t Child = 6;
+            char Lines[16] = "a\nb\0behind it";
+            char Name[12] = "Bob\0count:1";
+            char Listed[16] = "Eve\0count:1";
+            std::uint8_t Bits = 0b10101010;
+        };
+        UndoBlock g_undoBlock;
+
+        // Undo Last Value Change brings back the memory of every record that was written, not the text the list showed.
+        void ValueUndoRestoresTheMemory()
+        {
+            ValueUndoStage stage;
+            Engine& engine = stage.App;
+            g_undoBlock = {};
+            const UndoBlock before;
+            Table::MemoryRecord& frozen = stage.Add("float", &g_undoBlock.Rounded, Scan::ValueType::Float);
+            frozen.Active = true;
+            stage.Add("choice", &g_undoBlock.Choice, Scan::ValueType::FourBytes).DropDown = { { "0", "Off" }, { "1", "Slow" } };
+            stage.Add("pointer", &g_undoBlock.Pointer, Scan::ValueType::Pointer);
+            Table::MemoryRecord& parent = stage.Add("parent", &g_undoBlock.Parent, Scan::ValueType::FourBytes);
+            parent.Options.RecursiveSetValue = true;
+            stage.Add("child", &g_undoBlock.Child, Scan::ValueType::FourBytes, &parent);
+            stage.Add("lines", g_undoBlock.Lines, Scan::ValueType::String).SetLength(3);
+            Table::MemoryRecord& name = stage.Add("name", g_undoBlock.Name, Scan::ValueType::String);
+            name.SetLength(12);
+            name.Active = true;
+            Table::MemoryRecord& listed = stage.Add("listed", g_undoBlock.Listed, Scan::ValueType::String);
+            listed.SetLength(4);
+            listed.DropDown = { { "Al", "Alfred" } };
+            stage.Change("1234567");
+            CHECK_MSG(g_undoBlock.Rounded == 1234567.0f && g_undoBlock.Choice == 1234567 && g_undoBlock.Pointer == reinterpret_cast<void*>(0x1234567) && g_undoBlock.Parent == 1234567 && g_undoBlock.Child == 1234567 &&
+                          std::string(g_undoBlock.Lines) == "1234567" && std::string(g_undoBlock.Name) == "1234567" && std::string(g_undoBlock.Listed) == "1234567",
+                "Change Value did not write every record");
+            g_undoBlock.Name[10] = '2';
+            stage.Undo();
+            CHECK_MSG(g_undoBlock.Rounded == before.Rounded, Format("undo of a float gives %.17g", g_undoBlock.Rounded));
+            CHECK_MSG(frozen.FrozenBytes == engine.ReadRecord(frozen) && name.FrozenBytes == engine.ReadRecord(name), "after the undo a freeze holds another value than the memory");
+            CHECK_MSG(g_undoBlock.Choice == before.Choice, Format("undo of a value with a drop-down entry gives %d", g_undoBlock.Choice));
+            CHECK_MSG(g_undoBlock.Pointer == before.Pointer, Format("undo of a pointer with a symbol gives %p", g_undoBlock.Pointer));
+            CHECK_MSG(g_undoBlock.Parent == before.Parent && g_undoBlock.Child == before.Child, Format("undo of a parent and its child gives %d and %d", g_undoBlock.Parent, g_undoBlock.Child));
+            CHECK_MSG(std::memcmp(g_undoBlock.Lines, before.Lines, sizeof(before.Lines)) == 0, "undo of a longer text than the record gives " + BytesAt(g_undoBlock.Lines, sizeof(before.Lines)));
+            CHECK_MSG(std::string(g_undoBlock.Name) == "Bob" && g_undoBlock.Name[10] == '2', "undo of a text in a longer record, behind which the game counted from 1 to 2, gives " + std::string(g_undoBlock.Name) + " and " + g_undoBlock.Name[10]);
+            CHECK_MSG(std::memcmp(g_undoBlock.Listed, before.Listed, sizeof(before.Listed)) == 0, "undo of a longer text than the record, which has a drop-down list, gives " + BytesAt(g_undoBlock.Listed, sizeof(before.Listed)));
+
+            // only the bits of the record go back
+            engine.NewTable();
+            stage.Add("bits", &g_undoBlock.Bits, Scan::ValueType::Binary).SetBits(1, 3);
+            stage.Change("010");
+            CHECK_MSG(g_undoBlock.Bits == 0b10100100, Format("Change Value of three bits gives %02X", g_undoBlock.Bits));
+            g_undoBlock.Bits ^= 0x80;
+            stage.Undo();
+            CHECK_MSG(g_undoBlock.Bits == 0b00101010, Format("undo of three bits gives %02X", g_undoBlock.Bits));
+
+            // a parent that was written before its child failed comes back too; a change that wrote nothing leaves the undo alone
+            engine.NewTable();
+            Table::MemoryRecord& written = stage.Add("parent", &g_undoBlock.Parent, Scan::ValueType::FourBytes);
+            written.Options.RecursiveSetValue = true;
+            stage.Add("child", nullptr, Scan::ValueType::FourBytes, &written);
+            stage.Change("77");
+            CHECK_EQ(g_undoBlock.Parent, 77);
+            stage.Change("no number");
+            stage.Undo();
+            CHECK_MSG(g_undoBlock.Parent == before.Parent, Format("undo of a parent whose child could not be written gives %d", g_undoBlock.Parent));
+        }
+
+        // The undo of values behind a pointer that leads somewhere else by then.
+        void ValueUndoBehindAPointer()
+        {
+            static volatile std::int32_t numbers[2] = { 5, 6 };
+            static volatile std::int32_t others[2] = { 5, 6 };
+            static char texts[2][8] = { "Hello", "World" };
+            static const volatile void* volatile number = &numbers[0];
+            static const volatile void* volatile other = &others[0];
+            static const volatile void* volatile text = texts[0];
+            ValueUndoStage stage;
+            Table::MemoryRecord& frozen = stage.Add("frozen", &number, Scan::ValueType::FourBytes);
+            Table::MemoryRecord& name = stage.Add("frozen text", &text, Scan::ValueType::String);
+            Table::MemoryRecord& loose = stage.Add("not frozen", &other, Scan::ValueType::FourBytes);
+            frozen.Offsets = name.Offsets = loose.Offsets = { "0" };
+            name.SetLength(6);
+            frozen.Active = name.Active = true;
+            stage.Change("77");
+            CHECK(numbers[0] == 77 && others[0] == 77 && std::string(texts[0]) == "77");
+            number = &numbers[1];
+            other = &others[1];
+            text = texts[1];
+            stage.Freeze();
+            CHECK(numbers[1] == 77 && std::string(texts[1]) == "77");
+            const std::string said = stage.Undo();
+            stage.Freeze();
+            CHECK_MSG(numbers[1] == 5 && std::string(texts[1]) == "Hello", Format("undo of 5 and \"Hello\", frozen behind a pointer that moved: the freeze writes %d and \"%s\"", static_cast<int>(numbers[1]), texts[1]));
+            CHECK_MSG(others[1] == 6 && said.find(Hex(reinterpret_cast<std::uintptr_t>(&others[0]))) != std::string::npos && said.find("no longer leads there") != std::string::npos,
+                Format("undo of a value behind a pointer that moved leaves %d there and says", static_cast<int>(others[1])) + said);
+
+            // a pointer and the value it leads to, changed with Set Value of Children Too
+            static void* held = nullptr;
+            static void* reached = &held;
+            static void* holder = &held;
+            stage.App.NewTable();
+            Table::MemoryRecord& parent = stage.Add("pointer", &holder, Scan::ValueType::Pointer);
+            parent.Options.RecursiveSetValue = true;
+            Table::MemoryRecord& child = stage.App.Table().AddValue("reached", "+0", Scan::ValueType::Pointer, &parent);
+            child.Offsets = { "0" };
+            stage.Change(Hex(reinterpret_cast<std::uintptr_t>(&reached)));
+            CHECK(holder == &reached && reached == &reached && held == nullptr);
+            stage.Undo();
+            CHECK_MSG(holder == &held && reached == &held && held == nullptr, Format("undo of a pointer and the value it leads to: the pointer is %s, the value %s", holder == &held ? "back" : "not back", reached == &held ? "back" : "not back"));
+
+            // a custom type gets the address its value is written to, also when its function moves the pointer
+            number = &numbers[0];
+            numbers[0] = 5;
+            numbers[1] = 6;
+            stage.App.NewTable();
+            CHECK(stage.App.Lua().Run(Format("registerCustomTypeLua('Moves', 4, function(a) return a end, function(v) writeQword(0x%s, 0x%s) return v, 0, 0, 0 end)", Hex(reinterpret_cast<std::uintptr_t>(&number)).c_str(),
+                                          Hex(reinterpret_cast<std::uintptr_t>(&numbers[1])).c_str()), "own type").Ok());
+            Table::MemoryRecord& moves = stage.Add("moves", &number, Scan::ValueType::FourBytes);
+            moves.CustomTypeName = "Moves";
+            moves.Offsets = { "0" };
+            stage.Change("77");
+            CHECK_MSG(number == &numbers[1] && numbers[0] == 77 && numbers[1] == 6, Format("a type whose function moves the pointer: 77 for the first of 5 and 6 gives %d and %d", static_cast<int>(numbers[0]), static_cast<int>(numbers[1])));
+        }
+
+        // One change that writes the same memory more than once: the undo and the freezes get what was there before the first write.
+        void ValueUndoOfSharedMemory()
+        {
+            static std::int32_t number;
+            {
+                ValueUndoStage stage;
+                number = 5;
+                Table::MemoryRecord& parent = stage.Add("parent", &number, Scan::ValueType::FourBytes);
+                parent.Options.RecursiveSetValue = true;
+                for (const Scan::ValueType type : { Scan::ValueType::FourBytes, Scan::ValueType::Byte, Scan::ValueType::FourBytes })
+                    stage.App.Table().AddValue("child", "+0", type, &parent);
+                parent.Children.back()->Active = true;
+                stage.Change("77");
+                CHECK_EQ(number, 77);
+                stage.Undo();
+                stage.Freeze();
+                CHECK_MSG(number == 5, Format("undo of 5, changed in a parent and three children at its address, one of them frozen, gives %d", number));
+            }
+            {
+                ValueUndoStage stage;
+                number = 5;
+                const int first = stage.Add("first", &number, Scan::ValueType::FourBytes).Id;
+                stage.Add("second", &number, Scan::ValueType::FourBytes);
+                stage.Change("77");
+                stage.App.Table().Remove(*stage.App.Table().FindById(first));
+                stage.Undo();
+                CHECK_MSG(number == 5, Format("undo of 5, changed in two records at one address of which the first is deleted, gives %d", number));
+            }
+            // three arrays that cover each other in part, written from the last one to the first
+            for (const bool deleted : { false, true })
+            {
+                static std::uint8_t bytes[8];
+                for (int i = 0; i < 8; ++i)
+                    bytes[i] = static_cast<std::uint8_t>(0x50 + i);
+                ValueUndoStage stage;
+                Table::MemoryRecord& last = stage.Add("4 to 7", &bytes[4], Scan::ValueType::ByteArray);
+                Table::MemoryRecord& middle = stage.Add("2 to 5", &bytes[2], Scan::ValueType::ByteArray);
+                Table::MemoryRecord& whole = stage.Add("0 to 7", &bytes[0], Scan::ValueType::ByteArray);
+                last.SetLength(4);
+                middle.SetLength(4);
+                whole.SetLength(8);
+                whole.Active = true;
+                stage.Change("90 91 92");
+                CHECK_EQ(BytesAt(bytes, 8), std::string("90 91 92 91 92 91 92 57"));
+                if (deleted)
+                    stage.App.Table().Remove(last);
+                stage.Undo();
+                stage.Freeze();
+                CHECK_MSG(BytesAt(bytes, 8) == (deleted ? "50 51 52 53 54 91 92 57" : "50 51 52 53 54 55 56 57"),
+                    std::string("undo of 50 .. 57, changed in three arrays that overlap, the longest one frozen") + (deleted ? ", the last one deleted" : "") + ", gives " + BytesAt(bytes, 8));
+            }
+            // frozen both, a pointer and the value it leads to
+            {
+                static void* held;
+                static void* reached;
+                static void* holder;
+                held = nullptr;
+                reached = holder = &held;
+                ValueUndoStage stage;
+                Table::MemoryRecord& parent = stage.Add("pointer", &holder, Scan::ValueType::Pointer);
+                parent.Options.RecursiveSetValue = true;
+                Table::MemoryRecord& child = stage.App.Table().AddValue("reached", "+0", Scan::ValueType::Pointer, &parent);
+                child.Offsets = { "0" };
+                parent.Active = child.Active = true;
+                stage.Change(Hex(reinterpret_cast<std::uintptr_t>(&reached)));
+                CHECK(holder == &reached && reached == &reached && held == nullptr);
+                stage.Undo();
+                stage.Freeze();
+                CHECK_MSG(holder == &held && reached == &held && held == nullptr, Format("undo of a pointer and the value it leads to, both frozen: the pointer is %s, the value %s, and the freeze writes %p over 0",
+                    holder == &held ? "back" : "not back", reached == &held ? "back" : "not back", held));
+            }
+            // the same with only the value frozen, and the game moves the pointer before the undo
+            {
+                static void* places[3];
+                static void* holder;
+                for (void*& place : places)
+                    place = &place + 8;
+                holder = &places[0];
+                ValueUndoStage stage;
+                Table::MemoryRecord& parent = stage.Add("pointer", &holder, Scan::ValueType::Pointer);
+                parent.Options.RecursiveSetValue = true;
+                Table::MemoryRecord& child = stage.App.Table().AddValue("reached", "+0", Scan::ValueType::Pointer, &parent);
+                child.Offsets = { "0" };
+                CHECK(stage.App.SetActive(child, true).Ok());
+                stage.Change(Hex(reinterpret_cast<std::uintptr_t>(&places[1])));
+                CHECK(holder == &places[1] && places[1] == &places[1]);
+                holder = &places[2];
+                stage.Freeze();
+                CHECK(places[2] == &places[1]);
+                stage.Undo();
+                stage.Freeze();
+                CHECK_MSG(holder == &places[0] && places[0] == &places[0] + 8, Format("undo of a pointer and the frozen value it leads to, after the game moved the pointer: the freeze writes %p over %p", places[0], static_cast<void*>(&places[0] + 8)));
+            }
+        }
+
+        // The undo keeps to what the change wrote, whatever the record is by then.
+        void ValueUndoOfAChangedRecord()
+        {
+            static volatile std::int32_t numbers[2];
+            static const volatile void* volatile number;
+            for (const auto& [before, there] : { std::pair(false, 6), std::pair(true, 6), std::pair(false, 5) })
+            {
+                numbers[0] = 5;
+                numbers[1] = there;
+                number = &numbers[0];
+                ValueUndoStage stage;
+                Table::MemoryRecord& record = stage.Add("moving", &number, Scan::ValueType::FourBytes);
+                record.Offsets = { "0" };
+                record.Active = before;
+                stage.Change("77");
+                CHECK(numbers[0] == 77 && stage.App.SetActive(record, false).Ok());
+                number = &numbers[1];
+                CHECK(stage.App.SetActive(record, true).Ok());
+                const std::string said = stage.Undo();
+                stage.Freeze();
+                CHECK_MSG(numbers[1] == there && said.find("no longer leads there") != std::string::npos,
+                    Format("undo of a value whose record was %sfrozen at another place afterwards: the %d there is now %d and the undo says", before ? "frozen, and then " : "", there, static_cast<int>(numbers[1])) + said);
+            }
+            // selected together with its parent, a child is written twice
+            {
+                static std::int32_t other;
+                numbers[0] = other = 5;
+                numbers[1] = 6;
+                number = &numbers[0];
+                ValueUndoStage stage;
+                Table::MemoryRecord& parent = stage.Add("parent", &other, Scan::ValueType::FourBytes);
+                parent.Options.RecursiveSetValue = true;
+                Table::MemoryRecord& child = stage.App.Table().AddValue("moving", Hex(reinterpret_cast<std::uintptr_t>(&number)), Scan::ValueType::FourBytes, &parent);
+                child.Offsets = { "0" };
+                child.Active = true;
+                stage.Change("77", true);
+                CHECK(numbers[0] == 77 && other == 77);
+                number = &numbers[1];
+                stage.Freeze();
+                const std::string said = stage.Undo();
+                stage.Freeze();
+                CHECK_MSG(numbers[1] == 5 && other == 5 && said.empty(), Format("undo of 5 in a frozen child behind a pointer that moved, selected with its parent: the freeze writes %d and the undo says", static_cast<int>(numbers[1])) + said);
+            }
+            {
+                static std::uint8_t bytes[8];
+                for (int i = 0; i < 8; ++i)
+                    bytes[i] = static_cast<std::uint8_t>(0x50 + i);
+                ValueUndoStage stage;
+                Table::MemoryRecord& record = stage.Add("byte", &bytes[0], Scan::ValueType::Byte);
+                stage.Change("77");
+                CHECK_EQ(static_cast<int>(bytes[0]), 77);
+                record.Type = Scan::ValueType::Binary;
+                record.SetBits(32, 8);
+                stage.Undo();
+                CHECK_MSG(BytesAt(bytes, 8) == "50 51 52 53 54 55 56 57", "undo of the byte 50, whose record shows bits 32 to 39 by then, gives " + BytesAt(bytes, 8));
+            }
+        }
+
+        // A symbol lookup callback that deletes a record while its change is undone: the undo lets go of it and goes on with the next one.
+        void ValueUndoOfADeletedRecord(bool bits, int lookup)
+        {
+            static std::int32_t numbers[2];
+            numbers[0] = 5;
+            numbers[1] = 6;
+            ValueUndoStage stage;
+            stage.Add("stays", &numbers[0], Scan::ValueType::FourBytes);
+            Table::MemoryRecord& gone = stage.App.Table().AddValue("gone", "gonenumber", bits ? Scan::ValueType::Binary : Scan::ValueType::FourBytes);
+            const int id = gone.Id;
+            if (bits)
+                gone.SetBits(0, 8);
+            gone.Active = true;
+            // the memory of the record is filled again, as it would be a little later, and nothing may write there after that
+            const Status ready = stage.App.Lua().Run(Format("function filled(i) return string.rep('\\1', %zu + i %% 80) end\n"
+                "registerSymbolLookupCallback(function(name) if name ~= 'gonenumber' then return end if armed then armed = armed - 1 end if armed == 0 then armed = nil "
+                "getAddressList().getMemoryRecordByID(%d).destroy() kept = {} for i = 1, 4000 do kept[i] = filled(i) end end return 0x%s end, slFailure)",
+                sizeof(Table::MemoryRecord) - 64, id, Hex(reinterpret_cast<std::uintptr_t>(&numbers[1])).c_str()), "deletes");
+            CHECK_MSG(ready.Ok(), ready.Text);
+            stage.Change("1");
+            CHECK(numbers[0] == 1 && numbers[1] == 1);
+            stage.App.Lua().Run(Format("armed = %d", lookup), "arm");
+            const std::string said = stage.Undo();
+            const Status intact = stage.App.Lua().Run("assert(kept, 'not deleted') for i = 1, 4000 do assert(kept[i] == filled(i), 'written after it was freed') end", "intact");
+            const std::string what = Format("undo of %s, deleted in lookup %d: ", bits ? "bits" : "a number", lookup);
+            CHECK_MSG(intact.Ok(), what + intact.Text);
+            CHECK_MSG(!stage.App.Table().FindById(id) && numbers[0] == 5 && said.empty(), what + Format("the next one gives %d and the undo says", numbers[0]) + said);
+        }
+
+        // The undo of a change in one process writes nothing into the process opened afterwards.
+        void ValueUndoAfterAnotherProcess(const std::filesystem::path& targetPath)
+        {
+            void* const shared = ::VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            std::wstring command = L"\"" + targetPath.wstring() + L"\"";
+            STARTUPINFOW startup{ sizeof(startup) };
+            PROCESS_INFORMATION target{};
+            CHECK(::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &target));
+            ::Sleep(300);
+            std::int32_t there = 55;
+            CHECK(::VirtualAllocEx(target.hProcess, shared, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) == shared && ::WriteProcessMemory(target.hProcess, shared, &there, sizeof(there), nullptr));
+            {
+                ValueUndoStage stage;
+                stage.Add("shared", shared, Scan::ValueType::FourBytes);
+                stage.Change("77");
+                CHECK_EQ(*static_cast<std::int32_t*>(shared), 77);
+                CHECK(stage.App.OpenProcess(MakeProcessId(target.dwProcessId)).Ok());
+                stage.Undo();
+                CHECK(::ReadProcessMemory(target.hProcess, shared, &there, sizeof(there), nullptr));
+                CHECK_MSG(there == 55, Format("the undo of a change in the process before wrote %d over 55", there));
+            }
+            ::TerminateProcess(target.hProcess, 0);
+            ::CloseHandle(target.hProcess);
+            ::CloseHandle(target.hThread);
+            ::VirtualFree(shared, 0, MEM_RELEASE);
+        }
+
         volatile std::int32_t g_choice = 0;
         volatile std::int32_t g_weapon = 0;
 
@@ -4434,6 +4830,16 @@ namespace Manifold::Tests
             RestartElevatedAsksFirst();
             UpdateDialogShownTwice();
             ValueUndoAfterTableReplaced();
+            ValueUndoRestoresTheMemory();
+            ValueUndoBehindAPointer();
+            ValueUndoOfSharedMemory();
+            ValueUndoOfAChangedRecord();
+            ValueUndoAfterAnotherProcess(target);
+            for (const bool bits : { false, true })
+            {
+                for (int lookup = 1; lookup <= (bits ? 5 : 4); ++lookup)
+                    ValueUndoOfADeletedRecord(bits, lookup);
+            }
             ValueDialogStartsAtTheValue();
             RecordEditorAfterTableReplaced();
             PointerPathOfA32BitProcess(target);

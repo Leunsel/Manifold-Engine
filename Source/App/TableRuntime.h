@@ -43,6 +43,16 @@ namespace Manifold
         std::string Error;
     };
 
+    // What the write of a value replaced: the bytes it went over, and what a freeze that still holds what was written gets back (what it held, or the whole record).
+    struct ValueUndo
+    {
+        int Id = -1;
+        std::uint64_t Address = 0;
+        std::vector<std::uint8_t> Bytes;
+        std::vector<std::uint8_t> Record;
+        std::vector<std::uint8_t> Written;
+    };
+
     enum class SaveKind
     {
         Written,
@@ -75,7 +85,7 @@ namespace Manifold
         const std::vector<Table::DropDownEntry>& DropDownOf(const Table::MemoryRecord& record) const;
         void ApplyHotkey(Table::MemoryRecord& record, const Table::Hotkey& hotkey);
         Status WriteBytes(Table::MemoryRecord& record, std::span<const std::uint8_t> bytes);
-        Status WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive = true);
+        Status WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive = true, std::vector<ValueUndo>* undo = nullptr);
         // The number the bytes of a record stand for, none for a text, bits or a pointer. With a custom type it is read from the type's text,
         // which text gets. The type's function may delete the record.
         std::optional<double> NumberOf(const Table::MemoryRecord& record, std::span<const std::uint8_t> bytes, std::string& text) const;

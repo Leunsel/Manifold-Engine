@@ -97,12 +97,6 @@ namespace Manifold::UI
         void UnrealMenu();
         void RttiMenu();
 
-        struct ValueUndo
-        {
-            int Id = -1;
-            std::string Text;
-        };
-
         Workspace& m_workspace;
         Engine& m_engine;
         bool m_release = false;
@@ -114,6 +108,7 @@ namespace Manifold::UI
         std::uint32_t m_chipProcess = 0;
         std::vector<ValueUndo> m_valueUndo;
         std::uint64_t m_valueUndoTable = 0;  // the table the IDs in m_valueUndo belong to
+        std::uint64_t m_valueUndoProcess = 0;
         std::uint64_t m_editTable = 0;       // the table the IDs of the open edits belong to
         struct ResultTarget
         {

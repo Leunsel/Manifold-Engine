@@ -2413,23 +2413,20 @@ namespace Manifold::UI
             Table::MemoryRecord* record = list.FindById(id);
             if (!record || record->Kind != Table::RecordKind::Value)
                 continue;
-            const std::string before = record->ValueText;
-            const Status status = m_engine.WriteRecord(*record, text);
-            m_workspace.Report(status);
-            if (status && before != "??" && !before.empty())
-                undo.push_back({ id, before });
+            m_workspace.Report(m_engine.Tables().WriteRecord(*record, text, true, &undo));
         }
         if (!undo.empty())
         {
             m_valueUndo = std::move(undo);
             m_valueUndoTable = list.Identity();
+            m_valueUndoProcess = m_engine.ProcessGeneration();
         }
         m_engine.RefreshValues(true);
     }
 
     void MainWindow::UndoValueChange()
     {
-        if (m_valueUndo.empty() || m_valueUndoTable != m_engine.Table().Identity())
+        if (m_valueUndo.empty() || m_valueUndoTable != m_engine.Table().Identity() || m_valueUndoProcess != m_engine.ProcessGeneration())
         {
             m_valueUndo.clear();
             m_engine.Notify(LogLevel::Info, "There is no value change to undo.");
@@ -2444,10 +2441,38 @@ namespace Manifold::UI
         m_workspace.AskObscured(m_workspace.UnansweredPlaces(all), [this, undo, all](const std::set<std::uint64_t>& hidden)
             {
                 m_workspace.RememberObscured(all, hidden);
-                for (const ValueUndo& entry : undo)
+                std::vector<int> frozen;
+                for (auto entry = undo.rbegin(); entry != undo.rend(); ++entry)
                 {
-                    if (Table::MemoryRecord* record = m_engine.Table().FindById(entry.Id))
-                        m_workspace.Report(m_engine.WriteRecord(*record, entry.Text));
+                    // ∑ A symbol lookup callback may delete the record whenever its address is read.
+                    Table::MemoryRecord* record = m_engine.Table().FindById(entry->Id);
+                    const auto gone = [&] { return !record || m_engine.Table().FindById(entry->Id) != record; };
+                    if (record)
+                        m_engine.ResolveRecord(*record);
+                    if (gone())
+                        continue;
+                    const bool bits = record->Type == Scan::ValueType::Binary && record->CustomTypeName.empty() && entry->Bytes.size() == static_cast<std::size_t>(record->Size(8));
+                    const bool same = record->AddressOk && record->ResolvedAddress == entry->Address;
+                    Status status;
+                    if (same)
+                        status = bits ? m_engine.WriteRecord(*record, Scan::FormatValue(record->Type, entry->Bytes, record->Format(8)), false) : m_engine.Tables().WriteBytes(*record, entry->Bytes);
+                    else if (record->Active && record->FrozenBytes == entry->Written)
+                        record->FrozenBytes = entry->Record;  // the freeze has taken the changed value along to where its record leads now
+                    else
+                        status = Status::Fail(ErrorCode::WriteFailed, Hex(entry->Address) + " (the record no longer leads there)");
+                    if (gone())
+                        continue;
+                    m_workspace.Report(status);
+                    if (same && status && record->Active)
+                        frozen.push_back(entry->Id);
+                }
+                // ∑ Only now is everything back that a frozen record covers, and the pointers it is behind.
+                for (const int id : frozen)
+                {
+                    Table::MemoryRecord* record = m_engine.Table().FindById(id);
+                    std::vector<std::uint8_t> held = record ? m_engine.ReadRecord(*record) : std::vector<std::uint8_t>{};
+                    if (record && m_engine.Table().FindById(id) == record)
+                        record->FrozenBytes = std::move(held);
                 }
                 m_engine.RefreshValues(true);
             });

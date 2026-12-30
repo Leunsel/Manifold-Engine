@@ -282,7 +282,7 @@ namespace Manifold
         return process.Write(record.ResolvedAddress, bytes);
     }
 
-    Status TableRuntime::WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive)
+    Status TableRuntime::WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive, std::vector<ValueUndo>* undo)
     {
         const int id = record.Id;
         if (record.Kind == Table::RecordKind::Value)
@@ -305,6 +305,35 @@ namespace Manifold
             }
             Scan::ValueFormat format = record.Format(m_engine.Session().Process()->PointerSize());
             const Lua::CustomType* custom = record.CustomTypeName.empty() ? nullptr : m_engine.Lua().FindCustomType(record.CustomTypeName);
+            const auto write = [&](std::span<const std::uint8_t> bytes)
+                {
+                    const int size = custom ? custom->ByteCount() : record.Size(m_engine.Session().Process()->PointerSize());
+                    ValueUndo before{ record.Id, record.ResolvedAddress, std::vector<std::uint8_t>(bytes.size()), std::vector<std::uint8_t>(static_cast<std::size_t>(std::max(1, size))), { bytes.begin(), bytes.end() } };
+                    // a child selected together with its parent is written twice
+                    const bool known = undo && std::none_of(undo->begin(), undo->end(), [&](const ValueUndo& earlier) { return earlier.Id == id && earlier.Address == before.Address; }) &&
+                        m_engine.Session().Process()->ReadExact(before.Address, before.Bytes.data(), before.Bytes.size());
+                    if (known && !m_engine.Session().Process()->ReadExact(before.Address, before.Record.data(), before.Record.size()))
+                        before.Record.clear();
+                    // ∑ What an earlier write of the same change left there, such as that of a parent at the same address, was not there before the change.
+                    for (std::size_t i = 0; known && i < undo->size(); ++i)
+                    {
+                        const ValueUndo& earlier = (*undo)[i];
+                        for (std::vector<std::uint8_t>* kept : { &before.Bytes, &before.Record })
+                        {
+                            const std::uint64_t from = std::max(earlier.Address, before.Address);
+                            const std::uint64_t to = std::min(earlier.Address + earlier.Bytes.size(), before.Address + kept->size());
+                            if (from < to)
+                                std::memcpy(kept->data() + (from - before.Address), earlier.Bytes.data() + (from - earlier.Address), static_cast<std::size_t>(to - from));
+                        }
+                    }
+                    // ∑ When the change has moved the pointer the record is behind, this is another place than the one the freeze holds the value of.
+                    if (known && record.Active && !record.FrozenBytes.empty())
+                        before.Record = record.FrozenBytes;
+                    const Status written = custom ? m_engine.Session().Process()->Write(record.ResolvedAddress, bytes) : WriteBytes(record, bytes);
+                    if (written && known)
+                        undo->push_back(std::move(before));
+                    return written;
+                };
             if (custom)
             {
                 std::vector<std::uint8_t> converted;
@@ -312,7 +341,7 @@ namespace Manifold
                     return Status::Fail(ErrorCode::ScanBadValue, valueText);
                 if (m_table.FindById(id) != &record)
                     return Status::Fail(ErrorCode::TableRecordGone, std::to_string(id));
-                const Status written = m_engine.Session().Process()->Write(record.ResolvedAddress, converted);
+                const Status written = write(converted);
                 if (!written)
                     return written;
                 if (record.Active)
@@ -346,7 +375,7 @@ namespace Manifold
                 bytes->assign(current.size(), 0);
                 std::memcpy(bytes->data(), &whole, std::min<std::size_t>(8, bytes->size()));
             }
-            const Status written = WriteBytes(record, *bytes);
+            const Status written = write(*bytes);
             if (!written)
                 return written;
             if (record.Active)
@@ -365,7 +394,7 @@ namespace Manifold
             for (const auto& [childId, value] : children)
             {
                 Table::MemoryRecord* child = m_table.FindById(childId);
-                const Status status = child ? WriteRecord(*child, text, true) : Status::Success();
+                const Status status = child ? WriteRecord(*child, text, true, undo) : Status::Success();
                 if (!status && value)
                     return status;
             }
