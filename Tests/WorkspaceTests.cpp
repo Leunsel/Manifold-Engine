@@ -5303,6 +5303,46 @@ namespace Manifold::Tests
             flip(own);
         }
 
+        // A handler that hides its window and opens a modal: the modal comes in a window that is still there.
+        void ScriptModalOfAHiddenWindow()
+        {
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames(true);
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            const auto run = [&](const char* script)
+                {
+                    const Status ran = engine.Lua().Run(script, script); // by its text: a script run again under its name closes its windows
+                    CHECK_MSG(ran.Ok(), ran.Text);
+                    for (int i = 0; i < 6; ++i)
+                    {
+                        engine.Tick();
+                        frames.Frames(workspace, 1);
+                    }
+                };
+            run("tool = manifold.ui.window.create('Tool', { width = 400, height = 200 }) ask = manifold.ui.window.create('Ask', { modal = true, open = false })");
+            for (const bool hides : { false, true })
+            {
+                run(hides ? "ask.hide() tool.hide() ask.show()" : "ask.show()");
+                const ImGuiWindow* modal = nullptr;
+                for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                {
+                    if (window->Active && std::string(window->Name).find("manifold.ui.modal") != std::string::npos)
+                        modal = window;
+                }
+                const std::string from = hides ? "a modal of a script that hides its window: " : "a modal of a script: ";
+                CHECK_MSG(modal && modal->Viewport, from + "it did not open");
+                if (!modal || !modal->Viewport)
+                    continue;
+                CHECK_MSG(modal->Viewport == ImGui::GetMainViewport() || modal->Viewport->PlatformWindowCreated, from + "it is in a window that is gone, nothing of it can be seen");
+                CHECK_MSG(modal->Viewport->GetMainRect().Contains(modal->Rect()), from + "a part of it is cut off");
+                CHECK_MSG(hides || modal->Viewport != ImGui::GetMainViewport(), from + "it is not over the script's window");
+                if (!hides)
+                    run("ask.hide()");
+            }
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -5387,6 +5427,7 @@ namespace Manifold::Tests
             ScriptTextPutBack();
             ScriptFormats();
             ScriptQuestions();
+            ScriptModalOfAHiddenWindow();
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             ModulesReadAgainWhileDrawn();
             PatchesOfOneModule(target);

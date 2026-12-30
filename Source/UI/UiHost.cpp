@@ -438,7 +438,9 @@ namespace Manifold::UI
         bool open = true;
         const std::string_view glyph = IconGlyph(window.Icon);
         const std::string title = window.Title.empty() ? std::string("Script") : window.Title;
-        const ImGuiID viewport = m_modalViewport && ImGui::FindViewportByID(m_modalViewport) ? m_modalViewport : 0;
+        // ∑ The viewport of a window the script has just hidden is still known, but nothing in it is shown any more.
+        const auto* over = static_cast<const ImGuiViewportP*>(ImGui::FindViewportByID(m_modalViewport));
+        const ImGuiID viewport = over && (!over->Window || over->Window->Active) ? m_modalViewport : 0;
         const bool visible = BeginModal(popup.c_str(), glyph.empty() ? ICON_FA_WINDOW_RESTORE : std::string(glyph).c_str(), title.c_str(), window.AutoSize ? ImVec2(0.0f, 0.0f) : size, &open, viewport, flags);
         if (visible)
         {
