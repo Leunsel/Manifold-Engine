@@ -391,9 +391,11 @@ namespace Manifold::Target
                     {
                         std::uint8_t clear[64] = {};
                         process->Write(literal, clear, sizeof(clear));
-                        exec("mono_field_static_get_value", vtable, *field, literal);
-                        member.LiteralBytes.resize(member.Type.ValueType ? static_cast<std::size_t>(member.Type.Size) : pointer);
-                        process->ReadExact(literal, member.LiteralBytes.data(), member.LiteralBytes.size());
+                        if (exec("mono_field_static_get_value", vtable, *field, literal))
+                        {
+                            member.LiteralBytes.resize(member.Type.ValueType ? static_cast<std::size_t>(member.Type.Size) : pointer);
+                            process->ReadExact(literal, member.LiteralBytes.data(), member.LiteralBytes.size());
+                        }
                     }
                 }
                 if (layout.Enum && depth == 0)
@@ -571,10 +573,12 @@ namespace Manifold::Target
                     {
                         const std::uint8_t clear[8] = {};
                         process->Write(literal, clear, sizeof(clear));
-                        Call("il2cpp_field_static_get_value", field, literal);
-                        member.LiteralBytes.resize(static_cast<std::size_t>(std::max(1, member.Type.Size)));
-                        process->ReadExact(literal, member.LiteralBytes.data(), member.LiteralBytes.size());
-                        AddEnumValue(layout, member);
+                        if (Call("il2cpp_field_static_get_value", field, literal))
+                        {
+                            member.LiteralBytes.resize(static_cast<std::size_t>(std::max(1, member.Type.Size)));
+                            process->ReadExact(literal, member.LiteralBytes.data(), member.LiteralBytes.size());
+                            AddEnumValue(layout, member);
+                        }
                     }
                     if (!member.Static && member.Name == "value__")
                         continue;

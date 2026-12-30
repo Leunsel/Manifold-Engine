@@ -16,6 +16,8 @@ extern "C" __declspec(dllexport) volatile long g_il2cppHandleErrors = 0;
 extern "C" __declspec(dllexport) volatile long g_il2cppProbesMade = 0;
 extern "C" __declspec(dllexport) volatile long g_il2cppProbesLive = 0;
 extern "C" __declspec(dllexport) volatile long g_il2cppRunInBackground = 0;
+// While set, reading a constant that is 1 does not return.
+extern "C" __declspec(dllexport) volatile long g_il2cppConstantHold = 0;
 extern "C" __declspec(dllexport) volatile long g_il2cppPaused = 0;
 // Which object finder the last search called: 1 Object.FindObjectsOfType,
 // 2 Resources.FindObjectsOfTypeAll, 3 FindObjectsByType(Type, FindObjectsInactive),
@@ -913,6 +915,8 @@ extern "C"
     __declspec(dllexport) void* il2cpp_class_get_static_field_data(const FakeIl2CppClass* klass) { return klass->StaticData; }
     __declspec(dllexport) void il2cpp_field_static_get_value(const FakeFieldInfo* field, void* value)
     {
+        while (g_il2cppConstantHold && (field->Flags & 0x40) && field->Literal == 1)
+            ::Sleep(1);
         if (field->Flags & 0x40)
         {
             const int literal = static_cast<int>(field->Literal);

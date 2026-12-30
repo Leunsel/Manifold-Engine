@@ -12,8 +12,10 @@
 #include "Target/Mono.h"
 #include "Target/UnityExplorer.h"
 #include "Generated/IconsFontAwesome5.h"
+#include "Target/ManagedAgent.h"
 #include "Target/FakeUnreal.h"
 #include "Target/Process.h"
+#include "Target/RemoteCall.h"
 #include "UI/MonoWindow.h"
 #include "UI/UnrealWindow.h"
 #include "UI/UiHost.h"
@@ -36,6 +38,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace Manifold::Tests
@@ -4435,6 +4438,168 @@ namespace Manifold::Tests
             CHECK_MSG(alike.find("stands for another property or for none") != std::string::npos, "the menu does not say why it hands out no symbol");
         }
 
+        struct AgentTag {};
+        struct MailboxTag {};
+        struct RequestTag {};
+        struct CapacityTag {};
+        struct AgentProcessTag {};
+        constexpr auto Private(AgentTag);
+        constexpr auto Private(MailboxTag);
+        constexpr auto Private(RequestTag);
+        constexpr auto Private(CapacityTag);
+        constexpr auto Private(AgentProcessTag);
+        template struct Reach<AgentTag, &Target::UnityExplorer::m_agent>;
+        template struct Reach<MailboxTag, &Target::AgentLink::m_mailbox>;
+        template struct Reach<RequestTag, &Target::AgentLink::m_request>;
+        template struct Reach<CapacityTag, &Target::AgentLink::m_capacity>;
+        template struct Reach<AgentProcessTag, &Target::AgentLink::m_process>;
+
+        // Stands in for the managed agent, which the Mono test game cannot run: its mailbox in the game, and a thread that answers
+        // the native calls of a request while the game runs frames, as Agent.Tick does. They run on a thread of their own in the game.
+        struct FakeAgent
+        {
+            std::shared_ptr<Target::Process> Process;
+            Target::RemoteCall Main;
+            std::uint64_t Box = 0;
+            std::uint64_t Request = 0;
+            std::uint64_t Response = 0;
+            std::atomic<bool> Frames = true;
+            std::atomic<std::uint64_t> StopBefore = 0; // the game stops running frames when a request comes that calls this
+            std::atomic<int> Ran = 0;
+            std::atomic<bool> Ended = false;
+            std::thread Thread;
+
+            explicit FakeAgent(UnityGame& game) : Process(game.App.Process())
+            {
+                using namespace Target::AgentProtocol;
+                Box = Process->Allocate(0x1000, PAGE_READWRITE).ValueOr(0);
+                Request = Process->Allocate(0x10000, PAGE_READWRITE).ValueOr(0);
+                Response = Process->Allocate(0x1000, PAGE_READWRITE).ValueOr(0);
+                CHECK(Box && Request && Response && Main.Start(Process).Ok());
+                Set(kOffState, kStateHooked);
+                Process->Write(Box + kOffResponse, &Response, static_cast<std::size_t>(Process->PointerSize()));
+                CHECK(game.Unity().RunForScript("The agent", [&]
+                    {
+                        auto& agent = game.Unity().*Private(AgentTag{});
+                        agent = std::make_unique<Target::AgentLink>(game.App.Mono());
+                        (*agent).*Private(MailboxTag{}) = Box;
+                        (*agent).*Private(RequestTag{}) = Request;
+                        (*agent).*Private(CapacityTag{}) = 0x10000;
+                        (*agent).*Private(AgentProcessTag{}) = Process;
+                        return Status::Success();
+                    })->Wait(std::chrono::seconds(20)).Ok());
+                Thread = std::thread([this] { Run(); });
+            }
+
+            ~FakeAgent()
+            {
+                Ended = true;
+                Thread.join();
+                Set(Target::AgentProtocol::kOffState, Target::AgentProtocol::kStateIdle);
+                Main.Stop();
+            }
+
+            std::uint32_t Get(std::uint32_t offset) const
+            {
+                std::uint32_t value = 0;
+                Process->ReadExact(Box + offset, &value, sizeof(value));
+                return value;
+            }
+
+            void Set(std::uint32_t offset, std::uint32_t value) const { Process->Write(Box + offset, &value, sizeof(value)); }
+
+            void Run()
+            {
+                using namespace Target::AgentProtocol;
+                std::uint32_t last = 0;
+                for (; !Ended; ::Sleep(2))
+                {
+                    if (!Frames)
+                        continue;
+                    Set(kOffFrames, Get(kOffFrames) + 1);
+                    const std::uint32_t seq = Get(kOffRequestSeq);
+                    if (seq == last)
+                        continue;
+                    std::uint32_t head[3] = {};
+                    std::uint64_t call[5] = {};
+                    Process->ReadExact(Request, head, sizeof(head));
+                    Process->ReadExact(Request + sizeof(head), call, sizeof(call));
+                    if (StopBefore && call[0] == StopBefore)
+                    {
+                        StopBefore = 0;
+                        Frames = false;
+                        continue;
+                    }
+                    const bool native = head[0] == 1 && head[1] == Native;
+                    std::uint64_t value = 0;
+                    const bool ran = native && Main.Call(call[0], call[1], call[2], call[3], call[4], value).Ok();
+                    Ran += ran;
+                    const std::uint32_t answer[6] = { 1, head[1], ran ? 0u : 1u, 8, static_cast<std::uint32_t>(value), static_cast<std::uint32_t>(value >> 32) };
+                    Process->Write(Response, answer, sizeof(answer));
+                    Set(kOffResponseSize, sizeof(answer));
+                    Set(kOffDoneSeq, last = seq);
+                }
+            }
+        };
+
+        // The game does not answer for Fight, the second constant of an IL2CPP enum: it has no value, not 0, until it does.
+        void UnansweredIl2CppConstantHasNoValue(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--il2cpp --il2cpp-scene");
+            if (!game.Window)
+                return;
+            const auto hold = [&](std::int32_t on)
+                {
+                    CHECK(game.App.Process()->Write(game.App.Evaluate(target.stem().string() + ".g_il2cppConstantHold").value_or(0), &on, sizeof(on)).Ok());
+                };
+            const auto names = [&]
+                {
+                    std::string text;
+                    CHECK(game.App.Lua().RunWithResult("local t = {} for i, e in ipairs(manifold.mono.enum('Game.Mode') or {}) do t[i] = e.name .. '=' .. e.value end return table.concat(t, ' ')", "enum", text).Ok());
+                    return text;
+                };
+            hold(1);
+            const std::string unanswered = names();
+            hold(0);
+            CHECK_MSG(unanswered == "Idle=0", "an IL2CPP enum has a constant the game did not answer for (right is Fight=1): " + unanswered);
+            std::string later;
+            for (int i = 0; i < 100 && (later = names()) != "Idle=0 Fight=1 Flee=2"; ++i)
+                ::Sleep(20);
+            CHECK_MSG(later == "Idle=0 Fight=1 Flee=2", "once the game answers, the enum is " + later);
+        }
+
+        // A constant that the game did not answer for has no value: not 0, and not what the late answer for one before it left.
+        void UnansweredConstantHasNoValue(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::UnityExplorer& unity = game.Unity();
+            FakeAgent agent(game);
+            const auto symbol = [&](const std::string& export_) { return game.App.Evaluate(target.stem().string() + export_).value_or(0); };
+            const std::uint64_t keys = game.App.Process()->ReadPointer(symbol(".g_apiKeysClass")).value_or(0);
+            agent.StopBefore = symbol(".mono_field_static_get_value");
+            unity.CachedLayout(keys);
+            for (int i = 0; i < 500 && agent.Frames; ++i)
+                ::Sleep(10);
+            CHECK_MSG(!agent.Frames, "the explorer asked for no constant of the enum");
+            ::Sleep(4000); // the explorer waits 3 s for the first one, and shorter for those behind it
+            agent.Frames = true;
+            game.Settle();
+            std::shared_ptr<const Target::MonoClassLayout> layout;
+            for (int i = 0; i < 500 && !(layout = unity.CachedLayout(keys)); ++i)
+                ::Sleep(10);
+            CHECK(layout);
+            std::string wrong;
+            for (std::size_t i = 0; layout && i < layout->EnumValues.size(); ++i)
+            {
+                const Target::MonoEnumValue& entry = layout->EnumValues[i];
+                if (entry.Name != "Key" + std::to_string(entry.Value - 1000))
+                    wrong += " " + entry.Name + " = " + std::to_string(entry.Value);
+            }
+            CHECK_MSG(wrong.empty(), "constants the game did not answer for are shown with a value (right is Key0 = 1000 and so on):" + wrong);
+        }
+
         // The Mono test game has no agent, so its scene list is made here and reading the children of an object fails.
         void UnreadableChildrenKeepTheirCount(const std::filesystem::path& target)
         {
@@ -5158,6 +5323,8 @@ namespace Manifold::Tests
             LateTypeIsReadAgain(target);
             MethodOfAStillGameIsNotGuessed(target);
             OffsetSymbolOfAnotherProperty();
+            UnansweredIl2CppConstantHasNoValue(target);
+            UnansweredConstantHasNoValue(target);
             UnreadableChildrenKeepTheirCount(target);
             EndedRequestLeavesTheNewOneWaiting(target);
             ThreadStaticHasNoAddress(target);

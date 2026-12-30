@@ -263,6 +263,25 @@ namespace
     const FakeImage kApiImage = { "Assembly-Api", kApiClasses, 6 };
     bool g_monoApi = false;
 
+    // An enum with many names, as for the keys of a keyboard: Key0 = 1000, Key1 = 1001 and so on.
+    struct ApiKeys
+    {
+        std::vector<std::string> Names;
+        std::vector<FakeField> Fields{ { "value__", 2 * kApiPointer, 0x08, 0 } };
+        FakeVTable VTable{};
+        FakeClass Class{};
+        ApiKeys()
+        {
+            for (int i = 0; i < 40; ++i)
+                Names.push_back("Key" + std::to_string(i));
+            for (int i = 0; i < 40; ++i)
+                Fields.push_back({ Names[static_cast<std::size_t>(i)].c_str(), 0, 0x08, 0x50, nullptr, 1000 + i });
+            Class = { "Game", "Keys", nullptr, 0, Fields.data(), static_cast<int>(Fields.size()), &kApiImage, true, 4, 0x08, 0, nullptr, nullptr, nullptr, &VTable };
+            VTable.Klass = &Class;
+        }
+    };
+    ApiKeys g_apiKeys;
+
     // A tiny JIT-info table so MethodNameAt (reverse resolution) has something to
     // find: the code of FakeAdd (= Game.Player:TakeDamage's compiled address)
     // maps back to that method. mono_jit_info_table_find reports null outside the
@@ -300,6 +319,7 @@ namespace
     }
 }
 
+extern "C" __declspec(dllexport) const void* g_apiKeysClass = &g_apiKeys.Class;
 extern "C" __declspec(dllexport) FakeObject g_fakePlayer = { &g_playerVT, 1000, 30 };
 extern "C" __declspec(dllexport) FakeObject g_fakeList = { &g_listVT, 0, 0 };
 extern "C" __declspec(dllexport) FakeObject g_fakeWild = { &g_wildVT, 0, 0 };
