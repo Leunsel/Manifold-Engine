@@ -296,7 +296,13 @@ namespace Manifold::Target
             if (const auto it = m_fieldTypes.find(typeClass); it != m_fieldTypes.end())
                 return it->second;
         }
-        const auto name = m_layout.FField ? NameAt(typeClass) : NameOf(typeClass);
+        auto name = m_layout.FField ? NameAt(typeClass) : NameOf(typeClass);
+        if (m_layout.FField && !EndsWith(name.value_or(""), "Property"))
+        {
+            // ∑ UE 5.8: the name comes after the virtual table of FFieldClass, as in ProbeChain.
+            if (const auto later = NameAt(typeClass + static_cast<std::uint64_t>(m_pointer)); later && EndsWith(*later, "Property"))
+                name = later;
+        }
         if (name)
         {
             std::lock_guard lock(m_lock);

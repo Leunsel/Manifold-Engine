@@ -1125,6 +1125,7 @@ namespace Manifold::Tests
         VariantLayout(engine, { .Doubles = true, .SplitEnum = true, .NoMaxEnum = true }, "UE 5.7 enum without _MAX");
         VariantLayout(engine, { .NoMaxEnum = true }, "enum without _MAX");
         VariantLayout(engine, { .Doubles = true, .SplitEnum = true, .CountsFirst = true }, "UE 5.8 object array with the counts first");
+        VariantLayout(engine, { .Doubles = true, .SplitEnum = true, .VirtualFieldClass = true }, "UE 5.8 field class with a virtual table");
         {
             // Issue #4: a class with more rows than one fill writes is cut at the limit and says so; a fill with room for
             // more starts with the same rows (so expanded rows and the selection stay) and is complete.

@@ -101,6 +101,8 @@ namespace FakeUnreal
         bool Containers = false;
         // UE 5.8: TUObjectArray is Objects, NumElements, MaxElements, NumChunks, MaxChunks, PreAllocatedObjects.
         bool CountsFirst = false;
+        // UE 5.8: FFieldClass has a virtual table, so its name comes one pointer later.
+        bool VirtualFieldClass = false;
     };
 
     inline constexpr int kLocationDouble = 0x120;
@@ -137,6 +139,7 @@ namespace FakeUnreal
         bool Build(const Variant& variant = {})
         {
             const Offsets& o = kNative;
+            m_virtualFieldClass = variant.VirtualFieldClass;
             const int component = variant.Doubles ? 8 : 4;
             const int locationAt = variant.Doubles ? kLocationDouble : kLocation;
             m_names = Allocate(0x10000);
@@ -473,7 +476,9 @@ namespace FakeUnreal
         {
             const std::uintptr_t at = reinterpret_cast<std::uintptr_t>(m_fields) + m_fieldUsed;
             m_fieldUsed += kFieldStride;
-            Put<std::uint32_t>(at, 0, Name(name));
+            if (m_virtualFieldClass)
+                Put<std::uintptr_t>(at, 0, reinterpret_cast<std::uintptr_t>(g_vtable));
+            Put<std::uint32_t>(at, m_virtualFieldClass ? kNative.Pointer : 0, Name(name));
             return at;
         }
 
@@ -500,6 +505,7 @@ namespace FakeUnreal
         std::uint8_t* m_bigInstance = nullptr;
         std::size_t m_used = 0;
         std::size_t m_fieldUsed = 0;
+        bool m_virtualFieldClass = false;
         std::map<std::string, std::uint32_t> m_known;
     };
 }

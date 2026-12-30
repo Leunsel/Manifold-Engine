@@ -1476,7 +1476,9 @@ namespace Manifold::Target
                         for (int slot = m_pointer; slot <= name - m_pointer; slot += m_pointer)
                         {
                             const std::uint64_t fieldClass = ReadObject(x + static_cast<std::uint64_t>(slot));
-                            if (fieldClass && IsPropertyKind(NameAt(fieldClass).value_or("")))
+                            // ∑ UE 5.8 gives FFieldClass a virtual table, so its name comes one pointer later.
+                            if (fieldClass && (IsPropertyKind(NameAt(fieldClass).value_or("")) ||
+                                                  IsPropertyKind(NameAt(fieldClass + static_cast<std::uint64_t>(m_pointer)).value_or(""))))
                             {
                                 m_layout.FieldClass = slot;
                                 break;
