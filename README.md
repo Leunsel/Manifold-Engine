@@ -140,7 +140,7 @@ As many windows as you like (`Ctrl+M`), each with its own File, Search, View, De
 - Byte search, assembly search (`Ctrl+Shift+F`), ten bookmarks, references (`X`), copying with names or module offsets, saving and loading regions, filling memory, allocating memory, creating a thread and injecting a DLL.
 - **Comments** on any instruction (`Ctrl+Shift+C`), saved in the table, and a **Comment List** (`Ctrl+Alt+Shift+C`).
 - **Opcode Converter** (`Ctrl+Alt+O`): bytes to instructions and back, for x64 or x86, at an address.
-- Tools → Scan for Patches compares each module's code with its file on disk and lists hooks, injected jumps and patched bytes.
+- Tools → Scan for Patches compares each module's code with its file on disk and lists hooks, injected jumps and patched bytes, for all modules or one picked from a list.
 
 ### Debugger
 

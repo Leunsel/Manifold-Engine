@@ -153,6 +153,8 @@ namespace Manifold::UI
         for (std::size_t i = 0; i < m_result->Patches.size(); ++i)
         {
             const Target::CodePatch& patch = m_result->Patches[i];
+            if (!m_module.empty() && patch.Module != m_module)
+                continue;
             if (m_filter.empty() || ContainsNoCase(patch.Module, m_filter) || ContainsNoCase(Hex(patch.Address), m_filter))
                 visible.push_back(i);
         }
@@ -265,8 +267,31 @@ namespace Manifold::UI
             return;
         m_result = std::move(collected);
         m_seconds = m_task.Seconds();
+        if (std::none_of(m_result->Modules.begin(), m_result->Modules.end(), [&](const Target::ModulePatchSummary& summary) { return summary.Module == m_module; }))
+            m_module.clear();
         const std::size_t count = m_result->Patches.size();
         LOG_INFO("Patches", std::to_string(count) + (count == 1 ? " patch in " : " patches in ") + std::to_string(m_result->Modules.size()) + " modules");
+    }
+
+    void PatchScanWindow::ModuleCombo()
+    {
+        ImGui::SetNextItemWidth(Px(200.0f));
+        if (!ImGui::BeginCombo("##module", m_module.empty() ? "All modules" : m_module.c_str(), ImGuiComboFlags_HeightLarge))
+            return;
+        if (ImGui::Selectable("All modules", m_module.empty()))
+            m_module.clear();
+        std::map<std::string, std::size_t> modules;
+        if (m_result)
+        {
+            for (const Target::CodePatch& patch : m_result->Patches)
+                ++modules[patch.Module];
+        }
+        for (const auto& [module, patches] : modules)
+        {
+            if (ImGui::Selectable((module + "  ·  " + std::to_string(patches) + "###" + module).c_str(), module == m_module))
+                m_module = module;
+        }
+        ImGui::EndCombo();
     }
 
     std::vector<Disasm::Instruction> PatchScanWindow::Listing(std::uint64_t address, std::span<const std::uint8_t> bytes, std::uint64_t size, int limit) const
@@ -288,7 +313,7 @@ namespace Manifold::UI
         std::vector<const Target::ModulePatchSummary*> notes;
         for (const Target::ModulePatchSummary& summary : m_result->Modules)
         {
-            if (summary.TooMany || !summary.Problem || summary.UnreadableBytes)
+            if ((m_module.empty() || summary.Module == m_module) && (summary.TooMany || !summary.Problem || summary.UnreadableBytes))
                 notes.push_back(&summary);
         }
         if (notes.empty())
@@ -453,9 +478,11 @@ namespace Manifold::UI
             Start();
         ImGui::EndDisabled();
         ImGui::SameLine();
+        ModuleCombo();
+        FlowNext(Px(200.0f));
         ImGui::SetNextItemWidth(Px(200.0f));
         InputTextWithHint("##filter", ICON_FA_SEARCH " Module or address", m_filter);
-        ImGui::SameLine(0.0f, Px(12.0f));
+        FlowNext(Px(200.0f));
         if (running)
         {
             const Target::PatchScanProgress& progress = m_task.State();

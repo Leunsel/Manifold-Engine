@@ -24,6 +24,7 @@ namespace Manifold::UI
         void Start();
         void Collect();
         void MenuBar();
+        void ModuleCombo();
         std::vector<std::size_t> VisibleRows() const;
         void RestoreAll(const std::vector<std::size_t>& rows);
         Status Restore(const Target::CodePatch& patch);
@@ -35,6 +36,7 @@ namespace Manifold::UI
         Workspace& m_workspace;
         bool m_windowsModules = false;
         bool m_allNotes = false;
+        std::string m_module;   // empty: all
         std::string m_filter;
         std::shared_ptr<Target::Process> m_scanned;
         BackgroundTask<Target::PatchScanResult, Target::PatchScanProgress> m_task;

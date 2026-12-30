@@ -4338,6 +4338,73 @@ namespace Manifold::Tests
             check("Memory scan options > Limit to a module");
         }
 
+        // Never called: its bytes are patched below. The numbers keep it from being folded with another function.
+        __declspec(noinline) int CodeToPatch(int value)
+        {
+            return value * 7919 + 104729;
+        }
+
+        // Scan for Patches lists the module picked in its combo box alone, until a scan no longer finds that module.
+        void PatchesOfOneModule(const std::filesystem::path& targetPath)
+        {
+            const HMODULE mapped = ::LoadLibraryExW(targetPath.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+            CHECK(mapped != nullptr);
+            if (!mapped)
+                return;
+            const std::uint8_t* image = reinterpret_cast<const std::uint8_t*>(mapped);
+            const auto* headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + reinterpret_cast<const IMAGE_DOS_HEADER*>(image)->e_lfanew);
+            const auto flip = [](const void* code) {
+                const std::uint8_t byte = static_cast<std::uint8_t>(*static_cast<const std::uint8_t*>(code) ^ 0xFF);
+                CHECK(::WriteProcessMemory(::GetCurrentProcess(), const_cast<void*>(code), &byte, 1, nullptr));
+            };
+            const void* own = reinterpret_cast<const void*>(&CodeToPatch);
+            flip(own);
+            flip(image + headers->OptionalHeader.AddressOfEntryPoint);
+            {
+                Settings settings;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                const std::string ownRow = engine.Process()->MainModule()->Name + "+";
+                const std::string mappedRow = WideToUtf8(targetPath.filename().wstring()) + "+";
+                const auto scan = [&] {
+                    CHECK(frames.Activate(workspace, "###patchscan", ICON_FA_SEARCH "  Scan"));
+                    for (int i = 0; i < 1000 && (i < 2 || engine.Work().Busy()); ++i)
+                    {
+                        ::Sleep(i < 2 ? 0 : 10);
+                        engine.Tick();
+                        frames.Frames(workspace, 1);
+                    }
+                    frames.Frames(workspace, 2);
+                };
+                const auto rows = [&] {
+                    std::string text;
+                    frames.Frame([&] {
+                        ImGui::LogToBuffer();
+                        workspace.Draw();
+                        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                        ImGui::LogFinish();
+                    });
+                    return std::string(text.find(ownRow) != std::string::npos ? "own " : "") + (text.find(mappedRow) != std::string::npos ? "mapped" : "");
+                };
+                workspace.OpenPatchScan();
+                frames.Frames(workspace, 3);
+                scan();
+                CHECK_EQ(rows(), std::string("own mapped"));
+                frames.Activate(workspace, "###patchscan", "##module");
+                frames.Activate(workspace, "##Combo_", ("###" + WideToUtf8(targetPath.filename().wstring())).c_str());
+                CHECK_EQ(rows(), std::string("mapped"));
+                scan();
+                CHECK_EQ(rows(), std::string("mapped"));
+                ::FreeLibrary(mapped);
+                scan();
+                CHECK_EQ(rows(), std::string("own "));
+            }
+            flip(own);
+        }
+
         int RunWorkspaceTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -4407,6 +4474,7 @@ namespace Manifold::Tests
             ScriptQuestions();
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             ModulesReadAgainWhileDrawn();
+            PatchesOfOneModule(target);
             return Totals().Failures - before;
         }
     }
