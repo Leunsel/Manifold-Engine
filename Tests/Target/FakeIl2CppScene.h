@@ -19,6 +19,8 @@ extern "C" __declspec(dllexport) volatile long g_il2cppRunInBackground = 0;
 // While set, reading a constant that is 1 does not return.
 extern "C" __declspec(dllexport) volatile long g_il2cppConstantHold = 0;
 extern "C" __declspec(dllexport) volatile long g_il2cppPaused = 0;
+// While set, the walk over the properties of the int? does not return.
+extern "C" __declspec(dllexport) volatile long g_il2cppNullableHold = 0;
 // Which object finder the last search called: 1 Object.FindObjectsOfType,
 // 2 Resources.FindObjectsOfTypeAll, 3 FindObjectsByType(Type, FindObjectsInactive),
 // 4 FindObjectsByType(Type, FindObjectsInactive, FindObjectsSortMode); 10 is
@@ -884,6 +886,8 @@ extern "C"
     }
     __declspec(dllexport) const FakePropertyInfo* il2cpp_class_get_properties(const FakeIl2CppClass* klass, void** iter)
     {
+        while (g_il2cppNullableHold && klass == &g_nullableInt)
+            ::Sleep(1);
         if (!iter || !klass->PropertyCount)
             return nullptr;
         const FakePropertyInfo* property = static_cast<const FakePropertyInfo*>(*iter);

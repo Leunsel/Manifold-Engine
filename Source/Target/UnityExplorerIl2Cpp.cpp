@@ -339,7 +339,8 @@ namespace Manifold::Target
                 // ∑ The box of a Nullable is its value alone, or null (seen in 18 runtimes); older ones keep the value first, newer ones hasValue.
                 if (type.Name.starts_with("System.Nullable<"))
                 {
-                    for (const MonoMember& field : Owner.LoadLayout(type.Class)->Members)
+                    const std::shared_ptr<const MonoClassLayout> layout = Owner.LoadLayout(type.Class);
+                    for (const MonoMember& field : layout->Members)
                     {
                         const std::size_t at = static_cast<std::size_t>(field.Offset) - static_cast<std::size_t>(Layout.ObjectHeader);
                         if (field.Kind != MonoMemberKind::Field || field.Static || at >= size)

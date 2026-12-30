@@ -25,7 +25,33 @@
 #include <utility>
 #include <vector>
 
+#include <malloc.h>
 #include <windows.h>
+
+namespace
+{
+    std::atomic<bool> g_overwriteFreed = false;
+
+    struct OverwriteFreed
+    {
+        OverwriteFreed() { g_overwriteFreed = true; }
+        ~OverwriteFreed() { g_overwriteFreed = false; }
+    };
+}
+
+#if !__has_feature(address_sanitizer) // it brings a delete of its own, and finds such a use by itself
+// ∑ The delete of the whole test program: what is used after it was freed is the same every time while g_overwriteFreed is set.
+void operator delete(void* block) noexcept
+{
+    if (block && g_overwriteFreed)
+    {
+        volatile std::uint8_t* bytes = static_cast<std::uint8_t*>(block);
+        for (std::size_t i = _msize(block); i > 0; --i)
+            bytes[i - 1] = 0xDD;
+    }
+    std::free(block);
+}
+#endif
 
 namespace Manifold::Tests
 {
@@ -92,6 +118,7 @@ namespace Manifold::Tests
         struct ScratchTag {};
         struct CallTag {};
         struct StateLockTag {};
+        struct LayoutsTag {};
         constexpr auto Private(ExpandNodeTag);
         constexpr auto Private(ExpandSceneTag);
         constexpr auto Private(ControlTag);
@@ -99,6 +126,7 @@ namespace Manifold::Tests
         constexpr auto Private(ScratchTag);
         constexpr auto Private(CallTag);
         constexpr auto Private(StateLockTag);
+        constexpr auto Private(LayoutsTag);
         template struct Reach<ExpandNodeTag, &Target::UnityExplorer::DoExpandNode>;
         template struct Reach<ExpandSceneTag, &Target::UnityExplorer::DoExpandScene>;
         template struct Reach<ControlTag, &Target::RemoteCall::m_control>;
@@ -106,6 +134,7 @@ namespace Manifold::Tests
         template struct Reach<ScratchTag, &Target::RemoteCall::m_data>;
         template struct Reach<CallTag, &Target::MonoBridge::m_call>;
         template struct Reach<StateLockTag, &Target::UnityExplorer::m_stateLock>;
+        template struct Reach<LayoutsTag, &Target::UnityExplorer::m_layouts>;
 
         std::uint64_t ReadValue(const Target::Process& process, std::uint64_t address)
         {
@@ -501,6 +530,27 @@ namespace Manifold::Tests
             }
         }
 
+        // A class that could not be read to its end is not kept: only the caller has it, and what was read of it still counts.
+        void CheckNullableNotKept(Target::UnityExplorer& unity, const Target::Process& process, std::uint64_t hold, std::uint64_t health)
+        {
+            const auto set = [&](std::int32_t value) { CHECK(process.Write(hold, &value, sizeof(value)).Ok()); };
+            std::optional<Target::UnityInspection> inspection = Inspected(unity, health);
+            Act(unity, [&] { unity.SetMember(inspection->Id, MemberNamed(*inspection->Layout, Target::MonoMemberKind::Property, "Lives"), "(true, 7)"); });
+            {
+                std::lock_guard state(unity.*Private(StateLockTag{}));
+                (unity.*Private(LayoutsTag{})).clear();
+            }
+            set(1);
+            {
+                const OverwriteFreed overwrite;
+                inspection = Inspected(unity, health);
+            }
+            set(0);
+            CHECK_MSG(inspection && inspection->Error.empty(), inspection ? inspection->Error : "no inspection");
+            const std::string shown = ValueShown(unity, *inspection, Target::MonoMemberKind::Property, "Lives").Text;
+            CHECK_MSG(shown == "(true, 7)", "the property int? (true, 7), whose class was not read to its end, shows " + shown);
+        }
+
         bool Near(const float* actual, float x, float y, float z)
         {
             return std::fabs(actual[0] - x) < 0.001f && std::fabs(actual[1] - y) < 0.001f && std::fabs(actual[2] - z) < 0.001f;
@@ -803,6 +853,7 @@ namespace Manifold::Tests
                 return index >= 0 ? std::make_pair(unity.Shown(layout->Members[static_cast<std::size_t>(index)], value), value) : std::make_pair(Target::MonoShown{}, value);
             };
         CheckNullable(unity, health, false);
+        CheckNullableNotKept(unity, process, engine.Evaluate(stem + ".g_il2cppNullableHold").value_or(0), health);
         setMember(Target::MonoMemberKind::Field, "hp", "250");
         CHECK_EQ(FieldShown(unity, *layout, "hp", health).Text, std::string("250"));
         setMember(Target::MonoMemberKind::Property, "Hp", "300");
