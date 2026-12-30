@@ -1059,6 +1059,8 @@ namespace Manifold::UI
                     auto it = m_resolved.find(index);
                     if (it == m_resolved.end())
                     {
+                        if (m_engine.Debugger().Stepping())
+                            return 0;
                         const auto address = m_engine.Mono().AddressOf(m_selectedName + ":" + method.Name);
                         if (!address && m_engine.Mono().Held())
                             return 0;

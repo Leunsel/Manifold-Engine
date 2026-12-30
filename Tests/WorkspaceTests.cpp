@@ -5769,6 +5769,7 @@ namespace Manifold::Tests
             ClassPickedInAHeldGameIsReadLater(target);
             MethodsOfAHeldGameAreAskedAgain(target);
             StepsDoNotAskForTheClassShown(target, false);
+            StepsDoNotAskForTheClassShown(target, true);
             EditKeepsTheMessageBeforeIt(target);
             EndedSearchLeavesTheNewOneWaiting(target);
             LateTypeIsReadAgain(target);
