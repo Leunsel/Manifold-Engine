@@ -487,9 +487,9 @@ namespace Manifold::UI
         FlowNext(Px(200.0f));
         ImGui::SetNextItemWidth(Px(200.0f));
         InputTextWithHint("##filter", ICON_FA_SEARCH " Module or address", m_filter);
-        FlowNext(Px(200.0f));
         if (running)
         {
+            FlowNext(Px(200.0f));
             const Target::PatchScanProgress& progress = m_task.State();
             if (TaskStatus("Module " + std::to_string(std::min(progress.Done.load() + 1, std::max(1, progress.Total.load()))) + " of " + std::to_string(progress.Total.load())))
                 m_task.Cancel();
@@ -500,14 +500,17 @@ namespace Manifold::UI
             for (const Target::ModulePatchSummary& summary : m_result->Modules)
                 code += summary.CodeBytes;
             const std::size_t count = m_result->Patches.size();
-            ImGui::AlignTextToFramePadding();
             const std::size_t modules = m_result->Modules.size();
-            Muted(std::to_string(count) + (count == 1 ? " patch" : " patches") + "  ·  " + std::to_string(modules) + (modules == 1 ? " module  ·  " : " modules  ·  ") +
-                  ByteSize(code) + " of code  ·  " + Format("%.2f s", m_seconds));
+            const std::string found = std::to_string(count) + (count == 1 ? " patch" : " patches") + "  ·  " + std::to_string(modules) +
+                  (modules == 1 ? " module  ·  " : " modules  ·  ") + ByteSize(code) + " of code  ·  " + Format("%.2f s", m_seconds);
+            FlowNext(ImGui::CalcTextSize(found.c_str()).x);
+            ImGui::AlignTextToFramePadding();
+            Muted(found);
             if (m_scanned && !StillOpen(engine, m_scanned))
             {
-                ImGui::SameLine(0.0f, Px(12.0f));
-                ImGui::TextColored(ManifoldTheme::Warning, ICON_FA_EXCLAMATION_TRIANGLE "  From %s (%u), which is no longer open", m_scanned->Name().c_str(), m_scanned->Id());
+                const std::string closed = Format(ICON_FA_EXCLAMATION_TRIANGLE "  From %s (%u), which is no longer open", m_scanned->Name().c_str(), m_scanned->Id());
+                FlowNext(ImGui::CalcTextSize(closed.c_str()).x);
+                TextFitted(closed, 0.0f, ManifoldTheme::Warning);
             }
         }
         ImGui::Spacing();

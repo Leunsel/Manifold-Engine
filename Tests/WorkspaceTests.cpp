@@ -4412,6 +4412,12 @@ namespace Manifold::Tests
                 ::FreeLibrary(mapped);
                 scan();
                 CHECK_EQ(rows(), std::string("own "));
+                engine.CloseProcess();
+                Layout::Audit::SetEnabled(true);
+                frames.Frames(workspace, 5);
+                for (const Layout::Audit::Problem& problem : Layout::Audit::Problems())
+                    CHECK_MSG(problem.What != Layout::Audit::Kind::WindowClipped || problem.WindowName.find("patchscan") == std::string::npos, "Scan for Patches is cut off after its process was closed, by " + std::to_string(problem.Amount) + ": " + problem.Detail);
+                Layout::Audit::SetEnabled(false);
             }
             flip(own);
         }
