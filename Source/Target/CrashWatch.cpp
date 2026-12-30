@@ -206,9 +206,12 @@ namespace Manifold::Target
         }
         const double total = since();
         {
-            std::lock_guard lock(m_lock);
+            std::unique_lock lock(m_lock);
             if (m_session != session || m_process != process)
             {
+                lock.unlock();
+                if (Status stopped = Invoke(*process, block, call, serial, Crash::CallStop); !stopped && process->Alive())
+                    LOG_WARN("Crash", stopped.Text);
                 drop();
                 return Failed("the process was closed while the crash watch started");
             }

@@ -5,12 +5,15 @@
 #include "App/Settings.h"
 #include "Core/Text.h"
 #include "Lua/LuaEngine.h"
+#include "Target/AgentLife.h"
 #include "Target/CrashProtocol.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -128,6 +131,11 @@ namespace Manifold::Tests
                 const CrashReport report = AttributeCrash(Capture({ Record(kAccess, 0x402000, 5000) }), Context(kAccess, 5100, { ammo }));
                 CHECK_MSG(report.Crashed && report.Blames.empty() && report.Headline.find("No script's code was involved; the last script switched was \"Infinite Ammo\"") != std::string::npos,
                     report.Headline);
+            }
+            {
+                // The first script crashed the game at once, before the watch was there.
+                const CrashReport report = AttributeCrash(Capture({}), Context(kAccess, 1200, { ammo }));
+                CHECK_MSG(report.Crashed && report.Blames.empty() && report.Headline.find("The last script switched was \"Infinite Ammo\", less than a second before.") != std::string::npos, report.Headline);
             }
             {
                 // A game that ends itself (its crash handler, exit code 3) right after an exception in a script.
@@ -589,6 +597,310 @@ namespace Manifold::Tests
             CHECK(engine.SetActive(data, false).Ok() && !ledger.DataAt(value).has_value());
         }
 
+        // ---- Scripts switched on a worker thread, as the program switches every script of a table ----
+
+        std::optional<ScriptFootprint> Noted(const Engine& engine, std::string_view name)
+        {
+            for (const ScriptFootprint& footprint : engine.ScriptLedger().Footprints())
+            {
+                if (footprint.Label == name)
+                    return footprint;
+            }
+            return std::nullopt;
+        }
+
+        // Also when the script fails: what counts is that its switch is over.
+        void SwitchInBackground(Engine& engine, Table::MemoryRecord& record, bool active)
+        {
+            engine.RequestActive(record, active);
+            Pump(engine, 10000, [&] { return !engine.ActivationPending(record.Id) && !engine.Working(); });
+        }
+
+        const char* const kSite = "[ENABLE]\nalloc(site,$100)\nregistersymbol(site)\nsite:\ndb 90 90 90 90 90 C3\n[DISABLE]\nunregistersymbol(site)\ndealloc(site)\n";
+
+        std::string HookOf(const std::string& body)
+        {
+            return "[ENABLE]\n" + body + "alloc(cave,$100,site)\nlabel(return)\ncave:\n  push 0\n  jmp return\nsite:\n  jmp cave\nreturn:\n[DISABLE]\nsite:\n  db 90 90 90 90 90\ndealloc(cave)\n";
+        }
+
+        void CheckBackground(const std::filesystem::path& path, const char* label)
+        {
+            Child target;
+            Child second;
+            if (!Start(path, target) || !Start(path, second))
+            {
+                Skip("the test target " + path.string() + " could not be started");
+                return;
+            }
+            Settings settings;
+            settings.CrashWatch = true;
+            Engine engine(settings);
+            const bool opened = WaitFor(5000, [&] { return engine.OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok(); });
+            CHECK_MSG(opened, std::string(label) + ": the test target could not be opened");
+            if (!opened)
+                return;
+            engine.SetAsync(true);
+            const std::string prefix = std::string(label) + ": ";
+            const std::string agent = engine.Process()->Is64Bit() ? "ManifoldAgent.dll" : "ManifoldAgent32.dll";
+            Table::AddressList& list = engine.Table();
+
+            // Nothing is loaded into the game for a script that wrote nothing or that failed half way.
+            Table::MemoryRecord& idle = list.AddScript("Idle", "[ENABLE]\nalloc(idle,$100)\nregistersymbol(idle)\n[DISABLE]\nunregistersymbol(idle)\ndealloc(idle)\n");
+            SwitchInBackground(engine, idle, true);
+            Table::MemoryRecord& half = list.AddScript("Half", "[ENABLE]\nalloc(half,$100)\nhalf:\n  ret\nassert(idle,90 90)\n[DISABLE]\ndealloc(half)\n");
+            SwitchInBackground(engine, half, true);
+            CHECK_MSG(idle.Active && !half.Active, prefix + idle.LastError);
+            Pump(engine, 300, [] { return false; });
+            engine.Process()->RefreshModules();
+            CHECK_MSG(!engine.Crashes().Running() && !engine.Process()->FindModule(agent) && !Noted(engine, "Half"), prefix + "a script that wrote nothing or failed counts as one that wrote code");
+
+            // Two at once. The agent is held in the middle of its loading: neither the scripts nor the window's frames wait for it.
+            std::atomic<bool> loading = false;
+            std::atomic<bool> go = false;
+            Target::SetAgentLoadProbe([&](std::uint64_t)
+                {
+                    loading = true;
+                    WaitFor(20000, [&] { return go.load(); });
+                });
+            Table::MemoryRecord& site = list.AddScript("Site", kSite);
+            const std::string name = std::string("Hook of ") + label;
+            Table::MemoryRecord& hook = list.AddScript(name, HookOf({}));
+            engine.RequestActive(site, true);
+            engine.RequestActive(hook, true);
+            Pump(engine, 5000, [&] { return hook.Active && loading; });
+            CHECK_MSG(site.Active && hook.Active, prefix + site.LastError + hook.LastError);
+            CHECK_MSG(loading, prefix + "the crash watch was not started after scripts wrote code");
+            const auto noted = Noted(engine, name);
+            CHECK_MSG(noted && noted->RecordId == hook.Id && noted->OffTick == 0, prefix + "a crash report could not name the script, it was not noted");
+            CHECK_MSG(!ScriptRegions(engine.ScriptLedger().Footprints(), 64).empty(), prefix + "the debugger is given no script memory to break in");
+            CHECK_MSG(Logged("\"" + name + "\": The stack is"), prefix + "the warning about the stack was not shown");
+            SwitchInBackground(engine, hook, false);
+            CHECK_MSG(!hook.Active && Noted(engine, name) && Noted(engine, name)->OffTick != 0, prefix + "the script still counts as on after it was switched off");
+
+            // A record is deleted while its script runs: the script is taken out of the game again, and counts as off.
+            Table::MemoryRecord& gone = list.AddScript("Gone", HookOf("{$lua}\nreturn ''\n{$asm}\n"));
+            engine.RequestActive(gone, true);
+            engine.Tick();
+            list.Remove(gone);
+            Pump(engine, 5000, [&] { return !engine.Working(); });
+            CHECK_MSG(Noted(engine, "Gone") && Noted(engine, "Gone")->OffTick != 0, prefix + "a script whose record went away was not noted, or counts as on");
+
+            // Another process is opened while a script runs and the watch of the first still starts.
+            const std::string id = std::to_string(second.Info.dwProcessId);
+            Table::MemoryRecord& moves = list.AddScript("Moves On", "[ENABLE]\nalloc(late,$100)\nlate:\n  ret\n{$lua}\nif not syntaxcheck then openProcess(" + id + ") end\n{$asm}\n[DISABLE]\n");
+            SwitchInBackground(engine, moves, true);
+            CHECK_MSG(engine.Process() && Raw(engine.Process()->Id()) == second.Info.dwProcessId, prefix + "the second process is not open: " + moves.LastError);
+            CHECK_MSG(engine.ScriptLedger().Footprints().empty(), prefix + "what a script put into the first process is noted for the second");
+            Table::MemoryRecord& again = list.AddScript("Again", "[ENABLE]\nalloc(again,$100)\nagain:\n  ret\n[DISABLE]\ndealloc(again)\n");
+            SwitchInBackground(engine, again, true);
+            CHECK_MSG(again.Active && !engine.Crashes().Running(), prefix + again.LastError);
+            Pump(engine, 200, [] { return false; });
+            go = true;
+            Pump(engine, 5000, [&] { return engine.Crashes().Running(); });
+            CHECK_MSG(engine.Crashes().Running(), prefix + "the crash watch of the second process did not start, the first was still starting");
+            Target::SetAgentLoadProbe({});
+            if (!engine.Crashes().Running())
+                return;
+
+            // A script that crashes the game at once is known when the end is examined.
+            Table::MemoryRecord& crasher = list.AddScript("Null Write", CrashScript(engine.Process()->Is64Bit(), Way::InScript, 0));
+            engine.RequestActive(crasher, true);
+            Pump(engine, 200, [&] { return engine.Working(); });
+            CHECK(WaitFor(8000, [&]
+                {
+                    engine.Activation().DrainMainWork();
+                    return ::WaitForSingleObject(second.Info.hProcess, 0) == WAIT_OBJECT_0;
+                }));
+            ::Sleep(1100);  // the next tick looks whether the process is alive, before it takes over the script
+            engine.Tick();
+            const std::optional<CrashReport> report = engine.LastCrash();
+            CHECK_MSG(report && !report->Blames.empty() && report->Blames.front().Label == "Null Write", prefix + (report ? report->Headline : "no crash report"));
+        }
+
+        // At a stop of the Windows debugger no thread of the game runs, and nothing waits for one: a script switched on there starts the watch
+        // once the game goes on, and the process or the program is closed without a pause. The game lives on, also when the stop came while the
+        // watch started and lasted longer than the agent stays without work.
+        void CheckAtStop(const std::filesystem::path& path, const char* label)
+        {
+            enum class Close { Process, Program, ProcessDuringStart };
+            for (const Close how : { Close::Process, Close::Program, Close::ProcessDuringStart })
+            {
+                Child target;
+                if (!Start(path, target))
+                {
+                    Skip("the test target " + path.string() + " could not be started");
+                    return;
+                }
+                Settings settings;
+                settings.CrashWatch = true;
+                settings.UseInProcessDebugger = false;
+                auto engine = std::make_unique<Engine>(settings);
+                const bool opened = WaitFor(5000, [&] { return engine->OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok(); });
+                CHECK_MSG(opened && engine->EnsureDebugger().Ok(), std::string(label) + ": the test target could not be opened or debugged");
+                if (!opened || !engine->Debugger().Attached())
+                    return;
+                engine->SetAsync(true);
+                const auto stop = [&]
+                    {
+                        CHECK(engine->Debugger().BreakNow().Ok());
+                        CHECK_MSG(WaitFor(3000, [&] { return engine->Debugger().Broken(); }), std::string(label) + ": the debugger does not hold the game");
+                    };
+                Table::MemoryRecord& record = engine->Table().AddScript("At A Stop", "[ENABLE]\nalloc(stopcode,$100)\nstopcode:\n  ret\n[DISABLE]\ndealloc(stopcode)\n");
+                std::atomic<bool> loading = false;
+                std::atomic<bool> go = false;
+                if (how == Close::ProcessDuringStart)
+                {
+                    Target::SetAgentLoadProbe([&](std::uint64_t) { loading = true; WaitFor(10000, [&] { return go.load(); }); });
+                    SwitchInBackground(*engine, record, true);
+                    Pump(*engine, 5000, [&] { return loading.load(); });
+                    CHECK(loading);
+                    stop();
+                    go = true;
+                    ::Sleep(1500);
+                }
+                else
+                {
+                    stop();
+                    SwitchInBackground(*engine, record, true);
+                    Pump(*engine, 300, [] { return false; });
+                    CHECK_MSG(record.Active && !engine->Work().Busy("crashwatch"), std::string(label) + ": the crash watch waits for a thread of a game that stands in the debugger");
+                    engine->Debugger().Resume(Debug::ResumeMode::Continue);
+                    Pump(*engine, 5000, [&] { return engine->Crashes().Running(); });
+                    CHECK_MSG(engine->Crashes().Running(), std::string(label) + ": the crash watch did not start once the game went on");
+                    stop();
+                }
+                const ULONGLONG from = ::GetTickCount64();
+                if (how == Close::Program)
+                    engine.reset();
+                else
+                    engine->CloseProcess();
+                const ULONGLONG took = ::GetTickCount64() - from;
+                CHECK_MSG(took < 2000, std::string(label) + ": closing the " + (how == Close::Program ? "program" : "process") + " at a stop of the debugger took " + std::to_string(took) + " ms");
+                CHECK_MSG(::WaitForSingleObject(target.Info.hProcess, 700) == WAIT_TIMEOUT, std::string(label) + ": the game ended after it was closed at a stop" + (how == Close::ProcessDuringStart ? " that came while the watch started" : ""));
+                if (engine)
+                    Pump(*engine, 6000, [&] { return !engine->Work().Busy("crashwatch"); });
+                Target::SetAgentLoadProbe({});
+            }
+        }
+
+        // The process is closed while the watch starts: nothing of it goes on in the game.
+        void CheckClosedDuringStart(const std::filesystem::path& path, const char* label)
+        {
+            Child target;
+            if (!Start(path, target))
+            {
+                Skip("the test target " + path.string() + " could not be started");
+                return;
+            }
+            Settings settings;
+            settings.CrashWatch = true;
+            Engine engine(settings);
+            const bool opened = WaitFor(5000, [&] { return engine.OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok(); });
+            CHECK_MSG(opened, std::string(label) + ": the test target could not be opened");
+            if (!opened)
+                return;
+            engine.SetAsync(true);
+            const std::shared_ptr<Target::Process> process = engine.Process();
+            std::atomic<bool> loading = false;
+            std::atomic<bool> go = false;
+            Target::SetAgentLoadProbe([&](std::uint64_t) { loading = true; WaitFor(10000, [&] { return go.load(); }); });
+            SwitchInBackground(engine, engine.Table().AddScript("Soon Closed", "[ENABLE]\nalloc(soon,$100)\nsoon:\n  ret\n[DISABLE]\ndealloc(soon)\n"), true);
+            Pump(engine, 5000, [&] { return loading.load(); });
+            engine.CloseProcess();
+            go = true;
+            Pump(engine, 5000, [&] { return !engine.Work().Busy("crashwatch"); });
+            Target::SetAgentLoadProbe({});
+            process->RefreshModules();
+            Target::Crash::Block shared{};
+            const std::uint64_t block = process->FindExport(process->Is64Bit() ? "ManifoldAgent.dll" : "ManifoldAgent32.dll", "ManifoldCrash");
+            CHECK_MSG(loading && block && process->ReadExact(block, &shared, sizeof(shared)) && shared.Running == 0, std::string(label) + ": the watch goes on in a process that was closed while it started");
+        }
+
+        // The game crashes while a script runs, and that script's Lua, or a task of the table, opens another process before the end was
+        // noticed: the crash is still reported, and the process opened stays open.
+        void CheckOpenAtTheEnd(const std::filesystem::path& path, const char* label)
+        {
+            for (const bool task : { false, true })
+            {
+                Child target;
+                Child second;
+                if (!Start(path, target) || !Start(path, second))
+                {
+                    Skip("the test target " + path.string() + " could not be started");
+                    return;
+                }
+                Settings settings;
+                settings.CrashWatch = false;
+                Engine engine(settings);
+                const bool opened = WaitFor(5000, [&] { return engine.OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok(); });
+                CHECK_MSG(opened, std::string(label) + ": the test target could not be opened");
+                if (!opened)
+                    return;
+                engine.SetAsync(true);
+                const std::string open = "sleep(1200) openProcess(" + std::to_string(second.Info.dwProcessId) + ")";
+                engine.RequestActive(engine.Table().AddScript("Opens", "[ENABLE]\n{$lua}\nif not syntaxcheck then " + (task ? std::string("sleep(2500)") : open) + " end\n{$asm}\n[DISABLE]\n"), true);
+                if (task)
+                    engine.Lua().StartTask(open, "table script", {});
+                Pump(engine, 100, [] { return false; });
+                ::TerminateProcess(target.Info.hProcess, 0xC0000005u);
+                Pump(engine, 6000, [&] { return !engine.Working() && (!engine.HasProcess() || Raw(engine.Process()->Id()) == second.Info.dwProcessId); });
+                Pump(engine, 1300, [] { return false; });
+                const std::string what = std::string(label) + (task ? ": a task of the table" : ": the running script") + " opened another process when the game crashed: ";
+                CHECK_MSG(engine.LastCrash().has_value(), what + "the crash is not reported");
+                CHECK_MSG(engine.HasProcess() && Raw(engine.Process()->Id()) == second.Info.dwProcessId, what + "it is not open");
+            }
+        }
+
+        // A game that lets no library in: LoadLibraryW of the test target returns 0.
+        void CheckWithoutAgent(const std::filesystem::path& path, const char* label)
+        {
+            Child target;
+            if (!Start(path, target))
+            {
+                Skip("the test target " + path.string() + " could not be started");
+                return;
+            }
+            Settings settings;
+            settings.CrashWatch = false;
+            Engine engine(settings);
+            std::uint64_t load = 0;
+            const bool opened = WaitFor(5000, [&]
+                {
+                    if (!engine.HasProcess() && !engine.OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok())
+                        return false;
+                    engine.Process()->RefreshModules();
+                    load = engine.Process()->FindExport("kernel32.dll", "LoadLibraryW");
+                    return load != 0;
+                });
+            CHECK_MSG(opened, std::string(label) + ": the test target could not be opened");
+            if (!opened)
+                return;
+            engine.SetAsync(true);
+            const std::vector<std::uint8_t> refuse = engine.Process()->Is64Bit() ? std::vector<std::uint8_t>{ 0x31, 0xC0, 0xC3 } : std::vector<std::uint8_t>{ 0x31, 0xC0, 0xC2, 0x04, 0x00 };
+            CHECK(engine.Process()->Write(load, refuse.data(), refuse.size()).Ok());
+            const auto failures = []
+                {
+                    const std::vector<LogEntry> entries = RuntimeLog::Entries();
+                    return std::count_if(entries.begin(), entries.end(), [](const LogEntry& entry) { return entry.Area == "Crash" && entry.Level == LogLevel::Warning; });
+                };
+            const auto before = failures();
+            Table::MemoryRecord& off = engine.Table().AddScript("Watch Off", kSite);
+            SwitchInBackground(engine, off, true);
+            Pump(engine, 300, [] { return false; });
+            CHECK_MSG(off.Active && Noted(engine, "Watch Off") && failures() == before, std::string(label) + ": with the crash watch turned off a script was not noted, or the watch was started");
+            settings.CrashWatch = true;
+            for (const char* name : { "First", "Second" })
+            {
+                Table::MemoryRecord& record = engine.Table().AddScript(name, "[ENABLE]\nalloc(cave" + std::string(name) + ",$100)\ncave" + name + ":\n  ret\n[DISABLE]\ndealloc(cave" + name + ")\n");
+                SwitchInBackground(engine, record, true);
+                CHECK_MSG(record.Active, std::string(label) + ": " + record.LastError);
+                Pump(engine, 5000, [&] { return failures() > before; });
+                Pump(engine, 300, [] { return false; });
+                CHECK_MSG(failures() == before + 1, std::string(label) + ": the crash watch was tried " + std::to_string(failures() - before) + " times in a process that lets no library in, after " + name);
+            }
+            CHECK(!engine.Crashes().Running() && engine.HasProcess() && engine.Process()->Alive());
+        }
+
         // ---- CE's "break when inside specific regions" with the scripts' memory ----
 
         void CheckDebuggerStop(const std::filesystem::path& path, const char* label, bool veh)
@@ -667,6 +979,11 @@ namespace Manifold::Tests
                 CheckLive(path, (std::string(label) + " called from script").c_str(), Way::CalledFromScript);
                 CheckLive(path, (std::string(label) + " quiet end").c_str(), Way::QuietEnd);
                 CheckStackWarnings(path, (std::string(label) + " stack check").c_str());
+                CheckBackground(path, (std::string(label) + " in the background").c_str());
+                CheckWithoutAgent(path, (std::string(label) + " without the agent").c_str());
+                CheckAtStop(path, (std::string(label) + " at a stop").c_str());
+                CheckClosedDuringStart(path, (std::string(label) + " closed during the start").c_str());
+                CheckOpenAtTheEnd(path, (std::string(label) + " another one opened").c_str());
                 CheckStartRace(path, (std::string(label) + " start race").c_str());
                 CheckSharedAgent(path, (std::string(label) + " shared agent").c_str());
                 CheckDebuggerStop(path, (std::string(label) + " Windows debugger").c_str(), false);

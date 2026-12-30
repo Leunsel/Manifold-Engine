@@ -12,6 +12,8 @@
 #include <future>
 #include <thread>
 
+#include <windows.h>
+
 namespace Manifold
 {
     namespace
@@ -71,6 +73,7 @@ namespace Manifold
         Asm::AaMemory Memory;
         Asm::AaMemory Before;
         double StartedAt = 0.0;
+        std::uint64_t StartedTick = ::GetTickCount64();
         double QueuedAt = 0.0;
         int ViaParent = -1;
         std::shared_ptr<Target::Process> Process;
@@ -807,6 +810,9 @@ namespace Manifold
     {
         std::unique_ptr<RunningActivation> running = std::move(m_running);
         const Asm::AaResult result = running->Result.get();
+        if (running->Process && running->Process == m_engine.Process())
+            m_engine.NoteScript(running->Description, running->RecordId, running->Script, running->Active ? Asm::AaSection::Enable : Asm::AaSection::Disable, result, running->Before,
+                running->Memory, running->StartedTick);
         Unpend(running->RecordId);
         const SwitchingMark mark(m_switching, running->RecordId);
         // ∑ by id and table: a replaced table may have a record with the same id, which must not get this script's memory

@@ -587,6 +587,8 @@ namespace Manifold
         {
             report.Headline = Format("%s ended with %s (%08X)%s", who.c_str(), what.c_str(), context.ExitCode,
                 report.Watched ? "; the crash watch noted no exception before it." : "; no crash watch was in the game, so where it happened is not known.");
+            if (!report.LastSwitched.empty())
+                report.Headline += Format(" The last script switched was \"%s\", %s before.", report.LastSwitched.c_str(), Seconds(report.LastSwitchedSeconds).c_str());
         }
 
         std::string details;

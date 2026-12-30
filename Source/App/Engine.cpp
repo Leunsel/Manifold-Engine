@@ -67,8 +67,8 @@ namespace Manifold
         m_tracer.Stop();
         m_codeFilter.Reset();
         m_coverage.Leave();
-        m_crashWatch.Leave();
         m_debugger.Detach();
+        m_crashWatch.Leave();  // ∑ behind the debugger: at its stop no thread of the game answers
         m_speedhack.Leave();
         m_target.Mono().Stop();
         m_lua.reset();
@@ -235,7 +235,11 @@ namespace Manifold
             return process.Error();
         }
         if (m_target.Process())
+        {
+            if (!m_target.Process()->Alive())
+                ExamineEnd();
             CloseProcess();
+        }
         // The blocks are addresses in the last process; opened again, it still holds them.
         if (std::exchange(m_scratchProcess, id) != id)
             m_scratchMemory = {};
@@ -288,8 +292,8 @@ namespace Manifold
         m_tracer.Stop();
         m_codeFilter.Reset();
         m_coverage.Leave();
-        m_crashWatch.Leave();
         m_debugger.Detach();
+        m_crashWatch.Leave();  // ∑ behind the debugger: at its stop no thread of the game answers
         m_speedhack.Leave();
         m_unreal.ProcessClosed();
         m_rtti.ProcessClosed();
@@ -588,10 +592,16 @@ namespace Manifold
         const Asm::AaMemory before = memory;
         const std::uint64_t started = ::GetTickCount64();  // a createthread in the script may crash the game before the run returns
         Asm::AaResult result = Asm::RunAutoAssembler(script, host, memory, options);
-        if (result.Ok() && (!result.Writes.empty() || memory.Allocations.size() != before.Allocations.size()))
+        NoteScript(ScriptLabel(options.LogTitle, owner), recordId, script, section, result, before, memory, started);
+        return result;
+    }
+
+    void Engine::NoteScript(const std::string& label, int recordId, std::string_view script, Asm::AaSection section, const Asm::AaResult& result, const Asm::AaMemory& before,
+        const Asm::AaMemory& after, std::uint64_t started)
+    {
+        if (result.Ok() && (!result.Writes.empty() || after.Allocations.size() != before.Allocations.size()))
         {
-            const std::string label = ScriptLabel(options.LogTitle, owner);
-            m_crashLedger.Note(label, recordId, std::hash<std::string_view>{}(script), section, result, before, memory, started);
+            m_crashLedger.Note(label, recordId, std::hash<std::string_view>{}(script), section, result, before, after, started);
             for (const Asm::AaWarning& warning : result.Warnings)
                 {
                 std::string text = warning.Text;
@@ -603,15 +613,15 @@ namespace Manifold
                 m_crashWatchWanted = true;
             m_scriptRegionsChanged = true;
         }
-        return result;
     }
 
     void Engine::StartCrashWatch()
     {
-        if (!m_crashWatchWanted.exchange(false))
+        // ∑ asked again once a start that still runs, for a process that was closed since, is over, and once a stop of the debugger is:
+        //   no thread of the game runs there, and the library would come in after the wait for it gave up
+        if (m_work.Busy("crashwatch") || m_debugger.Broken() || !m_crashWatchWanted.exchange(false))
             return;
-        if (!m_settings.CrashWatch || m_crashWatchFailed || !m_target.Process() || !m_target.Process()->Alive() || m_crashWatch.Running() || Target::Process::DryRun() ||
-            m_work.Busy("crashwatch"))
+        if (!m_settings.CrashWatch || m_crashWatchFailed || !m_target.Process() || !m_target.Process()->Alive() || m_crashWatch.Running() || Target::Process::DryRun())
             return;
         // ∑ In the background: loading the agent and the remote call that starts it took
         //   2.4 s in Isaac, and on the main thread every activation queued behind it waited.
@@ -798,9 +808,14 @@ namespace Manifold
             else
             {
                 m_managed.NoteExplorer(true);
-                if (!ExamineEnd())
-                    Notify(LogLevel::Warning, ErrorMessage(ErrorCode::ProcessExited));
-                CloseProcess();
+                const std::shared_ptr<Target::Process> ended = m_target.Process();
+                m_activation.WaitForActivation();  // the script that runs may be the one that ended it
+                if (m_target.Process() == ended)  // its Lua may have opened another one
+                {
+                    if (!ExamineEnd())
+                        Notify(LogLevel::Warning, ErrorMessage(ErrorCode::ProcessExited));
+                    CloseProcess();
+                }
             }
         }
         if (m_crashWatchWanted && m_target.Process())

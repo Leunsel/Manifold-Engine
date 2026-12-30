@@ -203,6 +203,10 @@ namespace Manifold
         Asm::AaResult AutoAssemble(std::string_view script, Asm::AaSection section, Asm::AaMemory& memory, bool checkOnly, const std::string& owner, const Table::MemoryRecord* record = nullptr,
             std::string_view logTitle = {});
         Asm::AaResult AutoAssemble(std::string_view script, bool checkOnly);
+        // What a script that ran put into the open process: noted for the crash report and the debugger, its warnings shown, the crash
+        // watch asked for once it wrote code. `started` is GetTickCount64 before it ran.
+        void NoteScript(const std::string& label, int recordId, std::string_view script, Asm::AaSection section, const Asm::AaResult& result, const Asm::AaMemory& before,
+            const Asm::AaMemory& after, std::uint64_t started);
         static std::string AutoAssemblerLogTitle(std::string_view owner, const Table::MemoryRecord* record);
         // holdLuaBack compiles {$lua} blocks and skips custom commands also when the table's scripts are trusted, so nothing runs.
         ScriptCheck CheckScript(std::string_view script, Asm::AaSection section, Asm::AaMemory& memory, bool holdLuaBack = false);
