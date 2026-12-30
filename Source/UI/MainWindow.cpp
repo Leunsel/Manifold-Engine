@@ -1987,7 +1987,7 @@ namespace Manifold::UI
     {
         m_workspace.Confirm("Remove Speedhack Hooks",
             "The time functions of the process get their original bytes back. Its clocks then jump to the real time, backwards if the game ran faster, and some games freeze or stutter until the "
-            "real time has caught up.",
+            "real time has caught up. While another program has a hook over one of them, all hooks stay, at normal speed.",
             [this]()
             {
                 if (const Status status = m_engine.Speed().Remove(); !status)
@@ -2077,7 +2077,7 @@ namespace Manifold::UI
             FlowNext(ImGui::CalcTextSize("Remove Hooks...").x + style.FramePadding.x * 2.0f);
             if (ImGui::SmallButton("Remove Hooks..."))
                 RemoveSpeedhackHooks();
-            ItemTooltip("Restores the time functions byte for byte. The game's clocks then jump to the real time.");
+            ItemTooltip("Restores the time functions byte for byte. The game's clocks then jump to the real time. While another program has a hook over one of them, all hooks stay, at normal speed.");
         }
     }
 
