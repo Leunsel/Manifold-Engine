@@ -4508,6 +4508,37 @@ namespace Manifold::Tests
             }
         }
 
+        struct ClassShapeTag {};
+        constexpr auto Private(ClassShapeTag);
+        template struct Reach<ClassShapeTag, &Target::UnityExplorer::m_classShape>;
+
+        // The first the explorer is asked for, while the game is held: what it learns once about the runtime waits for the game.
+        void ObjectOpenedInAHeldGameIsReadLater(const std::filesystem::path& target, bool byUser)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            std::string hero;
+            CHECK(game.App.Lua().RunWithResult("return tostring(manifold.mono.value('Game.Hero:s_main'))", "hero", hero).Ok());
+            game.Draw();
+            if (!byUser)
+                game.App.Mono().SetPauseCheck([] { return true; });
+            CHECK(byUser ? game.App.SetPaused(true).Ok() : game.App.Process()->Suspend());
+            const std::string holder = byUser ? "the user had paused the game" : "the debugger held the game";
+            const auto start = std::chrono::steady_clock::now();
+            game.Shot([&] { (*game.Window.*Private(OpenObjectTag{}))(ParseDecimal(hero).value_or(0), true, true); });
+            for (int i = 0; i < 10; ++i)
+                game.Shot();
+            const long long took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+            CHECK_MSG(took < 3000, "eleven frames took " + std::to_string(took) + " ms after an object was opened while " + holder);
+            CHECK(byUser ? game.App.SetPaused(false).Ok() : game.App.Process()->Resume());
+            if (!byUser)
+                game.App.Mono().SetPauseCheck({});
+            game.Draw();
+            game.Settle();
+            CHECK_MSG((game.Unity().*Private(ClassShapeTag{})).Ready, "the explorer, first used while " + holder + ", never learns how the runtime keeps its classes");
+        }
+
         // An edit takes away the message that stands there when the user makes it, not one that comes while it waits.
         void EditKeepsTheMessageBeforeIt(const std::filesystem::path& target)
         {
@@ -5770,6 +5801,7 @@ namespace Manifold::Tests
             MethodsOfAHeldGameAreAskedAgain(target);
             StepsDoNotAskForTheClassShown(target, false);
             StepsDoNotAskForTheClassShown(target, true);
+            ObjectOpenedInAHeldGameIsReadLater(target, false);
             EditKeepsTheMessageBeforeIt(target);
             EndedSearchLeavesTheNewOneWaiting(target);
             LateTypeIsReadAgain(target);

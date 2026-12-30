@@ -897,6 +897,9 @@ namespace Manifold::Target
 
     void UnityExplorer::LearnClassShape()
     {
+        // ∑ A failure here counts for good, and a game that is held fails every call.
+        if (m_mono.Held())
+            return;
         {
             std::lock_guard state(m_stateLock);
             if (m_classShape.Ready || m_classShape.Failed)
