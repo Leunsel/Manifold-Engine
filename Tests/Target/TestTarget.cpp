@@ -124,6 +124,8 @@ extern "C" __declspec(dllexport) volatile long g_monoSlowLoad = 0;
 extern "C" __declspec(dllexport) volatile long g_monoFieldHold = 0;
 // Set by a test: mono_type_get_name waits until this is 0 again.
 extern "C" __declspec(dllexport) volatile long g_monoTypeHold = 0;
+// Steps of mono_class_get_fields so far.
+extern "C" __declspec(dllexport) volatile long g_monoFieldSteps = 0;
 
 // A tiny stand-in for the Mono runtime: enough exported mono_* functions, with
 // the same shapes the real ones have, to exercise the remote-call worker and
@@ -689,6 +691,7 @@ extern "C"
         const std::size_t i = reinterpret_cast<std::size_t>(*iter);
         if (i >= static_cast<std::size_t>(c->FieldCount))
             return nullptr;
+        ::InterlockedIncrement(&g_monoFieldSteps);
         while (i && g_monoFieldHold)
             ::Sleep(1);
         *iter = reinterpret_cast<void*>(i + 1);

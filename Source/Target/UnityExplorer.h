@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -390,6 +391,7 @@ namespace Manifold::Target
         MonoTypeInfo TypeInfo(std::uint64_t type);
         std::vector<std::string> ChainOf(std::uint64_t klass);
         std::shared_ptr<const MonoClassLayout> LoadLayout(std::uint64_t klass);
+        void ForgetPartial();
         bool IsUnityObjectClass(std::uint64_t klass);
 
         // The agent's requests behind the scene tree, for the window and for
@@ -496,6 +498,9 @@ namespace Manifold::Target
         bool m_agentReady = false;
         std::uint64_t m_args = 0;                 // argument page in the game (worker calls)
         std::size_t m_argsUsed = 0;
+        bool m_unanswered = false;                // the agent did not answer a call, for want of a frame of the game
+        std::uint64_t m_unansweredFrames = 0;     // the frames the game had run then
+        std::set<std::uint64_t> m_partial;        // classes read without all their statics for that, read again once frames run
         struct ClassShape
         {
             bool Ready = false;

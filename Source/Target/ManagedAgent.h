@@ -152,6 +152,7 @@ namespace Manifold::Target
         bool Connected() const { return m_mailbox != 0; }
         int RemoteState() const;
         std::uint64_t Frames() const;
+        bool Waiting() const { return m_mailbox && Read32(AgentProtocol::kOffDoneSeq) != m_seq; }
 
         struct Exchanged
         {

@@ -4653,6 +4653,7 @@ namespace Manifold::Tests
             std::atomic<bool> Frames = true;
             std::atomic<std::uint64_t> StopBefore = 0; // the game stops running frames when a request comes that calls this
             std::atomic<int> Ran = 0;
+            std::atomic<int> Every = 2; // milliseconds from one frame to the next
             std::atomic<bool> Ended = false;
             std::thread Thread;
 
@@ -4699,10 +4700,11 @@ namespace Manifold::Tests
             {
                 using namespace Target::AgentProtocol;
                 std::uint32_t last = 0;
-                for (; !Ended; ::Sleep(2))
+                for (std::uint64_t next = 0; !Ended; ::Sleep(2))
                 {
-                    if (!Frames)
+                    if (!Frames || ::GetTickCount64() < next)
                         continue;
+                    next = ::GetTickCount64() + static_cast<std::uint64_t>(Every);
                     Set(kOffFrames, Get(kOffFrames) + 1);
                     const std::uint32_t seq = Get(kOffRequestSeq);
                     if (seq == last)
@@ -4785,6 +4787,159 @@ namespace Manifold::Tests
                     wrong += " " + entry.Name + " = " + std::to_string(entry.Value);
             }
             CHECK_MSG(wrong.empty(), "constants the game did not answer for are shown with a value (right is Key0 = 1000 and so on):" + wrong);
+        }
+
+        // On Mono the statics and constants of a class are read by the agent, on the game's main thread. A game that runs no frames
+        // (paused in the background) does not answer it, before a request or in the middle of one.
+        void ClassReadWithoutFrames(const std::filesystem::path& target)
+        {
+            for (const char* stopped : { "", ".mono_class_vtable", ".mono_field_static_get_value" })
+            {
+                UnityGame game(target, L"--mono-api");
+                if (!game.Window)
+                    return;
+                Target::UnityExplorer& unity = game.Unity();
+                Target::MonoBridge& bridge = game.App.Mono();
+                const std::string name = *stopped ? std::string("stopped before ") + (stopped + 1) : "stopped before the first request";
+                std::string text;
+                CHECK(game.App.Lua().RunWithResult("return tostring(manifold.mono.value('Game.Hero:s_main'))", "hero", text).Ok());
+                game.Open(ParseDecimal(text).value_or(0), true);
+                {
+                    std::lock_guard state(unity.*Private(StateLockTag{}));
+                    (unity.*Private(LayoutsTag{})).clear();
+                }
+                FakeAgent agent(game);
+                const auto symbol = [&](const std::string& export_) { return game.App.Evaluate(target.stem().string() + export_).value_or(0); };
+                const auto steps = [&]
+                    {
+                        std::int32_t value = 0;
+                        CHECK(game.App.Process()->ReadExact(symbol(".g_monoFieldSteps"), &value, sizeof(value)));
+                        return value;
+                    };
+                if (*stopped)
+                    agent.StopBefore = symbol(stopped);
+                else
+                    agent.Frames = false;
+                const std::uint64_t hero = bridge.ClassDetails("Game.Hero")->Handle;
+                const std::uint64_t side = bridge.ClassDetails("Game.Side")->Handle;
+                Target::MonoTypeInfo type; // Hero as a struct: one with static fields, as those of Unity are
+                type.Code = type.ValueCode = Target::MonoTypeCode::ValueType;
+                type.Class = hero;
+                type.ValueType = true;
+                type.Size = 32;
+                const std::uint8_t bytes[32] = {};
+                double longest = 0;
+                Target::MonoShown shown;
+                // The window with the inspector of a Hero, and what else shows its class.
+                const auto draw = [&](int milliseconds, const std::function<bool()>& until = {})
+                    {
+                        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
+                        while (std::chrono::steady_clock::now() < end && !(until && until()))
+                        {
+                            const auto from = std::chrono::steady_clock::now();
+                            game.Frames.Frame([&] {
+                                ImGui::SetNextWindowSize(ImVec2(1500.0f, 950.0f));
+                                game.Window->Draw();
+                                shown = unity.Format(type, bytes, sizeof(bytes));
+                            });
+                            longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+                            ::Sleep(10);
+                        }
+                    };
+                draw(6000);
+                CHECK(!agent.Frames);
+                const std::uint32_t asked = agent.Get(Target::AgentProtocol::kOffRequestSeq);
+                const int before = steps();
+                draw(1000);
+                std::printf("  %s: %d steps of a field walk in 1 s without frames, shown as %s\n", name.c_str(), steps() - before, shown.Text.c_str());
+                CHECK_MSG(!shown.Pending, name + ": a struct with static fields shows no values while the game runs no frames, but " + shown.Text);
+                CHECK_MSG(steps() == before, name + ": a class is read again and again while the game runs no frames: " + std::to_string(steps() - before) + " steps of a field walk in 1 s");
+                CHECK_MSG(agent.Get(Target::AgentProtocol::kOffRequestSeq) == asked, name + ": " + std::to_string(agent.Get(Target::AgentProtocol::kOffRequestSeq) - asked) + " more requests while one waits");
+                double waited = 0;
+                for (int i = 0; i < 5; ++i)
+                {
+                    draw(50);
+                    const auto from = std::chrono::steady_clock::now();
+                    const auto other = unity.RunForScript("Another request", [] { return Status::Success(); });
+                    CHECK(other->Wait(std::chrono::seconds(20)).Ok());
+                    waited = std::max(waited, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+                }
+                std::printf("  %s: another request waited up to %.0f ms, a frame of the window took up to %.0f ms\n", name.c_str(), waited, longest);
+                CHECK_MSG(waited < 200, name + ": another request waits " + Format("%.0f ms", waited) + " for the class while the game runs no frames");
+                CHECK_MSG(longest < 250, name + ": a frame of the window waits for the game: " + Format("%.0f ms", longest));
+
+                agent.Frames = true;
+                const auto missing = [&]
+                    {
+                        std::string none;
+                        const auto layout = unity.CachedLayout(hero);
+                        const auto names = unity.CachedLayout(side);
+                        if (!names || names->EnumValues.size() != 2 || names->EnumValues[0].Value != 0 || names->EnumValues[1].Value != 1)
+                            none += " Side";
+                        int statics = 0;
+                        for (std::size_t i = 0; layout && i < layout->Members.size(); ++i)
+                        {
+                            const Target::MonoMember& member = layout->Members[i];
+                            if (member.Kind != Target::MonoMemberKind::Field || !member.Static)
+                                continue;
+                            ++statics;
+                            if (!(member.Literal ? member.LiteralBytes == std::vector<std::uint8_t>{ 99, 0, 0, 0 } : member.StaticData != 0))
+                                none += " Hero." + member.Name;
+                        }
+                        if (statics != 3)
+                            none += " Hero";
+                        return none;
+                    };
+                draw(8000, [&] { return missing().empty(); });
+                CHECK_MSG(missing().empty(), name + ": read incomplete while the game ran no frames, and not again once it does:" + missing());
+                draw(500);
+                const std::uint32_t requests = agent.Get(Target::AgentProtocol::kOffRequestSeq);
+                CHECK_MSG(agent.Get(Target::AgentProtocol::kOffDoneSeq) == requests && agent.Ran == static_cast<int>(requests),
+                    name + ": of " + std::to_string(requests) + " requests " + std::to_string(agent.Ran) + " calls ran, the last answered one is " + std::to_string(agent.Get(Target::AgentProtocol::kOffDoneSeq)));
+                DWORD exit = 0;
+                ::GetExitCodeProcess(game.Info.hProcess, &exit);
+                CHECK_MSG(exit == STILL_ACTIVE, name + ": the game ended with " + Hex(exit, 8));
+            }
+        }
+
+        // A game that stands, or runs a frame every few seconds as while it loads: the explorer waits for it once, not for every
+        // constant and class behind the first one, and what is known of a class stays shown.
+        void FewFramesHoldNothing(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::UnityExplorer& unity = game.Unity();
+            FakeAgent agent(game);
+            const auto symbol = [&](const std::string& export_) { return game.App.Evaluate(target.stem().string() + export_).value_or(0); };
+            const std::uint64_t keys = game.App.Process()->ReadPointer(symbol(".g_apiKeysClass")).value_or(0);
+            const std::uint64_t side = game.App.Mono().ClassDetails("Game.Side")->Handle;
+            const auto clock = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+            const auto names = [&](std::uint64_t klass) { const auto layout = unity.CachedLayout(klass); return layout ? static_cast<int>(layout->EnumValues.size()) : -1; };
+            agent.StopBefore = symbol(".mono_field_static_get_value");
+            double from = clock();
+            names(keys);
+            names(side);
+            CHECK(unity.RunForScript("Another request", [] { return Status::Success(); })->Wait(std::chrono::seconds(60)).Ok());
+            const double held = clock() - from;
+            CHECK_MSG(held < 5.0, Format("two enums, one with 40 names, hold every other request for %.1f s when the game stops running frames meanwhile", held));
+
+            agent.Every = 4000;
+            agent.Frames = true;
+            double hidden = 0;
+            for (from = clock(); clock() - from < 10.0;)
+            {
+                const double before = clock();
+                const bool known = names(keys) >= 0;
+                ::Sleep(10);
+                hidden += known ? 0.0 : clock() - before;
+            }
+            CHECK_MSG(hidden < 1.0, Format("with a frame every 4 s what is known of a class is hidden for %.1f of 10 s", hidden));
+
+            agent.Every = 2;
+            for (from = clock(); (names(keys) != 40 || names(side) != 2) && clock() - from < 10.0;)
+                ::Sleep(10);
+            CHECK_MSG(names(keys) == 40 && names(side) == 2, "once the game runs, the enums have " + std::to_string(names(keys)) + " of 40 and " + std::to_string(names(side)) + " of 2 names");
         }
 
         // The Mono test game has no agent, so its scene list is made here and reading the children of an object fails.
@@ -5556,6 +5711,8 @@ namespace Manifold::Tests
             OffsetSymbolOfAnotherProperty();
             UnansweredIl2CppConstantHasNoValue(target);
             UnansweredConstantHasNoValue(target);
+            ClassReadWithoutFrames(target);
+            FewFramesHoldNothing(target);
             UnreadableChildrenKeepTheirCount(target);
             EndedRequestLeavesTheNewOneWaiting(target);
             ThreadStaticHasNoAddress(target);

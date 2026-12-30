@@ -27,6 +27,7 @@ namespace Manifold::Target
         constexpr const char* kGoneText = "the object is gone (the game destroyed it, e.g. on a scene change), so nothing was called on it";
         constexpr const char* kUnheldText = "Manifold does not hold this object; open it from its parent (the scene tree, a field or a property) first";
         constexpr auto kHeartbeatEvery = std::chrono::seconds(2);
+        constexpr std::uint64_t kFramesThatRun = 30;  // so many since an unanswered call, and the game runs again
 
         // Set on the explorer's job thread, the only thread that may make
         // remote calls for names and layouts; drawing code only reads caches.
@@ -263,6 +264,7 @@ namespace Manifold::Target
                     {
                         lock.unlock();
                         m_agent->Heartbeat();
+                        ForgetPartial();
                         lock.lock();
                     }
                 }
@@ -282,6 +284,7 @@ namespace Manifold::Target
             try
             {
                 LearnClassShape();
+                ForgetPartial();
                 job.second();
             }
             catch (const std::exception& error)
@@ -585,6 +588,7 @@ namespace Manifold::Target
         Il2Shutdown(present);
         m_args = 0;
         m_argsUsed = 0;
+        m_partial.clear();
         m_dontDestroyHandle = 0;
         m_classTokens.clear();
         {
@@ -675,6 +679,11 @@ namespace Manifold::Target
             .I64(static_cast<std::int64_t>(a2))
             .I64(static_cast<std::int64_t>(a3));
         const Result<AgentLink::Exchanged> answer = Ask(request);
+        if (!answer)
+        {
+            m_unanswered = true;
+            m_unansweredFrames = m_agent->Frames();
+        }
         if (!answer || !answer->Replies.front().Ok())
             return std::nullopt;
         AgentCursor in(answer->Replies.front().Payload);
@@ -1012,10 +1021,14 @@ namespace Manifold::Target
         const std::size_t mark = m_argsUsed;
         const std::uint64_t failures = m_mono.FailedCalls();
         MonoBridge::LayoutAccess access;
-        access.Exec = [this](const char* function, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3) { return Exec(function, a0, a1, a2, a3); };
+        access.Exec = [this](const char* function, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3) { return m_unanswered ? std::nullopt : Exec(function, a0, a1, a2, a3); };
         access.Args = [this](std::size_t bytes) { return ArgSpace(bytes); };
+        // ∑ One unanswered call is waited for, not each of an enum with hundreds of names and of every class behind it.
+        m_unanswered = !m_partial.empty();
         std::shared_ptr<const MonoClassLayout> layout = m_mono.ReadLayout(klass, &access);
         const bool complete = m_mono.FailedCalls() == failures;
+        if (m_unanswered)
+            m_partial.insert(klass);
         // ∑ A call that ran into the time limit still uses the page and keeps it.
         {
             std::lock_guard bridge(m_mono.m_lock);
@@ -1028,6 +1041,17 @@ namespace Manifold::Target
             m_layouts[klass] = layout;
         m_layoutQueued.erase(klass);
         return layout;
+    }
+
+    // ∑ Not after a single frame: a game that loads runs one every few seconds, and each would hide what is known and be waited for.
+    void UnityExplorer::ForgetPartial()
+    {
+        if (m_partial.empty() || !m_agent || m_agent->Waiting() || m_agent->Frames() - m_unansweredFrames < kFramesThatRun)
+            return;
+        std::lock_guard state(m_stateLock);
+        for (const std::uint64_t klass : m_partial)
+            m_layouts.erase(klass);
+        m_partial.clear();
     }
 
     std::shared_ptr<const MonoClassLayout> UnityExplorer::CachedLayout(std::uint64_t klass)
