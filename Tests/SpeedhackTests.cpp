@@ -606,6 +606,7 @@ namespace Manifold::Tests
                 process.Suspend();
             }
             CHECK(process.Write(at, code.data(), code.size()).Ok() && process.Resume());
+            Pause(20); // the sample that was being taken holds clocks of before and after the stop
         }
 
         // Hooks a function as other programs do: the instructions under the jump move to a stub, which goes on behind them. Gives the stub.
