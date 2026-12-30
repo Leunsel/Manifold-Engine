@@ -188,9 +188,9 @@ namespace Manifold::Lua
             }
         }
 
-        void ReadRows(lua_State* state, int list, std::vector<std::vector<std::string>>& rows)
+        std::vector<std::vector<std::string>> ReadRows(lua_State* state, int list)
         {
-            rows.clear();
+            std::vector<std::vector<std::string>> rows;
             const lua_Integer count = std::min<lua_Integer>(static_cast<lua_Integer>(lua_rawlen(state, list)), kMaxItems);
             rows.reserve(static_cast<std::size_t>(count));
             for (lua_Integer i = 1; i <= count; ++i)
@@ -202,6 +202,7 @@ namespace Manifold::Lua
                     rows.push_back({ CellText(state, -1) });
                 lua_pop(state, 1);
             }
+            return rows;
         }
 
         bool ReadDraw(lua_State* state, int entry, UiDraw& draw, std::string& error)
@@ -509,7 +510,7 @@ namespace Manifold::Lua
                 node.GridColumns = static_cast<int>(std::clamp<std::int64_t>(UiToInteger(lua_tonumber(state, -1)), 1, 16));
             lua_pop(state, 1);
             if (lua_getfield(state, props, "rows") == LUA_TTABLE)
-                ReadRows(state, lua_gettop(state), node.Rows);
+                node.Rows = ReadRows(state, lua_gettop(state));
             lua_pop(state, 1);
             if (lua_getfield(state, props, "menu") == LUA_TTABLE)
                 node.Menu = ReadStrings(state, lua_gettop(state));
@@ -537,8 +538,11 @@ namespace Manifold::Lua
             const int id = model.Create(*kind, parent, owner);
             if (!id)
                 return Gone(state, "container");
+            const UiModel::Hold hold(model);
             if (lua_istable(state, 4))
                 ApplyProps(state, 4, *model.Find(id));
+            if (!model.Find(id))
+                return Gone(state, "container");
             lua_pushinteger(state, id);
             return 1;
         }
@@ -550,7 +554,10 @@ namespace Manifold::Lua
             if (!node)
                 return Gone(state, "widget");
             luaL_checktype(state, 2, LUA_TTABLE);
+            const UiModel::Hold hold(model);
             ApplyProps(state, 2, *node);
+            if (!model.Find(node->Id))
+                return Gone(state, "widget");
             model.Touch(*node);
             lua_pushboolean(state, 1);
             return 1;
@@ -558,6 +565,7 @@ namespace Manifold::Lua
 
         int UiGet(lua_State* state)
         {
+            const UiModel::Hold hold(Model(state));
             const UiNode* node = Model(state).Find(static_cast<int>(luaL_checkinteger(state, 1)));
             if (!node)
                 return Gone(state, "widget");
@@ -571,7 +579,10 @@ namespace Manifold::Lua
             UiNode* node = model.Find(static_cast<int>(luaL_checkinteger(state, 1)));
             if (!node)
                 return Gone(state, "widget");
+            const UiModel::Hold hold(model);
             ApplyValue(state, 2, *node);
+            if (!model.Find(node->Id))
+                return Gone(state, "widget");
             if (node->Kind == UiKind::Window)
                 node->Title = node->Text;
             model.Touch(*node);
@@ -646,6 +657,7 @@ namespace Manifold::Lua
             if (!node || node->Kind != UiKind::Canvas)
                 return Gone(state, "canvas");
             luaL_checktype(state, 2, LUA_TTABLE);
+            const UiModel::Hold hold(model);
             const bool append = lua_toboolean(state, 3) != 0;
             std::vector<UiDraw> draws;
             const lua_Integer count = static_cast<lua_Integer>(lua_rawlen(state, 2));
@@ -664,6 +676,8 @@ namespace Manifold::Lua
                 lua_pop(state, 1);
                 draws.push_back(std::move(draw));
             }
+            if (!model.Find(node->Id))
+                return Gone(state, "canvas");
             if (append)
                 node->Draws.insert(node->Draws.end(), std::make_move_iterator(draws.begin()), std::make_move_iterator(draws.end()));
             else
@@ -675,6 +689,7 @@ namespace Manifold::Lua
 
         int UiView(lua_State* state)
         {
+            const UiModel::Hold hold(Model(state));
             const UiNode* node = Model(state).Find(static_cast<int>(luaL_checkinteger(state, 1)));
             if (!node || node->Kind != UiKind::Canvas)
                 return Gone(state, "canvas");
@@ -695,9 +710,12 @@ namespace Manifold::Lua
             if (!node || node->Kind != UiKind::Canvas)
                 return Gone(state, "canvas");
             luaL_checktype(state, 2, LUA_TTABLE);
+            const UiModel::Hold hold(model);
             ReadFloat(state, 2, "x", node->ViewX);
             ReadFloat(state, 2, "y", node->ViewY);
             ReadFloat(state, 2, "scale", node->Scale);
+            if (!model.Find(node->Id))
+                return Gone(state, "canvas");
             node->Scale = std::clamp(node->Scale, 0.05f, 64.0f);
             node->ViewChanged = true;
             model.Touch(*node);
@@ -737,6 +755,7 @@ namespace Manifold::Lua
         // a table's rows as lists of cell texts, and its column titles
         int UiRows(lua_State* state)
         {
+            const UiModel::Hold hold(Model(state));
             const UiNode* node = Model(state).Find(static_cast<int>(luaL_checkinteger(state, 1)));
             if (!node)
                 return 0;
@@ -795,6 +814,7 @@ namespace Manifold::Lua
         // a combo's or radio's items, or a tree's items as { id, text, icon, open, children }
         int UiItems(lua_State* state)
         {
+            const UiModel::Hold hold(Model(state));
             const UiNode* node = Model(state).Find(static_cast<int>(luaL_checkinteger(state, 1)));
             if (!node)
                 return 0;
@@ -1021,7 +1041,12 @@ namespace Manifold::Lua
             if (!slot)
                 return Gone(state, "entry");
             luaL_checktype(state, 2, LUA_TTABLE);
-            ApplySlot(state, 2, *slot);
+            UiSlot changed = *slot;
+            ApplySlot(state, 2, changed);
+            slot = Model(state).FindSlot(changed.Id);
+            if (!slot)
+                return Gone(state, "entry");
+            *slot = std::move(changed);
             Model(state).Changed();
             lua_pushboolean(state, 1);
             return 1;

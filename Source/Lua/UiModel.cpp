@@ -189,7 +189,10 @@ namespace Manifold::Lua
         const std::vector<int> children = found->second.Children;
         for (const int child : children)
             RemoveTree(child);
-        m_nodes.erase(id);
+        if (m_holds)
+            m_removed.insert(m_nodes.extract(id));
+        else
+            m_nodes.erase(id);
         m_watches.erase(std::remove_if(m_watches.begin(), m_watches.end(), [&](const UiWatch& watch) { return watch.Window == id; }), m_watches.end());
         m_events.erase(std::remove_if(m_events.begin(), m_events.end(), [&](const UiEvent& event) { return event.Target == id; }), m_events.end());
     }

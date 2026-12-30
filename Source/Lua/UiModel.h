@@ -311,6 +311,15 @@ namespace Manifold::Lua
     class UiModel
     {
     public:
+        // ∑ Reading a script's values runs its code, and making values for it can run a finalizer. Either may remove the widget they
+        //   are for or come from: it keeps its memory while a hold lives.
+        struct Hold
+        {
+            UiModel& Model;
+            explicit Hold(UiModel& model) : Model(model) { ++Model.m_holds; }
+            ~Hold() { if (--Model.m_holds == 0) Model.m_removed.clear(); }
+        };
+
         int Create(UiKind kind, int parent, std::string owner);
         UiNode* Find(int id);
         const UiNode* Find(int id) const;
@@ -321,6 +330,7 @@ namespace Manifold::Lua
         std::vector<int> Windows() const;
         std::vector<int> Owned(std::string_view owner) const;
         std::size_t NodeCount() const { return m_nodes.size(); }
+        std::size_t HeldCount() const { return m_removed.size(); }
 
         int AddImage(UiImage image);
         const UiImage* FindImage(int id) const;
@@ -362,6 +372,8 @@ namespace Manifold::Lua
         void RemoveTree(int id);
 
         std::map<int, UiNode> m_nodes;
+        std::map<int, UiNode> m_removed; // while there are holds
+        int m_holds = 0;
         std::vector<int> m_windows;
         std::map<int, UiImage> m_images;
         std::map<int, UiSlot> m_slots;

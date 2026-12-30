@@ -2942,6 +2942,192 @@ return M
                 return "ok")LUA");
         }
 
+        // Values whose own code removes what they are for while they are read: the call answers that it is gone.
+        void UiRemovedWhileRead(Engine& engine)
+        {
+            const std::string setup = R"LUA(
+                local window = manifold.ui.window.create("Removed", {})
+                local widget
+                local function removes(value)
+                    return setmetatable({}, { __tostring = function() widget.remove() return value end })
+                end
+                local function gone(result, problem)
+                    window.remove()
+                    if result ~= nil or type(problem) ~= "table" or problem.code ~= "ME-7010" then
+                        return "it gave " .. tostring(result) .. " and " .. tostring(problem)
+                    end
+                    return "ok"
+                end
+            )LUA";
+            const std::pair<const char*, const char*> cases[] = {
+                { "a table's rows", R"LUA(
+                    widget = window.add("table", { columns = { "a", "b" }, rows = { { "1", "2" } } })
+                    return gone(widget.update({ rows = { { removes("x"), "y" }, { "q", "r" } } })))LUA" },
+                { "a combo's items", R"LUA(
+                    widget = window.add("combo", { items = { "a" } })
+                    return gone(widget.update({ items = { removes("x"), "b" } })))LUA" },
+                { "a tree's items", R"LUA(
+                    widget = window.add("tree", { items = { "a" } })
+                    local item = setmetatable({}, { __index = function(_, key) widget.remove() return key == "text" and "x" or nil end })
+                    return gone(widget.update({ items = { item, { text = "b", children = { "c" } } } })))LUA" },
+                { "a text", R"LUA(
+                    widget = window.add("text", { text = "a" })
+                    return gone(widget.set(removes("x"))))LUA" },
+                { "a window that gets a widget", R"LUA(
+                    widget = window
+                    return gone(window.add("combo", { items = { removes("x") } })))LUA" },
+                { "a canvas drawn on", R"LUA(
+                    widget = window.add("canvas", { width = 100, height = 100 })
+                    local line = setmetatable({ kind = "line", color = "#FFFFFF" }, { __index = function(_, key) if key == "points" then widget.remove() end end })
+                    return gone(widget.draw({ line })))LUA" },
+                { "a canvas's view", R"LUA(
+                    widget = window.add("canvas", { width = 100, height = 100 })
+                    return gone(widget.setView(setmetatable({}, { __index = function(_, key) if key == "scale" then widget.remove() end return 1 end }))))LUA" },
+                { "a menu entry", R"LUA(
+                    -- the API copies an entry's options first, so only the function below it can meet such a table
+                    widget = manifold.ui.menu.add("Removed/Entry", { onClick = function() end })
+                    local seen = {}
+                    local function natives(value)
+                        if seen[value] or type(value) ~= "table" and type(value) ~= "function" then return end
+                        seen[value] = true
+                        if type(value) == "table" then
+                            if rawget(value, "uiSlotUpdate") then return value end
+                            for _, inner in next, value do
+                                local found = natives(inner)
+                                if found then return found end
+                            end
+                            return
+                        end
+                        for i = 1, 255 do
+                            local name, inner = debug.getupvalue(value, i)
+                            if not name then return end
+                            local found = inner ~= nil and natives(inner)
+                            if found then return found end
+                        end
+                    end
+                    local options = setmetatable({}, { __index = function(_, key)
+                        if key == "path" then widget.remove() end
+                        return "a text too long to fit into the string itself"
+                    end })
+                    local result = natives(widget.update).uiSlotUpdate(widget.id, options)
+                    window.remove()
+                    return result == nil and "ok" or "it gave " .. tostring(result))LUA" },
+                { "a table made again by its own rows", R"LUA(
+                    local first, again = window.add("table", { columns = { "a" }, rows = { { "old" } } })
+                    local item = setmetatable({}, { __tostring = function()
+                        first.remove()
+                        again = window.add("table", { columns = { "a" }, rows = { { "new" } } })
+                        return "x"
+                    end })
+                    local result, problem = first.update({ rows = { { item }, { "y" } } })
+                    local rows = again.getRows()
+                    if #rows ~= 1 or rows[1][1] ~= "new" then return "the new one has " .. #rows .. " rows" end
+                    return gone(result, problem))LUA" },
+                { "two tables, one updated by the other's rows", R"LUA(
+                    local outer, inner = window.add("table", { columns = { "a" }, rows = {} }), window.add("table", { columns = { "a" }, rows = {} })
+                    local deep = setmetatable({}, { __tostring = function() inner.remove() outer.remove() return "x" end })
+                    local answer
+                    local item = setmetatable({}, { __tostring = function() answer = inner.update({ rows = { { deep }, { "y" } } }) return "z" end })
+                    local result, problem = outer.update({ rows = { { item }, { "y" } } })
+                    if answer ~= nil then return "the inner one gave " .. tostring(answer) end
+                    return gone(result, problem))LUA" },
+                { "a table whose rows remove it and raise", R"LUA(
+                    widget = window.add("table", { columns = { "a" }, rows = {} })
+                    local item = setmetatable({}, { __tostring = function() widget.remove() error("no text") end })
+                    if pcall(widget.update, { rows = { { item } } }) then return "it did not raise" end
+                    return gone(widget.update({ rows = {} })))LUA" },
+            };
+            for (const auto& [name, code] : cases)
+            {
+                LuaCheck(engine, name, setup + code);
+                CHECK_MSG(engine.Lua().Ui().HeldCount() == 0, std::string(name) + ": what was removed keeps its memory after the call");
+            }
+            LuaCheck(engine, "rows that raise while they are read", R"LUA(
+                local window = manifold.ui.window.create("Raises", {})
+                local list = window.add("table", { columns = { "a" }, rows = { { "old" } } })
+                local raises = setmetatable({}, { __tostring = function() error("no text") end })
+                if pcall(list.update, { rows = { { "new" }, { raises } } }) then return "it did not raise" end
+                local rows = list.getRows()
+                window.remove()
+                return #rows == 1 and rows[1][1] == "old" and "ok" or "the table is left with " .. #rows .. " rows, the first " .. tostring(rows[1] and rows[1][1]))LUA");
+        }
+
+        // Reading a widget makes tables and strings, so the collector runs, and with it finalizers of the script.
+        void UiRemovedByFinalizer()
+        {
+            for (const std::string method : { "get", "getItems", "getRows", "getView" })
+            {
+                Settings settings;
+                Engine engine(settings);
+                LuaCheck(engine, method.c_str(), "local method = '" + method + "'\n" + R"LUA(
+                    local window = manifold.ui.window.create("Read", {})
+                    local rows, items, chosen = {}, {}, {}
+                    local count = method == "getRows" and 60000 or method == "getView" and 0 or 4096 -- so many rows are memory of their own, which is gone at once
+                    for i = 1, count do
+                        items[i], chosen[i] = ("entry %d, a text too long for the string itself"):format(i), i
+                        rows[i] = { items[i] }
+                    end
+                    local widget
+                    if method == "getRows" then
+                        widget = window.add("table", { columns = { "a" }, rows = rows })
+                    elseif method == "getView" then
+                        widget = window.add("canvas", { width = 100, height = 100 })
+                        widget.setView({ x = 12, y = 34, scale = 2 })
+                    else
+                        widget = window.add("combo", { items = items, multi = true })
+                        widget.set(chosen)
+                    end
+                    local reading, during = false, false
+                    local function arm()
+                        setmetatable({}, { __gc = function()
+                            if not reading then return arm() end
+                            during = true
+                            widget.remove()
+                            for i = 1, 40 do window.add("table", { columns = { "a" }, rows = { { "new" } } }) end
+                        end })
+                    end
+                    arm()
+                    local got
+                    for i = 1, 1000000 do
+                        reading = true
+                        got = widget[method]()
+                        reading = false
+                        if during then break end
+                    end
+                    if not during then return "the finalizer did not run during the read" end
+                    if method == "getView" then
+                        return got.x == 12 and got.y == 34 and got.scale == 2 and "ok" or "it was removed during the read, which gave " .. got.x .. ", " .. got.y .. ", " .. got.scale
+                    end
+                    if got ~= nil and #got ~= count then return "it was removed during the read, which gave " .. #got .. " of " .. count .. " entries" end
+                    return "ok")LUA");
+                CHECK_EQ(engine.Lua().Ui().HeldCount(), 0u);
+            }
+        }
+
+        // What is removed under a hold stays readable until the outermost one ends.
+        void UiModelHolds()
+        {
+            const std::string text = "a text too long for the string itself";
+            Lua::UiModel model;
+            const int window = model.Create(Lua::UiKind::Window, 0, "");
+            const int widget = model.Create(Lua::UiKind::Text, window, "");
+            const Lua::UiNode* node = model.Find(widget);
+            model.Find(widget)->Text = text;
+            {
+                const Lua::UiModel::Hold outer(model);
+                {
+                    const Lua::UiModel::Hold inner(model);
+                    CHECK(model.Remove(window));
+                }
+                CHECK(!model.Find(widget));
+                CHECK_EQ(model.HeldCount(), 2u);
+                CHECK(node->Text == text);
+            }
+            CHECK_EQ(model.HeldCount(), 0u);
+            CHECK(model.Remove(model.Create(Lua::UiKind::Window, 0, "")));
+            CHECK_EQ(model.HeldCount(), 0u);
+        }
+
         void UiTrainer(Engine& engine)
         {
             using Lua::UiKind;
@@ -3668,6 +3854,9 @@ return M
         UiFormLineInTheOneThatRuns();
         UiFormLineAtReturn();
         UiFormUpdates(engine);
+        UiRemovedWhileRead(engine);
+        UiRemovedByFinalizer();
+        UiModelHolds();
         UiTrainer(engine);
         UiValueKeys(engine);
         UiRuntimeLimits(engine);
