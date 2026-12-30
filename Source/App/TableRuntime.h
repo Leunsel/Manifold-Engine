@@ -85,7 +85,8 @@ namespace Manifold
         const std::vector<Table::DropDownEntry>& DropDownOf(const Table::MemoryRecord& record) const;
         void ApplyHotkey(Table::MemoryRecord& record, const Table::Hotkey& hotkey);
         Status WriteBytes(Table::MemoryRecord& record, std::span<const std::uint8_t> bytes);
-        Status WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive = true, std::vector<ValueUndo>* undo = nullptr);
+        // With isValue the text is the value itself, not a description of the drop-down list.
+        Status WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive = true, std::vector<ValueUndo>* undo = nullptr, bool isValue = false);
         // The number the bytes of a record stand for, none for a text, bits or a pointer. With a custom type it is read from the type's text,
         // which text gets. The type's function may delete the record.
         std::optional<double> NumberOf(const Table::MemoryRecord& record, std::span<const std::uint8_t> bytes, std::string& text) const;

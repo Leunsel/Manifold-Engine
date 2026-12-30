@@ -282,7 +282,7 @@ namespace Manifold
         return process.Write(record.ResolvedAddress, bytes);
     }
 
-    Status TableRuntime::WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive, std::vector<ValueUndo>* undo)
+    Status TableRuntime::WriteRecord(Table::MemoryRecord& record, std::string_view text, bool recursive, std::vector<ValueUndo>* undo, bool isValue)
     {
         const int id = record.Id;
         if (record.Kind == Table::RecordKind::Value)
@@ -297,7 +297,7 @@ namespace Manifold
             std::string valueText(TrimView(text));
             const std::vector<Table::DropDownEntry>& entries = DropDownOf(record);
             // a value of the list is meant as one, unless the list shows descriptions only
-            if (record.DropDownDescriptionOnly || std::none_of(entries.begin(), entries.end(), [&](const Table::DropDownEntry& entry) { return EqualsNoCase(entry.Value, valueText); }))
+            if (!isValue && (record.DropDownDescriptionOnly || std::none_of(entries.begin(), entries.end(), [&](const Table::DropDownEntry& entry) { return EqualsNoCase(entry.Value, valueText); })))
             {
                 const auto named = std::find_if(entries.begin(), entries.end(), [&](const Table::DropDownEntry& entry) { return EqualsNoCase(entry.Text, valueText); });
                 if (named != entries.end())
@@ -394,7 +394,7 @@ namespace Manifold
             for (const auto& [childId, value] : children)
             {
                 Table::MemoryRecord* child = m_table.FindById(childId);
-                const Status status = child ? WriteRecord(*child, text, true, undo) : Status::Success();
+                const Status status = child ? WriteRecord(*child, text, true, undo, isValue) : Status::Success();
                 if (!status && value)
                     return status;
             }

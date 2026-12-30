@@ -87,8 +87,8 @@ namespace Manifold::UI
         Status FillCustom(Scan::ScanOptions& options, const std::string& name) const;
         std::string ScanTypeLabel() const;
         Table::MemoryRecord* FocusRecord();
-        void WriteValues(const std::vector<int>& ids, const std::string& text);
-        void WriteAnswered(const std::vector<int>& ids, const std::string& text);
+        void WriteValues(const std::vector<int>& ids, const std::string& text, bool isValue = false);
+        void WriteAnswered(const std::vector<int>& ids, const std::string& text, bool isValue);
         void UndoValueChange();
         void DeleteSelectedRecords(bool ask);
         void RunRecordCommand(Command command, Table::MemoryRecord* record);
@@ -169,6 +169,7 @@ namespace Manifold::UI
 
         bool m_valueDialog = false;
         std::string m_valueText;
+        bool m_valuePicked = false;          // m_valueText is the value of an entry of the list, not typed
         std::vector<int> m_valueTargets;
         std::string m_valueSearch;
         std::string m_valueCurrent;

@@ -1111,6 +1111,76 @@ namespace Manifold::Tests
             engine.NewTable();
         }
 
+        // A list that shows descriptions only, and a description that is the value of another entry: what is picked is written, what is typed is a description.
+        void ValueDialogWritesThePickedEntry()
+        {
+            static volatile std::int32_t level = 0;
+            static volatile std::int32_t below = 0;
+            static volatile std::uint8_t bits = 0;
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            Table::MemoryRecord& record = engine.Table().AddValue("level", Hex(reinterpret_cast<std::uintptr_t>(&level)), Scan::ValueType::FourBytes);
+            record.Options.RecursiveSetValue = true;
+            Table::MemoryRecord& child = engine.Table().AddValue("below", Hex(reinterpret_cast<std::uintptr_t>(&below)), Scan::ValueType::FourBytes, &record);
+            record.DropDown = child.DropDown = { { "1", "0" }, { "2", "1" }, { "3", "2" } };
+            record.DropDownDescriptionOnly = child.DropDownDescriptionOnly = true;
+            engine.Table().Select(record.Id, false);
+            const auto change = [&](const std::function<void()>& what)
+                {
+                    engine.RefreshValues(true);
+                    frames.Frames(workspace, 3);
+                    frames.Key(workspace, ImGuiKey_Enter, "##addresslist");
+                    frames.Frames(workspace, 2);
+                    CHECK_MSG(ShowsWindow("Change value##main"), "Enter opened no Change Value dialog");
+                    what();
+                    frames.Key(workspace, ImGuiKey_Enter);
+                    frames.Frames(workspace, 3);
+                };
+            const auto writes = [&](const char* what, std::int32_t from, std::int32_t wanted, const std::function<void()>& keys)
+                {
+                    level = from;
+                    below = 7;
+                    change(keys);
+                    CHECK_MSG(level == wanted && below == wanted, Format("%s with the value %d writes %d and %d below it, wanted %d", what, from, static_cast<int>(level), static_cast<int>(below), wanted));
+                };
+            for (const std::int32_t value : { 1, 2, 3 })
+                writes("Enter", value, value, [] {});
+            writes("one row down", 1, 2, [&] { frames.Key(workspace, ImGuiKey_DownArrow); });
+            writes("one row down", 2, 3, [&] { frames.Key(workspace, ImGuiKey_DownArrow); });
+            const auto type = [&](const char* text)
+                {
+                    frames.Activate(workspace, "Change value##main", "##newvalue");
+                    ImGui::GetIO().AddInputCharactersUTF8(text);
+                    frames.Frames(workspace, 2);
+                };
+            writes("the description 1 typed", 3, 2, [&] { type("1"); });
+            writes("the description 1 typed after a row was picked", 1, 2, [&] {
+                frames.Key(workspace, ImGuiKey_DownArrow);
+                frames.Key(workspace, ImGuiKey_DownArrow);
+                type("1");
+            });
+            writes("the value 3 typed, which is no description", 1, 3, [&] { type("3"); });
+
+            // the undo of bits writes their value too
+            engine.NewTable();
+            bits = 1;
+            Table::MemoryRecord& flags = engine.Table().AddValue("flags", Hex(reinterpret_cast<std::uintptr_t>(&bits)), Scan::ValueType::Binary);
+            flags.SetBits(0, 1);
+            flags.DropDown = { { "1", "0" }, { "0", "1" } };
+            flags.DropDownDescriptionOnly = true;
+            engine.Table().Select(flags.Id, false);
+            change([&] { frames.Key(workspace, ImGuiKey_DownArrow); });
+            CHECK_EQ(static_cast<int>(bits), 0);
+            frames.Press(workspace, "##addresslist", ImGuiKey_Z, ImGuiMod_Ctrl);
+            frames.Frames(workspace, 3);
+            CHECK_MSG(bits == 1, Format("undo of the bit 1, which is the description of another entry, gives %d", static_cast<int>(bits)));
+            engine.NewTable();
+        }
+
         // The record editor opened on record 5 of one table, then another table loaded: Apply must not write into record 5 of
         // the new table.
         void RecordEditorAfterTableReplaced()
@@ -4887,6 +4957,7 @@ namespace Manifold::Tests
                     ValueUndoOfADeletedRecord(bits, lookup);
             }
             ValueDialogStartsAtTheValue();
+            ValueDialogWritesThePickedEntry();
             CutKeepsWhatIsNotCopied();
             RecordEditorAfterTableReplaced();
             PointerPathOfA32BitProcess(target);

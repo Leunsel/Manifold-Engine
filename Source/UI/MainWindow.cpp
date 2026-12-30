@@ -109,18 +109,16 @@ namespace Manifold::UI
             return 0;
         }
 
-        int FindEntry(const std::vector<Table::DropDownEntry>& entries, std::string_view text)
+        int FindEntry(const std::vector<Table::DropDownEntry>& entries, std::string_view text, bool descriptionsFirst)
         {
             const std::string_view wanted = TrimView(text);
-            for (std::size_t i = 0; i < entries.size(); ++i)
+            for (const bool description : { descriptionsFirst, !descriptionsFirst })
             {
-                if (EqualsNoCase(entries[i].Value, wanted))
-                    return static_cast<int>(i);
-            }
-            for (std::size_t i = 0; i < entries.size(); ++i)
-            {
-                if (EqualsNoCase(entries[i].Text, wanted))
-                    return static_cast<int>(i);
+                for (std::size_t i = 0; i < entries.size(); ++i)
+                {
+                    if (EqualsNoCase(description ? entries[i].Text : entries[i].Value, wanted))
+                        return static_cast<int>(i);
+                }
             }
             return -1;
         }
@@ -2394,17 +2392,17 @@ namespace Manifold::UI
         return selected.empty() ? nullptr : selected.front();
     }
 
-    void MainWindow::WriteValues(const std::vector<int>& ids, const std::string& text)
+    void MainWindow::WriteValues(const std::vector<int>& ids, const std::string& text, bool isValue)
     {
         const std::vector<int> all = m_workspace.WithChildren(ids, &Table::RecordOptions::RecursiveSetValue);
-        m_workspace.AskObscured(m_workspace.UnansweredPlaces(all), [this, ids, all, text](const std::set<std::uint64_t>& hidden)
+        m_workspace.AskObscured(m_workspace.UnansweredPlaces(all), [this, ids, all, text, isValue](const std::set<std::uint64_t>& hidden)
             {
                 m_workspace.RememberObscured(all, hidden);
-                WriteAnswered(ids, text);
+                WriteAnswered(ids, text, isValue);
             });
     }
 
-    void MainWindow::WriteAnswered(const std::vector<int>& ids, const std::string& text)
+    void MainWindow::WriteAnswered(const std::vector<int>& ids, const std::string& text, bool isValue)
     {
         Table::AddressList& list = m_engine.Table();
         std::vector<ValueUndo> undo;
@@ -2413,7 +2411,7 @@ namespace Manifold::UI
             Table::MemoryRecord* record = list.FindById(id);
             if (!record || record->Kind != Table::RecordKind::Value)
                 continue;
-            m_workspace.Report(m_engine.Tables().WriteRecord(*record, text, true, &undo));
+            m_workspace.Report(m_engine.Tables().WriteRecord(*record, text, true, &undo, isValue));
         }
         if (!undo.empty())
         {
@@ -2455,7 +2453,7 @@ namespace Manifold::UI
                     const bool same = record->AddressOk && record->ResolvedAddress == entry->Address;
                     Status status;
                     if (same)
-                        status = bits ? m_engine.WriteRecord(*record, Scan::FormatValue(record->Type, entry->Bytes, record->Format(8)), false) : m_engine.Tables().WriteBytes(*record, entry->Bytes);
+                        status = bits ? m_engine.Tables().WriteRecord(*record, Scan::FormatValue(record->Type, entry->Bytes, record->Format(8)), false, nullptr, true) : m_engine.Tables().WriteBytes(*record, entry->Bytes);
                     else if (record->Active && record->FrozenBytes == entry->Written)
                         record->FrozenBytes = entry->Record;  // the freeze has taken the changed value along to where its record leads now
                     else
@@ -3769,13 +3767,14 @@ namespace Manifold::UI
             apply = InputText("##newvalue", m_valueText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll) || apply;
             if (ImGui::IsItemEdited() && !entries.empty())
             {
-                m_valueCursor = FindEntry(entries, m_valueText);
+                m_valueCursor = FindEntry(entries, m_valueText, first->DropDownDescriptionOnly);
+                m_valuePicked = false;
                 m_valueScroll = m_valueCursor >= 0 ? 2 : 0;
             }
         }
         if (DialogButtons("OK", true, false) == DialogChoice::Ok || apply)
         {
-            WriteValues(m_valueTargets, m_valueText);
+            WriteValues(m_valueTargets, m_valueText, m_valuePicked);
             ImGui::CloseCurrentPopup();
         }
         EndModal();
@@ -3807,6 +3806,7 @@ namespace Manifold::UI
             {
                 m_valueCursor = m_valueVisible.front();
                 m_valueText = entries[static_cast<std::size_t>(m_valueCursor)].Value;
+                m_valuePicked = true;
                 m_valueScroll = 2;
             }
         }
@@ -3830,6 +3830,7 @@ namespace Manifold::UI
             at = at < 0 ? (steps > 0 ? 0 : count - 1) : std::clamp(at + steps, 0, count - 1);
             m_valueCursor = m_valueVisible[static_cast<std::size_t>(at)];
             m_valueText = entries[static_cast<std::size_t>(m_valueCursor)].Value;
+            m_valuePicked = true;
             m_valueScroll = 2;
         }
         bool picked = enter && row(m_valueCursor) >= 0;
@@ -3863,6 +3864,7 @@ namespace Manifold::UI
                     {
                         m_valueCursor = index;
                         m_valueText = entry.Value;
+                        m_valuePicked = true;
                         picked = true;
                     }
                     if (line == cursorRow && m_valueScroll != 0)
@@ -4094,6 +4096,7 @@ namespace Manifold::UI
         m_valueSearch.clear();
         m_valueEntries = static_cast<std::size_t>(-1);
         m_valueCursor = -1;
+        m_valuePicked = false;
         m_valueScroll = 0;
         const std::vector<Table::DropDownEntry>& entries = m_engine.DropDownOf(record);
         if (!entries.empty())
@@ -4101,8 +4104,9 @@ namespace Manifold::UI
             const std::size_t colon = record.DropDownDescriptionOnly ? std::string::npos : m_valueText.find(" : ");
             if (colon != std::string::npos)
                 m_valueText.resize(colon);
-            m_valueCursor = FindEntry(entries, m_valueText);
-            if (m_valueCursor >= 0)
+            m_valueCursor = FindEntry(entries, m_valueText, record.DropDownDescriptionOnly);
+            m_valuePicked = m_valueCursor >= 0;
+            if (m_valuePicked)
             {
                 m_valueText = entries[static_cast<std::size_t>(m_valueCursor)].Value;
                 m_valueScroll = 1;
