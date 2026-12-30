@@ -4445,6 +4445,28 @@ namespace Manifold::Tests
             CHECK_MSG(address && text.find(Hex(address)) != std::string::npos, "a method drawn while the debugger held the game has no address after the game runs again");
         }
 
+        // The same for a game that the user has paused, without a debugger.
+        void MethodsOfAPausedGameAreAskedAgain(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::MonoBridge& bridge = game.App.Mono();
+            (bridge.*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(1000));
+            CHECK(bridge.ClassDetails("Game.Hero").has_value());
+            CHECK(game.App.SetPaused(true).Ok());
+            game.Window->ShowClass("Game.Hero");
+            for (int i = 0; i < 5; ++i)
+                game.Shot();
+            CHECK(game.App.SetPaused(false).Ok());
+            ::Sleep(100);
+            std::string text;
+            for (int i = 0; i < 5; ++i)
+                text = game.Shot();
+            const std::uint64_t address = bridge.AddressOf("Game.Hero:TakeDamage").value_or(0);
+            CHECK_MSG(address && text.find(Hex(address)) != std::string::npos, "a method drawn while the user had paused the game has no address after the game runs again");
+        }
+
         // A class picked in the Mono window while the debugger holds the game, whose members are not read yet: they are read once it runs.
         void ClassPickedInAHeldGameIsReadLater(const std::filesystem::path& target)
         {
@@ -5846,10 +5868,12 @@ namespace Manifold::Tests
             SteppingDoesNotHoldTheWindow(target);
             ClassPickedInAHeldGameIsReadLater(target);
             MethodsOfAHeldGameAreAskedAgain(target);
+            MethodsOfAPausedGameAreAskedAgain(target);
             StepsDoNotAskForTheClassShown(target, false);
             StepsDoNotAskForTheClassShown(target, true);
             StepsDoNotReadTheObjectShown(target);
             ObjectOpenedInAHeldGameIsReadLater(target, false);
+            ObjectOpenedInAHeldGameIsReadLater(target, true);
             EditKeepsTheMessageBeforeIt(target);
             EndedSearchLeavesTheNewOneWaiting(target);
             LateTypeIsReadAgain(target);

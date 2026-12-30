@@ -1551,8 +1551,39 @@ namespace Manifold::Tests
         engine.CloseProcess();
     }
 
+    // An object looked at first while the user has paused the game: what the game was not asked then is asked once it runs.
+    void CheckInspectedWhilePaused(const std::filesystem::path& targetPath)
+    {
+        Il2CppTarget target;
+        CHECK(target.Start(targetPath, L" --il2cpp-scene"));
+        Settings settings;
+        Engine engine(settings);
+        CHECK(engine.OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok() && engine.Managed().Ensure().Ok());
+        Target::UnityExplorer& unity = engine.Mono().Unity();
+        unity.SetEnabled(true);
+        CHECK(Act(unity, [&] { unity.ReadScenes(); }));
+        CHECK(Act(unity, [&] { unity.ExpandScene(0); }));
+        const Target::UnityTree tree = unity.Tree();
+        const int player = NodeNamed(tree, "Player");
+        CHECK(player >= 0);
+        if (player < 0)
+            return;
+        const std::uint64_t object = tree.Nodes[static_cast<std::size_t>(player)].Object;
+        CHECK(engine.SetPaused(true).Ok());
+        const int id = unity.Inspect(object);
+        Until([&] { const auto got = unity.Inspection(id); return got && !got->Loading && !unity.State().Busy; }, 120000);
+        CHECK(engine.SetPaused(false).Ok());
+        ::Sleep(200);
+        const auto inspection = Inspected(unity, object);
+        CHECK(inspection && inspection->GameObject && inspection->GameObject->Components.size() > 1);
+        if (inspection && inspection->GameObject && inspection->GameObject->Components.size() > 1)
+            CHECK_MSG(inspection->GameObject->Components[1].Enabled, "a component that is on is shown as off after the game runs again, when it was looked at first while the user had paused the game");
+        engine.CloseProcess();
+    }
+
     void CheckIl2CppTarget(const std::filesystem::path& targetPath)
     {
+        CheckInspectedWhilePaused(targetPath);
         CheckManagedReadBack(targetPath);
         CheckFrameStub();
         CheckIl2CppSceneTarget(targetPath, false);

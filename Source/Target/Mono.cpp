@@ -208,6 +208,7 @@ namespace Manifold::Target
                     m_process.reset();
                     return started;
                 }
+                m_workerPaused = false;
             }
             // The first candidate whose runtime answers with a domain wins; a
             // runtime that is not set up yet leaves the next one its turn.

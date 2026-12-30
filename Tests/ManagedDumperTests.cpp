@@ -1003,6 +1003,28 @@ namespace Manifold::Tests
             }
         }
 
+        // The same for a game that the user has paused, without a debugger.
+        void CheckNamesOfAPausedGame(const std::filesystem::path& targetPath)
+        {
+            for (const auto& [mode, name] : { std::pair(L"--mono-api", "Game.Hero:TakeDamage"), std::pair(L"--il2cpp", "Game.Player:TakeDamage") })
+            {
+                const std::string label = targetPath.filename().string() + " " + WideToUtf8(mode) + ": ";
+                AgentTarget target;
+                CHECK(target.Start(targetPath, mode));
+                Settings settings;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok() && engine.Managed().Ensure().Ok() && engine.SetPaused(true).Ok());
+                const auto start = std::chrono::steady_clock::now();
+                engine.Symbols().Resolve(name);
+                const long long took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+                CHECK_MSG(took < 1000, label + "the address of a managed name took " + std::to_string(took) + " ms while the user has paused the game");
+                CHECK(engine.SetPaused(false).Ok());
+                ::Sleep(100);
+                CHECK_MSG(engine.Symbols().Resolve(name).has_value(), label + "a managed name asked for while the user had paused the game is not found afterwards");
+                engine.CloseProcess();
+            }
+        }
+
         // The Auto Assembler's own command for a method reads the class first: that asks a held game nothing either.
         void CheckFindMethodInAHeldGame(const std::filesystem::path& targetPath)
         {
@@ -1030,10 +1052,34 @@ namespace Manifold::Tests
             }
         }
 
+        // The user pauses first and loads the runtime then: its worker is newer than the pause, runs and answers, until the next pause.
+        void CheckRuntimeLoadedInAPausedGame(const std::filesystem::path& targetPath)
+        {
+            for (const auto& [mode, klass] : { std::pair(L"--mono-api", "Game.Hero"), std::pair(L"--il2cpp", "Game.Player") })
+            {
+                const std::string label = targetPath.filename().string() + " " + WideToUtf8(mode) + ": ";
+                AgentTarget target;
+                CHECK(target.Start(targetPath, mode));
+                Settings settings;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok());
+                ::Sleep(200);  // ∑ a pause while a thread of the start still holds the loader lock keeps every new thread out, the worker too
+                CHECK(engine.SetPaused(true).Ok() && engine.Managed().Ensure().Ok());
+                const auto details = engine.Mono().ClassDetails(klass);
+                CHECK_MSG(details && !details->Methods.empty(), label + "a class has no methods when the runtime was loaded in a paused game");
+                CHECK_MSG(engine.Symbols().Resolve(std::string(klass) + ":TakeDamage").has_value(), label + "a managed name has no address when the runtime was loaded in a paused game");
+                CHECK(engine.SetPaused(false).Ok() && !engine.Mono().Held() && engine.SetPaused(true).Ok());
+                CHECK_MSG(engine.Mono().Held(), label + "a pause after the runtime was loaded is not known to stop its worker");
+                engine.CloseProcess();
+            }
+        }
+
         void CheckAgentTarget(const std::filesystem::path& targetPath)
         {
+            CheckRuntimeLoadedInAPausedGame(targetPath);
             CheckFindMethodInAHeldGame(targetPath);
             CheckNamesOfAHeldGame(targetPath);
+            CheckNamesOfAPausedGame(targetPath);
             CheckMonoApi(targetPath);
             CheckLateClassRead(targetPath);
             CheckChildDomain(targetPath);
