@@ -259,6 +259,7 @@ Tables and autorun scripts written for Cheat Engine 7.5 run here. Beyond the fun
 
 - `createMemScan()` with `firstScan`, `nextScan`, `waitTillDone`, `setOnlyOneResult`, `getOnlyResult`, `FoundList`, and `createFoundList(memscan)` with `Count`, `Address[i]`, `Value[i]`.
 - `firstScan` takes `vtAll` (the types ticked under Settings → Scanner → Types for All), `vtGrouped` (the value is a group like `4:100 f:1.5 d:*`, see [Grouped](FEATURES.md#grouped)) and `vtCustom` (set `memscan.CustomType` to a custom type or its name first).
+- Not supported, and an error before the scan starts: `vtBinary`, and `ispercentagescan` with `soValueBetween`, `soIncreasedValueBy` or `soDecreasedValueBy` (Cheat Engine ignores it with the others). The digits given with `fsmLastDigits` are ignored: the scan finds the right addresses and may find more, and the log has a warning.
 - `saveCurrentResults(name)` keeps the current results under a name and `getSavedResultList()` returns the names. `nextScan` compares with saved results when its 10th argument (after `ispercentagescan`) is such a name.
 
 ### Files, system and processes

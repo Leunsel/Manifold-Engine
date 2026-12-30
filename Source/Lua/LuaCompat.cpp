@@ -2395,9 +2395,11 @@ namespace Manifold::Lua
             std::string CustomType;
         };
 
+        constexpr lua_Integer kCeBinary = 9;
         constexpr lua_Integer kCeAll = 10;
         constexpr lua_Integer kCeCustom = 13;
         constexpr lua_Integer kCeGrouped = 14;
+        constexpr lua_Integer kCeLastDigits = 2; // of the alignment types
 
         void FillCustomScan(lua_State* state, Scan::ScanOptions& options, const std::string& name)
         {
@@ -2562,6 +2564,8 @@ namespace Manifold::Lua
                             return luaL_error(s, "%s", ErrorMessage(ErrorCode::NoProcess).c_str());
                         Scan::ScanOptions options;
                         const lua_Integer ceType = luaL_optinteger(s, 3, 2);
+                        if (ceType == kCeBinary)
+                            return luaL_error(s, "firstScan: the vartype vtBinary is not supported");
                         options.Mode = CompareFromCe(luaL_optinteger(s, 2, 1));
                         options.Type = TypeFromCe(ceType);
                         options.Kind = ceType == kCeAll ? Scan::ScanKind::All : ceType == kCeGrouped ? Scan::ScanKind::Grouped : Scan::ScanKind::Single;
@@ -2574,6 +2578,8 @@ namespace Manifold::Lua
                         options.Stop = stop ? stop : process->HighestAddress();
                         ApplyProtection(options, luaL_optstring(s, 9, "+W*X-C"));
                         const lua_Integer alignment = luaL_optinteger(s, 10, 1);
+                        if (alignment == kCeLastDigits && *luaL_optstring(s, 11, ""))
+                            LOG_WARN("Lua", std::string("firstScan: fsmLastDigits is not supported: the last digits ") + lua_tostring(s, 11) + " are ignored, so more addresses may be found");
                         const std::string parameter = luaL_optstring(s, 11, "1");
                         options.Alignment = alignment == 1 ? static_cast<int>(ParseHex(parameter).value_or(1)) : 1;
                         options.Hex = lua_toboolean(s, 12) != 0;
@@ -2605,9 +2611,15 @@ namespace Manifold::Lua
                         const auto& process = Owner(s).Process();
                         if (!process)
                             return luaL_error(s, "%s", ErrorMessage(ErrorCode::NoProcess).c_str());
+                        const Scan::Compare mode = CompareFromCe(luaL_optinteger(s, 2, 1));
+                        // ∑ Cheat Engine reads the flag for these three only. 0 and "" are true to Lua, but scripts pass them for no.
+                        const char* flag = lua_tostring(s, 10);
+                        const bool percentage = flag ? *flag && std::string_view(flag) != "0" : lua_toboolean(s, 10) != 0;
+                        if (percentage && (mode == Scan::Compare::Between || mode == Scan::Compare::IncreasedBy || mode == Scan::Compare::DecreasedBy))
+                            return luaL_error(s, "nextScan: ispercentagescan is not supported");
                         WaitForScan(target);
                         Scan::ScanOptions options = target.Options;
-                        options.Mode = CompareFromCe(luaL_optinteger(s, 2, 1));
+                        options.Mode = mode;
                         options.Floats = RoundingFromCe(luaL_optinteger(s, 3, 0));
                         options.Value = luaL_optstring(s, 4, "");
                         options.Value2 = luaL_optstring(s, 5, "");

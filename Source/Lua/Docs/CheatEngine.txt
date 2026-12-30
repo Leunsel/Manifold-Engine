@@ -3926,10 +3926,10 @@ method MemScan.newScan()
     Discards the current results so a new scan can start.
 
 method MemScan.firstScan(scanoption, vartype, roundingtype, input1, input2 ,startAddress ,stopAddress ,protectionflags ,alignmenttype ,"alignmentparam" ,isHexadecimalInput ,isNotABinaryString, isunicodescan, iscasesensitive)
-    Starts a first scan with all settings passed as arguments: option, type, rounding, two inputs, address range, protection, alignment and input flags.
+    Starts a first scan with all settings passed as arguments: option, type, rounding, two inputs, address range, protection, alignment and input flags. vtBinary is not supported and raises an error; the digits of fsmLastDigits are ignored with a warning in the log.
 
 method MemScan.nextScan(scanoption, roundingtype, input1,input2, isHexadecimalInput, isNotABinaryString, isunicodescan, iscasesensitive, ispercentagescan, savedresultname OPTIONAL)
-    Starts a next scan with settings passed as arguments: option, rounding, two inputs, input flags, percentage flag and an optional saved result name.
+    Starts a next scan with settings passed as arguments: option, rounding, two inputs, input flags, percentage flag and an optional saved result name. A scan by percentage is not supported and raises an error.
 
 method MemScan.waitTillDone()
     Blocks until the scan threads have finished. Call it after starting a scan.

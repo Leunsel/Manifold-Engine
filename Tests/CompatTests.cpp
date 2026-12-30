@@ -2083,6 +2083,80 @@ namespace Manifold::Tests
         engine.CloseProcess();
     }
 
+    // What a memscan cannot do is an error that names the argument, or a warning where the right address is found all the same.
+    // What scripts only pass along is neither.
+    void MemScanUnsupported()
+    {
+        alignas(16) static volatile float values[16] = {};
+        for (int i = 0; i < 4; ++i)
+            values[i] = 1000.0f;
+        Settings settings;
+        Engine engine(settings);
+        CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+        const std::string setup = "local at = " + std::to_string(reinterpret_cast<std::uintptr_t>(&values[0])) + R"LUA(
+            local function first(kind, value, align, digits)
+                local scan = createMemScan()
+                scan.firstScan(soExactValue, kind, rtRounded, value, "", at, at + 64, "", align, digits, false, false, false, true)
+                scan.waitTillDone()
+                return scan
+            end
+            local function refused(name, argument, call, ...)
+                local ok, problem = pcall(call, ...)
+                if ok then return name .. " is accepted" end
+                if not tostring(problem):find(argument, 1, true) then return name .. " raised " .. tostring(problem) end
+            end
+        )LUA";
+        LuaCheck(engine, "a binary first scan", setup + "return refused('vtBinary', 'vartype', first, vtBinary, '101', fsmNotAligned, '1') or 'ok'");
+        const auto warnings = []
+            {
+                const std::vector<LogEntry> entries = RuntimeLog::Entries();
+                return std::count_if(entries.begin(), entries.end(), [](const LogEntry& entry) { return entry.Level == LogLevel::Warning && entry.Message.find("fsmLastDigits") != std::string::npos; });
+            };
+        const auto before = warnings();
+        LuaCheck(engine, "a first scan for the last digits of the address", setup + R"LUA(
+            writeFloat(at + 4, 777)
+            local ok, once = pcall(first, vtSingle, "777", fsmLastDigits, "4")
+            writeFloat(at + 4, 1000)
+            if not ok then return "it raised " .. tostring(once) end
+            local list = once.FoundList
+            if list.Count ~= 1 or getAddress(list.Address[0]) ~= at + 4 then return "a value that is there once: found " .. list.Count end
+            return "ok")LUA");
+        const auto asked = warnings();
+        CHECK_MSG(asked == before + 1, "warnings in the log about the digits that a scan with fsmLastDigits ignores: " + std::to_string(asked - before));
+        LuaCheck(engine, "a next scan by percentage", setup + R"LUA(
+            for _, compare in ipairs({ { "soIncreasedValueBy", soIncreasedValueBy }, { "soDecreasedValueBy", soDecreasedValueBy }, { "soValueBetween", soValueBetween } }) do
+                local name, option = compare[1], compare[2]
+                local scan = first(vtSingle, "1000", fsmAligned, "4")
+                local wrong = refused(name .. " with ispercentagescan", "ispercentagescan", scan.nextScan, option, rtRounded, "10", "20", false, false, false, true, true)
+                if wrong then return wrong end
+                if scan.FoundList.Count ~= 4 then return name .. " left " .. scan.FoundList.Count .. " results" end
+            end
+            return "ok")LUA");
+        LuaCheck(engine, "what scripts pass along to firstScan", setup + R"LUA(
+            local passed = { { fsmNotAligned, "1" }, { fsmNotAligned, "" }, { fsmNotAligned, "4" }, { fsmNotAligned, nil }, { 0, 0 }, { fsmAligned, "1" }, { fsmAligned, "4" }, { nil, nil }, { fsmLastDigits, "" }, { fsmLastDigits, nil } }
+            for i = 1, 10 do
+                local ok, scan = pcall(first, vtSingle, "1000", passed[i][1], passed[i][2])
+                if not ok then return "case " .. i .. " raised " .. tostring(scan) end
+                if scan.FoundList.Count ~= 4 then return "case " .. i .. " found " .. scan.FoundList.Count end
+            end
+            return "ok")LUA");
+        CHECK_MSG(warnings() == asked, "a warning about digits that no script asked for");
+        LuaCheck(engine, "what scripts pass along to nextScan", setup + R"LUA(
+            local function after(what, option, value, ...)
+                writeFloat(at, 1000)
+                local scan = first(vtSingle, "1000", fsmAligned, "4")
+                writeFloat(at, 1010)
+                local ok, problem = pcall(scan.nextScan, option, rtRounded, value, "", false, false, false, true, ...)
+                if not ok then return what .. " raised " .. tostring(problem) end
+                scan.waitTillDone()
+                if scan.FoundList.Count ~= 1 then return what .. " found " .. scan.FoundList.Count end
+            end
+            return after("no percentage", soIncreasedValueBy, "10") or after("nil", soIncreasedValueBy, "10", nil) or after("false", soIncreasedValueBy, "10", false)
+                or after("0", soIncreasedValueBy, "10", 0) or after("an empty text", soIncreasedValueBy, "10", "") or after("true for an exact value", soExactValue, "1010", true)
+                or after("true for a changed value", soChanged, "", true) or "ok")LUA");
+        engine.CloseProcess();
+    }
+
     int RunCompatTests()
     {
         const int before = Totals().Failures;
@@ -2101,6 +2175,7 @@ namespace Manifold::Tests
         StrictGlobals();
         StrictBreakpoint();
         StrictInternet();
+        MemScanUnsupported();
         Streams(engine);
         HugeNumbers(engine);
         Forms(engine);
