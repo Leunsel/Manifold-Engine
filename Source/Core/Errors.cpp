@@ -120,7 +120,7 @@ namespace Manifold
                 "The start/stop range or the protection filters leave no memory to scan.",
                 "Widen the range, or set Writable/Executable/Copy on write to either." },
             { ErrorCode::ScanBusy, "A scan is still running.",
-                "Only one scan runs at a time.",
+                "Only one scan runs at a time, and the debugger cannot detach while a scan pauses the process.",
                 "Wait for it, or cancel it with the button beside the progress bar." },
             { ErrorCode::ScanNothingToCompare, "There is nothing to compare with yet.",
                 "A next scan needs the results of a first scan.",

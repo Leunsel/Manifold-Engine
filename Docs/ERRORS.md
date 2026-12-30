@@ -37,7 +37,7 @@ Every failure Manifold Engine reports ends in a code like `ME-1006`. The number 
 | ME-2003 | The byte pattern is not valid: …. | Array of byte patterns are hex byte pairs separated by spaces; ?? or * stand for any byte. | Write the pattern like 48 8B ?? 10 FF. |
 | ME-2004 | Scan results could not be stored: …. | The temporary folder for results is full or not writable. | Free disk space on the drive of the temp folder, or narrow the scan. |
 | ME-2005 | No memory matches the scan options. | The start/stop range or the protection filters leave no memory to scan. | Widen the range, or set Writable/Executable/Copy on write to either. |
-| ME-2006 | A scan is still running. | Only one scan runs at a time. | Wait for it, or cancel it with the button beside the progress bar. |
+| ME-2006 | A scan is still running. | Only one scan runs at a time, and the debugger cannot detach while a scan pauses the process. | Wait for it, or cancel it with the button beside the progress bar. |
 | ME-2007 | There is nothing to compare with yet. | A next scan needs the results of a first scan. | Run a first scan. |
 | ME-2008 | No value type is chosen for All. | All scans the types ticked in Settings, and none of them is ticked, or the value fits none of them. | Tick the types under Settings, Scanner, Types for All, or check the value. |
 | ME-2009 | The group is not valid: …. | A grouped scan takes values like 4:100 f:1.5 d:* separated by spaces. | Write each value as type:value. Types are 1, 2, 4, 8, f, d, p, s, u and skip; within:N lets the values after the first one be anywhere in N bytes. |

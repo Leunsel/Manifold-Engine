@@ -3162,6 +3162,91 @@ namespace Manifold::Tests
             ::CloseHandle(target.hThread);
         }
 
+        // Quitting stops a scan that holds the process paused before the debugger leaves it: the in-process debugger waits for the process to
+        // run. During such a scan neither a watch nor the settings switch to the in-process debugger; a watch says nothing, it asks again in every frame.
+        void DebuggerLeavesAfterScan(const std::filesystem::path& targetPath)
+        {
+            enum class Way { Quit, QuitWithScript, Switch };
+            for (const Way way : { Way::Quit, Way::QuitWithScript, Way::Switch })
+            {
+                std::wstring command = L"\"" + targetPath.wstring() + L"\"";
+                STARTUPINFOW startup{ sizeof(startup) };
+                PROCESS_INFORMATION target{};
+                if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &target))
+                {
+                    Skip("the test target could not be started");
+                    return;
+                }
+                {
+                    Settings settings;
+                    settings.UseInProcessDebugger = way != Way::Switch;
+                    settings.ActiveScriptsOnQuit = QuitPolicy::Disable;
+                    Engine engine(settings);
+                    UiFrames frames;
+                    FakeShell shell;
+                    Workspace workspace(engine, shell);
+                    bool opened = false;
+                    for (int attempt = 0; attempt < 40 && !opened; ++attempt)
+                    {
+                        ::Sleep(100);
+                        opened = engine.OpenProcess(MakeProcessId(target.dwProcessId)).Ok();
+                    }
+                    if (way == Way::QuitWithScript)
+                    {
+                        engine.Table().AddScript("Quit", "[ENABLE]\n[DISABLE]\n").Active = true;
+                        engine.Table().SetClean();
+                    }
+                    const std::uint8_t loop[] = { 0x90, 0x90, 0xF3, 0x90, 0xEB, 0xFA }; // nop, nop, pause, jmp to the first
+                    const std::uint64_t code = opened ? engine.Process()->Allocate(0x1000, PAGE_EXECUTE_READWRITE).ValueOr(0) : 0;
+                    CHECK(code && engine.Process()->Write(code, loop, sizeof(loop)).Ok() && engine.Process()->Allocate(0x2000000, PAGE_READWRITE).Ok());
+                    for (int i = 0; code && i < 6 && way == Way::Switch; ++i)
+                        CHECK(engine.Process()->CreateThread(code, 0, false).Ok());
+                    Debug::BreakAction counts;
+                    counts.Break = false;
+                    CHECK(engine.EnsureDebugger().Ok());
+                    CHECK(way != Way::Switch || engine.Debugger().SetBreakpoint(code, Debug::BreakpointType::Execute, 1, false, counts).Ok());
+                    ::Sleep(60);
+                    Scan::ScanOptions options;
+                    options.Kind = Scan::ScanKind::Grouped;
+                    options.Value = "4:0 4:305419896 within:512"; // slow, several seconds for the memory above
+                    options.Threads = 1;
+                    options.PauseProcess = true;
+                    CHECK(engine.Scanner().Start(engine.Process(), options, true).Ok());
+                    ::Sleep(200);
+                    if (way == Way::Switch)
+                    {
+                        for (int i = 0; i < 3; ++i)
+                            workspace.UseVehForWatches();
+                        CHECK_MSG(!engine.Options().UseInProcessDebugger && engine.Debugger().Attached() && !engine.Debugger().UsingVeh(), "a watch moved to the in-process debugger during a scan that pauses the process");
+                        CHECK_MSG(engine.Notifications().Empty(), "a watch that cannot move to the in-process debugger yet reports an error by itself");
+                        workspace.OpenSettings(4);
+                        frames.Frames(workspace, 3);
+                        for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                        {
+                            if (std::strstr(window->Name, "##settingspage"))
+                                ImGui::ActivateItemByID(ImHashStr("##veh", 0, ImHashStr("In-Process Debugger (VEH)", 0, ImHashStr("Breakpoints", 0, window->ID))));
+                        }
+                        frames.Frames(workspace, 2);
+                        CHECK_MSG(!engine.Notifications().Empty(), "the settings do not say why the debugger could not be switched");
+                        CHECK_MSG(!engine.Options().UseInProcessDebugger && engine.Debugger().Attached(), "the settings say in-process although the Windows debugger could not detach");
+                    }
+                    const auto start = std::chrono::steady_clock::now();
+                    workspace.RequestQuit();
+                    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                    CHECK_MSG(shell.Closes == 1 && !engine.Debugger().Attached() && seconds < 3.0,
+                        Format("quitting%s during a scan that pauses the process took %.1f s, %d closes", way == Way::QuitWithScript ? " with an active script" : "", seconds, shell.Closes));
+                }
+                ::Sleep(500);
+                DWORD exit = 0;
+                CHECK(::GetExitCodeProcess(target.hProcess, &exit));
+                CHECK_MSG(exit == STILL_ACTIVE, Format("quitting%s during a scan that pauses the process ended it with %08X", way == Way::QuitWithScript ? " with an active script" : "", static_cast<unsigned>(exit)));
+                ::TerminateProcess(target.hProcess, 0);
+                ::WaitForSingleObject(target.hProcess, 3000);
+                ::CloseHandle(target.hProcess);
+                ::CloseHandle(target.hThread);
+            }
+        }
+
         // The windows on screen whose name contains part, docked ones too, without their child windows.
         std::vector<ImGuiWindow*> ShownWindows(const std::string& part)
         {
@@ -4994,6 +5079,7 @@ namespace Manifold::Tests
             HexViewCopiesUpToUnreadableMemory();
             HoneypotEdits();
             QuitResumesPausedProcess(target);
+            DebuggerLeavesAfterScan(target);
             ReopenedWindowsKeepTheirIds();
             InspectorCountsArrayElements(target);
             InspectorEditsTheWholeText(target);

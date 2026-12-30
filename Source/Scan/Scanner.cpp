@@ -1309,6 +1309,13 @@ namespace Manifold::Scan
         m_cancel = true;
     }
 
+    void Scanner::Stop()
+    {
+        Cancel();
+        if (m_thread.joinable())
+            m_thread.join();
+    }
+
     double Scanner::Progress() const
     {
         const double total = static_cast<double>(std::max<std::uint64_t>(1, m_total.load()));

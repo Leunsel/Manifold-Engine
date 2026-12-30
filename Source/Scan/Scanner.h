@@ -176,6 +176,8 @@ namespace Manifold::Scan
 
         Status Start(std::shared_ptr<Target::Process> process, const ScanOptions& options, bool firstScan);
         void Cancel();
+        // Cancels a running scan and waits for it; the process it paused runs again then. The results before it stay.
+        void Stop();
         bool Busy() const { return m_busy.load(); }
         double Progress() const;
         bool Poll();

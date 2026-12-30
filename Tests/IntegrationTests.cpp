@@ -40,6 +40,7 @@ namespace Manifold::Tests
     void CheckDetachAtFault(const std::filesystem::path& targetPath);
     void CheckDetachKeepsPlace(const std::filesystem::path& targetPath);
     void CheckDetachWhilePaused(const std::filesystem::path& targetPath);
+    void CheckDetachWhileScanPauses(const std::filesystem::path& targetPath);
     void CheckStepFromHardware(const std::filesystem::path& targetPath);
     void CheckMono(Engine& engine);
     void CheckIl2CppTarget(const std::filesystem::path& targetPath);
@@ -1539,6 +1540,7 @@ namespace Manifold::Tests
         CheckDetachAtFault(targetPath);
         CheckDetachKeepsPlace(targetPath);
         CheckDetachWhilePaused(targetPath);
+        CheckDetachWhileScanPauses(targetPath);
         CheckStepFromHardware(targetPath);
         CheckIl2CppTarget(targetPath);
         CheckManagedDumperTarget(targetPath);

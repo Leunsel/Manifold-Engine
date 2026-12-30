@@ -1778,6 +1778,65 @@ namespace Manifold::Tests
         }
     }
 
+    // A scan can pause the process, too: the debugger does not detach then, and closing stops the scan first. What the Windows debugger
+    // leaves in the process ends it only now and then; the in-process debugger waits until the process runs, every time.
+    void CheckDetachWhileScanPauses(const std::filesystem::path& targetPath)
+    {
+        const std::string kDetach = "a detach", kPaused = "a detach while a pause holds it as well", kClose = "closing the process", kQuit = "the end of the program";
+        const std::pair<std::string, bool> cases[] = { { kDetach, false }, { kPaused, false }, { kClose, false }, { kQuit, false }, { kClose, true }, { kQuit, true } };
+        for (const auto& [way, veh] : cases)
+        {
+            PROCESS_INFORMATION target{};
+            if (!StartTestTarget(target, targetPath))
+            {
+                CHECK_MSG(false, "could not start the test target for a scan that pauses it");
+                return;
+            }
+            {
+                Settings settings;
+                settings.UseInProcessDebugger = veh;
+                auto engine = std::make_unique<Engine>(settings);
+                CHECK(engine->OpenProcess(MakeProcessId(target.dwProcessId)).Ok());
+                const std::uint8_t loop[] = { 0x90, 0x90, 0xF3, 0x90, 0xEB, 0xFA }; // nop, nop, pause, jmp to the first
+                const std::uint64_t code = engine->Process()->Allocate(0x1000, PAGE_EXECUTE_READWRITE).ValueOr(0);
+                CHECK(code && engine->Process()->Write(code, loop, sizeof(loop)).Ok() && engine->Process()->Allocate(0x2000000, PAGE_READWRITE).Ok());
+                for (int i = 0; i < 6 && !veh; ++i)
+                    CHECK(engine->Process()->CreateThread(code, 0, false).Ok());
+                CHECK(engine->EnsureDebugger().Ok());
+                CHECK(veh || engine->Debugger().SetBreakpoint(code, Debug::BreakpointType::Execute, 1, false, Action(*engine, "1 == 2", {}, true)).Ok());
+                Wait(*engine, 60);
+                Scan::ScanOptions options;
+                options.Kind = Scan::ScanKind::Grouped;
+                options.Value = "4:0 4:305419896 within:512"; // slow, several seconds for the memory above
+                options.Threads = 1;
+                options.PauseProcess = true;
+                CHECK(engine->Scanner().Start(engine->Process(), options, true).Ok());
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                CHECK_MSG(!engine->Scanner().Poll(), "the scan was over before " + way);
+                if (way == kPaused)
+                    CHECK(engine->SetPaused(true).Ok());
+                const auto start = std::chrono::steady_clock::now();
+                if (way == kDetach || way == kPaused)
+                {
+                    const Status detached = engine->DetachDebugger();
+                    CHECK_MSG(detached.Code == ErrorCode::ScanBusy && engine->Debugger().Attached() && engine->Paused() == (way == kPaused), way + " during a scan that pauses: \"" + detached.Text + "\"");
+                    engine->Scanner().Reset();
+                    CHECK(engine->DetachDebugger().Ok() && !engine->Debugger().Attached() && engine->SetPaused(false).Ok());
+                }
+                else if (way == kClose)
+                    engine->CloseProcess();
+                else
+                    engine.reset();
+                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                CHECK_MSG(seconds < 3.0, Format("%s: %s waited %.1f s for a scan that pauses the process", veh ? "in-process" : "windows", way.c_str(), seconds));
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            }
+            DWORD exit = 0;
+            EndTestTarget(target, exit);
+            CHECK_MSG(exit == STILL_ACTIVE, std::string(veh ? "in-process" : "windows") + ": the target ended with " + Hex(exit, 8) + " after " + way + " during a scan that pauses it");
+        }
+    }
+
     // A hardware breakpoint where the thread stands already does not stop it before the instruction ran.
     void CheckStepFromHardware(const std::filesystem::path& targetPath)
     {

@@ -60,6 +60,7 @@ namespace Manifold
     Engine::~Engine()
     {
         SetPaused(false);
+        m_scanner.Reset(); // a scan can hold the process paused as well
         m_work.Stop();
         CancelActivations();
         m_activation.WaitForActivation();
@@ -70,7 +71,6 @@ namespace Manifold
         m_debugger.Detach();
         m_speedhack.Leave();
         m_target.Mono().Stop();
-        m_scanner.Reset();
         m_lua.reset();
     }
 
@@ -281,6 +281,7 @@ namespace Manifold
             return;
         SetPaused(false);
         m_paused = false;
+        m_scanner.Reset(); // a scan can hold the process paused as well
         CancelActivations();
         m_activation.WaitForActivation();
         m_managed.CancelWork();
@@ -294,7 +295,6 @@ namespace Manifold
         m_rtti.ProcessClosed();
         m_managed.NoteExplorer(false);
         m_target.Mono().Stop();
-        m_scanner.Reset();
         m_tables.Table().ForEach([](Table::MemoryRecord& record)
             {
                 if (record.Kind == Table::RecordKind::Script)
@@ -353,6 +353,8 @@ namespace Manifold
     //   once it runs without a debugger; the in-process agent answers only while the process runs. So it runs while the debugger goes.
     Status Engine::DetachDebugger()
     {
+        if (m_scanner.Busy() && m_scanner.Options().PauseProcess)
+            return Status::Fail(ErrorCode::ScanBusy);
         const bool paused = m_paused;
         if (Status resumed = paused ? SetPaused(false) : Status::Success(); !resumed)
             return resumed;
