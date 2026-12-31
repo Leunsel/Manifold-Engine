@@ -103,11 +103,15 @@
   <ItemGroup>
     <ClCompile Include="..\Tutorials\Common\Ledger.cpp" />
     <ClCompile Include="..\Tutorials\Common\Shell.cpp" />
+    <ClCompile Include="..\Tutorials\Game\Field.cpp" />
     <ClCompile Include="..\Tutorials\Game\Main.cpp" />
+    <ClCompile Include="..\Tutorials\Game\World.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\Tutorials\Common\Ledger.h" />
     <ClInclude Include="..\Tutorials\Common\Shell.h" />
+    <ClInclude Include="..\Tutorials\Game\Field.h" />
+    <ClInclude Include="..\Tutorials\Game\World.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\Tutorials\Common\Tutorial.rc" />

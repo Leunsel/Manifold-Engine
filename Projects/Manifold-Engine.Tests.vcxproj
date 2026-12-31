@@ -383,6 +383,7 @@ python "$(ProjectDir)..\Tools\gen_buildinfo.py" "$(IntDir)Info\ManifoldBuild.h"<
     <ClCompile Include="..\Tests\TemplateTests.cpp" />
     <ClCompile Include="..\Tests\TextTests.cpp" />
     <ClCompile Include="..\Tests\ThemeTests.cpp" />
+    <ClCompile Include="..\Tests\TutorialGameTests.cpp" />
     <ClCompile Include="..\Tests\TutorialTests.cpp" />
     <ClCompile Include="..\Tests\UiLayoutTests.cpp" />
     <ClCompile Include="..\Tests\UnrealTests.cpp" />
