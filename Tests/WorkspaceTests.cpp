@@ -3343,6 +3343,184 @@ namespace Manifold::Tests
             ::CloseHandle(target.hThread);
         }
 
+        // Several rows of a watch can be selected, and the button, the menu and Enter add all of them to the address list.
+        void WatchWindowSelectsSeveral(const std::filesystem::path& targetPath)
+        {
+            std::wstring command = L"\"" + targetPath.wstring() + L"\"";
+            STARTUPINFOW startup{ sizeof(startup) };
+            PROCESS_INFORMATION target{};
+            if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &target))
+            {
+                Skip("the test target could not be started");
+                return;
+            }
+            {
+                Settings settings;
+                Engine engine(settings);
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                bool opened = false;
+                for (int attempt = 0; attempt < 40 && !opened; ++attempt)
+                {
+                    ::Sleep(100);
+                    opened = engine.OpenProcess(MakeProcessId(target.dwProcessId)).Ok();
+                }
+                // mov edx,5 / next: mov eax,[rcx] / or eax,[rcx] / add rcx,10 / dec edx / jnz next / ret
+                const std::uint8_t loop[] = { 0xBA, 5, 0, 0, 0, 0x8B, 0x01, 0x0B, 0x01, 0x48, 0x83, 0xC1, 0x10, 0xFF, 0xCA, 0x75, 0xF4, 0xC3 };
+                const std::uint64_t code = opened ? engine.Process()->Allocate(0x1000, PAGE_EXECUTE_READWRITE).ValueOr(0) : 0;
+                const std::uint64_t data = code + 0x100;
+                CHECK(code && engine.Process()->Write(code, loop, sizeof(loop)).Ok());
+                Debug::Watch watch;
+                const auto record = [&](Debug::WatchKind kind, std::uint64_t address, int id, std::size_t expected)
+                    {
+                        workspace.StartWatch(kind, address, kind == Debug::WatchKind::InstructionAccesses ? 1 : 4);
+                        CHECK(code && engine.Process()->CreateThread(code, data, false).Ok());
+                        for (int i = 0; i < 250 && (watch.Id != id || watch.Entries.size() < expected); ++i)
+                        {
+                            ::Sleep(20);
+                            frames.Frames(workspace, 1);
+                            engine.Debugger().CopyWatch(id, watch);
+                        }
+                        CHECK_MSG(watch.Id == id && watch.Entries.size() == expected, Format("watch %d recorded %zu entries", id, watch.Entries.size()));
+                    };
+                // Runs the loop over that many addresses again while the first watch is on.
+                const auto hitAgain = [&](std::uint8_t passes)
+                    {
+                        const std::uint64_t before = engine.Debugger().CopyWatch(1, watch) ? watch.Hits : 0;
+                        CHECK(engine.Process()->Write(code + 1, &passes, 1).Ok() && engine.Process()->CreateThread(code, data, false).Ok());
+                        for (int i = 0; i < 250 && watch.Hits < before + passes; ++i)
+                        {
+                            ::Sleep(20);
+                            engine.Debugger().CopyWatch(1, watch);
+                        }
+                        CHECK_MSG(watch.Hits == before + passes, Format("%llu hits after %llu", watch.Hits, before));
+                    };
+
+                const auto click = [&](int row, ImGuiKey held = ImGuiKey_None, ImGuiMouseButton button = ImGuiMouseButton_Left, const char* id = "###watch1", int last = 4, const std::function<void()>& whileDown = {})
+                    {
+                        ImGuiWindow* window = ImGui::FindWindowByName(id);
+                        const ImGuiTable* table = window ? ImGui::TableFindByID(window->GetID("##entries")) : nullptr;
+                        CHECK_MSG(table, "no table in the watch window");
+                        if (!table)
+                            return;
+                        ImGuiIO& io = ImGui::GetIO();
+                        // RowPosY1 and RowPosY2 are those of the last row
+                        io.AddMousePosEvent(table->Columns[1].WorkMinX + 20.0f, (table->RowPosY1 + table->RowPosY2) * 0.5f - static_cast<float>(last - row) * (table->RowPosY2 - table->RowPosY1));
+                        if (held != ImGuiKey_None)
+                            io.AddKeyEvent(held, true);
+                        frames.Frames(workspace, 2);
+                        for (const bool down : { true, false })
+                        {
+                            io.AddMouseButtonEvent(button, down);
+                            frames.Frames(workspace, 1);
+                            if (down && whileDown)
+                                whileDown();
+                        }
+                        if (held != ImGuiKey_None)
+                            io.AddKeyEvent(held, false);
+                        frames.Frames(workspace, 2);
+                    };
+                const auto added = [&]
+                    {
+                        std::string text;
+                        engine.Table().ForEach([&](Table::MemoryRecord& record) { text += record.Address + " " + Scan::TypeName(record.Type) + " " + record.Description + "\n"; });
+                        engine.Table().Clear();
+                        return text;
+                    };
+                const auto rows = [&](std::initializer_list<int> shown, const char* after)
+                    {
+                        std::string text;
+                        for (int row : shown)
+                            text += Hex(data + static_cast<std::uint64_t>(row) * 0x10) + after;
+                        return text;
+                    };
+                const auto same = [](const std::string& actual, const std::string& expected) { CHECK_MSG(actual == expected, "got:\n" + actual + "expected:\n" + expected); };
+                const auto selectAll = [&]
+                    {
+                        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+                        frames.Key(workspace, ImGuiKey_A);
+                        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+                        frames.Frames(workspace, 2);
+                    };
+                const char* const addSelected = ICON_FA_PLUS "  Add Selected to the Address List";
+                record(Debug::WatchKind::InstructionAccesses, code + 5, 1, 5);
+                ImGui::SetWindowFocus("###watch1");
+                frames.Frames(workspace, 2);
+                click(0);
+                click(2, ImGuiMod_Ctrl);
+                click(0, ImGuiKey_None, ImGuiMouseButton_Left, "###watch1", 4, [&] { hitAgain(5); }); // the count of the row changes under the mouse
+                frames.Key(workspace, ImGuiKey_Enter);
+                same(added(), rows({ 0 }, " 4 Bytes No description\n"));
+
+                // Shift+Click after Clear the List: the row clicked before is gone, and rows that come later are not selected
+                click(4);
+                frames.Activate(workspace, "###watch1", ICON_FA_PLUS "  Add Selected"); // the button takes the focus from the list, so ImGui keeps the row as the start of the range
+                engine.Table().Clear();
+                frames.Frame([&] {
+                    ImGui::ActivateItemByID(ImHashStr("Watch", 0, ImHashStr("##MenuBar", 0, ImGui::FindWindowByName("###watch1")->ID)));
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 2);
+                CHECK_MSG(frames.Activate(workspace, "##Menu_", ICON_FA_ERASER "  Clear the List"), "the Watch menu did not open");
+                hitAgain(2);
+                frames.Frames(workspace, 2);
+                click(1, ImGuiMod_Shift, ImGuiMouseButton_Left, "###watch1", 1);
+                hitAgain(5);
+                frames.Frames(workspace, 2);
+                frames.Key(workspace, ImGuiKey_Enter);
+                same(added(), rows({ 1 }, " 4 Bytes No description\n"));
+
+                // Enter on a button that the keyboard is on presses it
+                frames.Frame([&] {
+                    ImGuiWindow* window = ImGui::FindWindowByName("###watch1");
+                    ImGui::FocusWindow(window);
+                    ImGui::SetNavID(window->GetID(ICON_FA_STOP "  Stop"), ImGuiNavLayer_Main, window->NavRootFocusScopeId, ImRect());
+                    ImGui::SetNavCursorVisible(true);
+                    workspace.Draw();
+                });
+                frames.Key(workspace, ImGuiKey_Enter);
+                CHECK_MSG(engine.Debugger().CopyWatch(1, watch) && !watch.Running, "Enter on the Stop button did not stop the watch");
+                engine.Debugger().StopWatch(1); // its breakpoint would lie on one of the two instructions of the second watch
+                engine.Table().Clear();
+
+                click(0);
+                click(2, ImGuiMod_Ctrl);
+                click(4, ImGuiMod_Ctrl);
+                click(2, ImGuiMod_Ctrl);
+                frames.Key(workspace, ImGuiKey_Enter);
+                same(added(), rows({ 0, 4 }, " 4 Bytes No description\n"));
+                click(1);
+                click(3, ImGuiMod_Shift);
+                click(2, ImGuiKey_None, ImGuiMouseButton_Right);
+                frames.Activate(workspace, "##Popup_", addSelected);
+                same(added(), rows({ 1, 2, 3 }, " 4 Bytes No description\n"));
+                click(0, ImGuiKey_None, ImGuiMouseButton_Right);
+                frames.Activate(workspace, "##Popup_", addSelected);
+                same(added(), rows({ 0 }, " 4 Bytes No description\n"));
+                click(3);
+                selectAll();
+                frames.Activate(workspace, "###watch1", ICON_FA_PLUS "  Add Selected");
+                same(added(), rows({ 0, 1, 2, 3, 4 }, " 4 Bytes No description\n"));
+                record(Debug::WatchKind::Accesses, data, 2, 2);
+                ImGui::SetWindowFocus("###watch2");
+                frames.Frames(workspace, 2);
+                click(0, ImGuiKey_None, ImGuiMouseButton_Left, "###watch2", 1);
+                selectAll();
+                frames.Key(workspace, ImGuiKey_Enter);
+                same(added(), Hex(code + 5) + " Array of byte mov eax,[rcx]\n" + Hex(code + 7) + " Array of byte or eax,[rcx]\n");
+                ImGui::SetWindowFocus("###watch1");
+                frames.Frames(workspace, 2);
+                click(0);
+                click(0);
+                CHECK_MSG(ShowsWindow("Memory Viewer"), "a double click on a row does not open the memory viewer");
+            }
+            ::TerminateProcess(target.hProcess, 0);
+            ::WaitForSingleObject(target.hProcess, 3000);
+            ::CloseHandle(target.hProcess);
+            ::CloseHandle(target.hThread);
+        }
+
         // Quitting stops a scan that holds the process paused before the debugger leaves it: the in-process debugger waits for the process to
         // run. During such a scan neither a watch nor the settings switch to the in-process debugger; a watch says nothing, it asks again in every frame.
         void DebuggerLeavesAfterScan(const std::filesystem::path& targetPath)
@@ -5875,6 +6053,7 @@ namespace Manifold::Tests
             HoneypotEdits();
             QuitResumesPausedProcess(target);
             DebuggerLeavesAfterScan(target);
+            WatchWindowSelectsSeveral(target);
             ReopenedWindowsKeepTheirIds();
             InspectorCountsArrayElements(target);
             InspectorEditsTheWholeText(target);

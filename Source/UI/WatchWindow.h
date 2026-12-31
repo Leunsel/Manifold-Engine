@@ -22,6 +22,7 @@ namespace Manifold::UI
 
     private:
         void EntryMenu(const Debug::WatchEntry& entry);
+        void AddSelected();
         void CopyList() const;
 
         Workspace& m_workspace;
@@ -33,7 +34,8 @@ namespace Manifold::UI
         std::uint64_t m_address = 0;
         int m_size = 4;
         Debug::Watch m_copy;
-        int m_selected = -1;
+        ImGuiSelectionBasicStorage m_selection;
+        int m_selected = -1; // the row of the selection that was clicked last
         std::map<std::uint64_t, std::string> m_text;
     };
 }
