@@ -382,6 +382,7 @@ Each runs in its own window with hit counts and the registers of the last hit.
 ### Guessing and browsing
 
 - Guesses pointers, floats, strings and integers, follows pointers into nested structures, compares several addresses side by side, and edits names, types and values.
+- With several addresses, a value (pointers too) that reads differently from the one in Value 1 has the theme's Changed Value colour; a value that cannot be read (`??`) does not count as different.
 - A pointer is any aligned value that points into committed memory, and a string stops before the next pointer.
 - The **Address** column shows where each field lies: the first address plus the offset and, below an expanded pointer, the address it points to plus the offset. View → Address Column hides it; a double-click browses the memory there, and the tooltip lists the address in every compared column.
 - The arrow keys move through the fields like a tree (Right opens a pointer, Left closes it).
