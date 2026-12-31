@@ -156,7 +156,13 @@ namespace Tutorial
             if (!window)
                 return fail(L"The window could not be created.");
             const float scale = ImGui_ImplWin32_GetDpiScaleForHwnd(window);
-            ::SetWindowPos(window, nullptr, 0, 0, static_cast<int>(static_cast<float>(width) * scale), static_cast<int>(static_cast<float>(height) * scale), SWP_NOMOVE | SWP_NOZORDER);
+            RECT place{};
+            MONITORINFO monitor{ sizeof(monitor) };
+            if (::GetWindowRect(window, &place) && ::GetMonitorInfoW(::MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor))
+            {
+                place = FitWindow({ place.left, place.top }, static_cast<LONG>(static_cast<float>(width) * scale), static_cast<LONG>(static_cast<float>(height) * scale), monitor.rcWork);
+                ::SetWindowPos(window, nullptr, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOZORDER);
+            }
             const BOOL dark = TRUE;
             ::DwmSetWindowAttribute(window, kUseImmersiveDarkMode, &dark, sizeof(dark));
             Graphics graphics;
@@ -184,7 +190,8 @@ namespace Tutorial
                 if (!running)
                     break;
                 const auto now = std::chrono::steady_clock::now();
-                const double seconds = std::min(std::chrono::duration<double>(now - last).count(), 0.1);
+                // ∑ A speedhack makes every picture last longer. Less than this would end its effect at a speed a learner tries.
+                const double seconds = std::min(std::chrono::duration<double>(now - last).count(), 0.5);
                 last = now;
                 if (::IsIconic(window))
                 {

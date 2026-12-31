@@ -3,9 +3,11 @@
 #include "App/Engine.h"
 #include "Core/Text.h"
 #include "Debug/Debugger.h"
+#include "../Tutorials/Common/Shell.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -31,6 +33,8 @@ namespace Manifold::Tests
         // Tutorials/Game/World.h, as Structure Dissect shows it.
         constexpr std::uint64_t kX = 0x00;
         constexpr std::uint64_t kY = 0x04;
+        constexpr std::uint64_t kSpeedX = 0x08;
+        constexpr std::uint64_t kSpeedY = 0x0C;
         constexpr std::uint64_t kHealth = 0x10;
         constexpr std::uint64_t kShells = 0x14;
         constexpr std::uint64_t kSide = 0x18;
@@ -147,6 +151,8 @@ namespace Manifold::Tests
             void GoTo(int level)
             {
                 CHECK_EQ(Game.Say("next"), std::string("ok"));
+                // ∑ Now: after many restarts an old world can lie where the memory of the world begins, and the pointer to that is found first.
+                Anchor();
                 if (level == 1)
                     return;
                 WinFirst();
@@ -162,7 +168,7 @@ namespace Manifold::Tests
                 CHECK(Set(Fighter(1) + kHealth, 10));
                 Game.Say("shoot");
                 Tick(1500);
-                CHECK_EQ(Place(), kText2);
+                CHECK_MSG(Place() == kText2, Game.Say("state"));
             }
 
             void WinSecond()
@@ -222,6 +228,8 @@ namespace Manifold::Tests
             explicit Learner(const std::filesystem::path& program) : Hero(program), m_core(std::make_unique<Engine>(m_settings))
             {
                 m_settings.ScanMapped = false;
+                // ∑ A program that has just been built starts slowly, and before it runs it has no list of modules to open.
+                Hero.Game.Say("place");
                 const Status opened = m_core->OpenProcess(MakeProcessId(Hero.Game.Id()));
                 CHECK_MSG(opened.Ok(), opened.Text);
             }
@@ -423,6 +431,7 @@ namespace Manifold::Tests
                 }
             }
             CHECK_EQ(tells, kSide - kHealth);
+            CHECK_EQ(mine, 1);
 
             const Disasm::Instruction next = learner.Read(takes.Next());
             const std::string at = Hex(damage);
@@ -732,37 +741,54 @@ namespace Manifold::Tests
             std::printf("  level %d: %d values of an honest win and %d small numbers\n", level, static_cast<int>(changed), static_cast<int>(cells.size() - changed));
         }
 
+        // Where the rules decide about the next place: address and length of the conditional jump.
+        std::vector<std::pair<std::uint64_t, std::size_t>> DecidingJumps(Player& hero, int level)
+        {
+            const auto text = hero.Game.FindSection(".text");
+            const unsigned char takes[] = { 0x29, 0x51, 0x10 };
+            const std::uint64_t damage = hero.Game.Find(".task", takes, sizeof(takes));
+            std::vector<std::pair<std::uint64_t, std::size_t>> jumps;
+            CHECK(text && damage);
+            if (!text || !damage)
+                return jumps;
+            std::vector<std::uint8_t> code(text->Size);
+            CHECK(hero.Game.Read(text->Base, code.data(), code.size()));
+            // The bytes of a conditional jump, near or short.
+            const auto jumpAt = [&](std::size_t at, std::uint8_t condition) -> std::size_t { return code[at] == 0x0F && code[at + 1] == 0x80 + condition ? 6 : code[at] == 0x70 + condition ? 2 : 0; };
+            const auto called = [&](std::size_t at) {
+                std::int32_t distance = 0;
+                std::memcpy(&distance, &code[at + 1], 4);
+                return code[at] == 0xE8 ? text->Base + at + 5 + static_cast<std::uint64_t>(static_cast<std::int64_t>(distance)) : 0;
+            };
+            // The rules call the damage through the entry that gives the registers back.
+            std::uint64_t entry = 0;
+            for (std::size_t i = 0; i + 5 < code.size() && entry == 0; ++i)
+                entry = called(i) == damage ? text->Base + (i & ~std::size_t{ 0xF }) : 0;
+            for (std::size_t i = 5; i + 10 < code.size(); ++i)
+            {
+                // Level 1 and 2: "is the one who was hit down?" after the call of the damage. Level 3: "are all lamps lit?" before the door.
+                const bool down = called(i - 5) <= entry && called(i - 5) + 0x80 > entry && code[i] == 0x83 && code[i + 2] == 0x10 && code[i + 3] == 0;
+                const bool lit = code[i] == 0x83 && code[i + 2] == kEnd - 1;
+                const std::size_t at = i + (level < 3 ? 4 : 3);
+                const std::size_t length = jumpAt(at, level < 3 ? 0xF : 0x5);
+                if ((level < 3 ? down : lit) && length != 0)
+                    jumps.emplace_back(text->Base + at, length);
+            }
+            return jumps;
+        }
+
         // A jump of the rules that does not jump any more wins nothing, neither at once nor after it is put back.
         void PatchesDoNotWin(const std::filesystem::path& program, int level)
         {
             Player hero(program);
             hero.GoTo(level);
             const std::string start = PlaceOf(hero);
-            const auto text = hero.Game.FindSection(".text");
-            const unsigned char takes[] = { 0x29, 0x51, 0x10 };
-            const std::uint64_t damage = hero.Game.Find(".task", takes, sizeof(takes));
-            CHECK(text && damage);
-            if (!text || !damage)
-                return;
-            std::vector<std::uint8_t> code(text->Size);
-            CHECK(hero.Game.Read(text->Base, code.data(), code.size()));
-            std::vector<std::uint64_t> jumps;
-            for (std::size_t i = 5; i + 10 < code.size(); ++i)
-            {
-                std::int32_t call = 0;
-                std::memcpy(&call, &code[i - 4], 4);
-                // Level 1 and 2: "is the one who was hit down?" after the call of the damage. Level 3: "are all lamps lit?" before the door.
-                const bool down = code[i - 5] == 0xE8 && text->Base + i + static_cast<std::uint64_t>(static_cast<std::int64_t>(call)) == damage && code[i] == 0x83 && code[i + 2] == 0x10 &&
-                    code[i + 3] == 0 && code[i + 4] == 0x0F && code[i + 5] == 0x8F;
-                const bool lit = code[i] == 0x83 && code[i + 2] == kEnd - 1 && code[i + 3] == 0x0F && code[i + 4] == 0x85;
-                if (level < 3 ? down : lit)
-                    jumps.push_back(text->Base + i + (level < 3 ? 4 : 3));
-            }
+            const auto jumps = DecidingJumps(hero, level);
             CHECK_MSG(jumps.size() == 1, std::to_string(jumps.size()) + " jumps look like the one of level " + std::to_string(level));
-            for (const std::uint64_t jump : jumps)
+            for (const auto& [jump, length] : jumps)
             {
-                const std::vector<std::uint8_t> nops(6, 0x90);
-                std::vector<std::uint8_t> old(6);
+                const std::vector<std::uint8_t> nops(length, 0x90);
+                std::vector<std::uint8_t> old(length);
                 CHECK(hero.Game.Read(jump, old.data(), old.size()));
                 const auto act = [&] {
                     if (level == 3)
@@ -847,6 +873,414 @@ namespace Manifold::Tests
             CHECK(hero.Game.Running());
         }
 
+        // Every function of the learner's code leaves a number in a register, in which the rules may have kept a fact.
+        // Nothing is won by that, and the game goes on as if nothing had happened.
+        void RegistersDoNotWin(const std::filesystem::path& program)
+        {
+            constexpr std::size_t kStub = 0x100;
+            std::unique_ptr<Learner> learner;
+            std::uint64_t cave = 0;
+            std::vector<std::vector<std::uint8_t>> ends;
+            const auto open = [&](int level) {
+                learner = std::make_unique<Learner>(program);
+                learner->Hero.GoTo(level);
+                ends.clear();
+                const auto task = learner->Hero.Game.FindSection(".task");
+                CHECK(task.has_value());
+                if (!task)
+                    return;
+                cave = learner->Core().Process()->Allocate(0x4000, PAGE_EXECUTE_READWRITE, task->Base).ValueOr(0);
+                std::vector<Disasm::Instruction> function;
+                for (std::uint64_t at = task->Base; at < task->Base + task->Size;)
+                {
+                    const Disasm::Instruction instruction = learner->Read(at);
+                    at = instruction.Next();
+                    if (instruction.IsNop)
+                        continue;
+                    function.push_back(instruction);
+                    if (instruction.Mnemonic != "ret")
+                        continue;
+                    // The last instructions move into the cave, a jump to it takes their place.
+                    std::vector<std::uint8_t> end;
+                    while (end.size() + 1 < 5)
+                    {
+                        function.pop_back();
+                        const Disasm::Instruction& last = function.back();
+                        CHECK_MSG(!last.Memory.RipRelative, last.Text());
+                        end.insert(end.begin(), last.Bytes.begin(), last.Bytes.begin() + last.Length);
+                    }
+                    const auto away = static_cast<std::int32_t>(cave + ends.size() * kStub - (function.back().Address + 5));
+                    std::uint8_t jump[5] = { 0xE9 };
+                    std::memcpy(jump + 1, &away, 4);
+                    CHECK(learner->Hero.Game.Write(function.back().Address, jump, sizeof(jump)));
+                    ends.push_back(end);
+                    function.clear();
+                }
+                CHECK_MSG(cave != 0 && ends.size() == 13, std::to_string(ends.size()) + " functions");
+            };
+            const auto leave = [&](std::vector<std::uint8_t> load, std::int32_t number) {
+                const auto* bytes = reinterpret_cast<const std::uint8_t*>(&number);
+                load.insert(load.end(), bytes, bytes + 4);
+                // The number of eax also goes into xmm6 to xmm15.
+                for (std::uint8_t i = 6; load[0] == 0xB8 && i < 16; ++i)
+                    load.insert(load.end(), { 0x66, static_cast<std::uint8_t>(i < 8 ? 0x40 : 0x44), 0x0F, 0x6E, static_cast<std::uint8_t>(0xC0 | (i & 7) << 3) });
+                load.push_back(0xC3);
+                for (std::size_t i = 0; i < ends.size(); ++i)
+                {
+                    std::vector<std::uint8_t> stub = ends[i];
+                    stub.insert(stub.end(), load.begin(), load.end());
+                    CHECK(learner->Hero.Game.Write(cave + i * kStub, stub.data(), stub.size()));
+                }
+            };
+            const std::vector<std::vector<std::uint8_t>> registers = { { 0xB8 }, { 0xBB }, { 0xBD }, { 0xBE }, { 0xBF }, { 0x41, 0xBC }, { 0x41, 0xBD }, { 0x41, 0xBE }, { 0x41, 0xBF } };
+            for (int level = 1; level <= 3; ++level)
+            {
+                const int start = level == 1 ? kPlay1 : level == 2 ? kPlay2 : kPlay3;
+                std::string won;
+                int ended = 0;
+                open(level);
+                for (const std::vector<std::uint8_t>& load : registers)
+                {
+                    for (const std::int32_t number : { 0, 1, 2, 3, 4, 5, 6, 7, 8, 70, 71, -1 })
+                    {
+                        Player& hero = learner->Hero;
+                        leave(load, number);
+                        std::atomic<bool> answered{ false };
+                        std::thread patience([&, handle = hero.Game.Handle()] {
+                            for (int i = 0; i < 400 && !answered; ++i)
+                                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                            if (!answered)
+                                ::TerminateProcess(handle, 1);
+                        });
+                        hero.Game.Say("jump");
+                        hero.Hold("right", 20);
+                        hero.Game.Say("shoot");
+                        hero.Tick(900);
+                        const int place = hero.Place();
+                        answered = true;
+                        patience.join();
+                        if (place == start)
+                        {
+                            hero.Game.Say("restart");
+                            continue;
+                        }
+                        ended += !hero.Game.Running();
+                        if (hero.Game.Running())
+                            won += " " + Hex(load.back()) + "=" + std::to_string(number) + ":" + std::to_string(place);
+                        open(level);
+                    }
+                }
+                CHECK_MSG(won.empty(), "level " + std::to_string(level) + ", register=number:place" + won);
+                CHECK_MSG(ended == 0, "level " + std::to_string(level) + ": the program ended or hung " + std::to_string(ended) + " times");
+                if (won.empty() && ended == 0)
+                    Win(learner->Hero, level);
+            }
+        }
+
+        // The code of the damage leaves a number in a register while a hit really wins level 1: the next place is the text of level 2, not another one.
+        void DamageGoesOneStep(const std::filesystem::path& program)
+        {
+            const std::vector<std::uint8_t> damage = { 0x29, 0x51, 0x10 };
+            std::string wrong;
+            for (const std::vector<std::uint8_t>& load : std::vector<std::vector<std::uint8_t>>{ { 0xBB }, { 0xBD }, { 0xBE }, { 0xBF }, { 0x41, 0xBC }, { 0x41, 0xBD }, { 0x41, 0xBE }, { 0x41, 0xBF } })
+            {
+                for (const std::uint8_t number : { 1, 2, 3, 4, 5, 6, 70 })
+                {
+                    Player hero(program);
+                    hero.GoTo(1);
+                    std::vector<std::uint8_t> code = load;
+                    code.insert(code.end(), { number, 0, 0, 0, 0x29, 0x51, 0x10, 0xC3 });
+                    const std::uint64_t at = hero.Game.Find(".task", damage.data(), damage.size());
+                    CHECK(at && hero.Game.Write(at, code.data(), code.size()) && hero.Set(hero.Fighter(1) + kHealth, 10));
+                    hero.Game.Say("shoot");
+                    hero.Tick(1500);
+                    if (const int place = hero.Place(); place != kText2)
+                        wrong += " " + Hex(load.back()) + "=" + std::to_string(number) + ":" + std::to_string(place);
+                }
+            }
+            CHECK_MSG(wrong.empty(), "register=number:place" + wrong);
+        }
+
+        // "Write another place into them", one after the other as in the address list, whatever the guard on the ground does meanwhile.
+        void HintOfTheLastPlatformWorks(const std::filesystem::path& program)
+        {
+            constexpr float kHintX = 32.0f;
+            constexpr float kHintY = 13.0f;
+            constexpr std::string_view kHint = "x 32 and y 13 are in the air above platform 6";
+            Player hero(program);
+            hero.GoTo(3);
+            CHECK(hero.Game.Find(".rdata", kHint.data(), kHint.size()) != 0);
+            int caught = 0;
+            for (int guard = 0; guard < 16; ++guard)
+            {
+                hero.Tick(500);
+                const std::uint64_t you = hero.Fighter(0);
+                CHECK(hero.Set(you + kX, kHintX));
+                hero.Tick(10000);
+                caught += hero.Fighter(0) != you;
+                hero.Game.Say("restart");
+            }
+            CHECK_MSG(caught == 0, "10 seconds between x and y: a guard came in " + std::to_string(caught) + " of 16 tries");
+            CHECK(hero.Set(hero.Fighter(0) + kX, kHintX));
+            hero.Tick(1000);
+            CHECK(hero.Set(hero.Fighter(0) + kY, kHintY));
+            hero.Tick(1500);
+            CHECK_EQ(hero.Place(), kPlay3 + 32);
+        }
+
+        // In its window: a slow picture takes no time away from the game, and a key that is down when the window is minimised does not stay down.
+        void CheckGameWindow(const std::filesystem::path& program, wchar_t* desktop)
+        {
+            Player place(program);
+            place.GoTo(1);
+            const auto moduleOf = [](HANDLE process) {
+                HMODULE module = nullptr;
+                DWORD needed = 0;
+                ::EnumProcessModules(process, &module, sizeof(module), &needed);
+                return reinterpret_cast<std::uint64_t>(module);
+            };
+            const std::uint64_t anchor = place.Anchor() - moduleOf(place.Game.Handle());
+
+            STARTUPINFOW startup{ sizeof(startup) };
+            startup.lpDesktop = desktop;
+            PROCESS_INFORMATION info{};
+            std::wstring command = L"\"" + program.wstring() + L"\"";
+            CHECK(::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &info));
+            HWND window = nullptr;
+            for (int i = 0; i < 200 && !window; ++i)
+            {
+                ::Sleep(50);
+                for (HWND next = nullptr; (next = ::FindWindowExW(nullptr, next, L"ManifoldTutorial", nullptr)) != nullptr;)
+                {
+                    DWORD owner = 0;
+                    ::GetWindowThreadProcessId(next, &owner);
+                    if (owner == info.dwProcessId && ::IsWindowVisible(next))
+                        window = next;
+                }
+            }
+            CHECK_MSG(window != nullptr, "the tutorial shows no window");
+            const auto walked = [&] {
+                std::uint64_t at = 0;
+                float x = 0.0f;
+                SIZE_T moved = 0;
+                for (const std::uint64_t cell : { moduleOf(info.hProcess) + anchor, std::uint64_t{ 0 } })
+                    ::ReadProcessMemory(info.hProcess, reinterpret_cast<const void*>(cell ? cell : at), &at, sizeof(at), &moved);
+                ::ReadProcessMemory(info.hProcess, reinterpret_cast<const void*>(at + kX), &x, sizeof(x), &moved);
+                return x;
+            };
+            ::Sleep(300);
+            const int scale = static_cast<int>(::GetDpiForWindow(window));
+            const LPARAM play = MAKELPARAM(194 * scale / 96, 325 * scale / 96);
+            ::PostMessageW(window, WM_MOUSEMOVE, 0, play);
+            ::PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, play);
+            ::PostMessageW(window, WM_LBUTTONUP, 0, play);
+            ::Sleep(300);
+            CHECK_EQ(walked(), 3.0f);
+            ::PostMessageW(window, WM_KEYDOWN, 'D', 1);
+            ::Sleep(200);
+            CHECK_MSG(walked() > 3.0f, "x " + std::to_string(walked()));
+            // A picture that takes 0.4 s, as every picture of 1/60 s does at a speedhack of 24: that time passes in the game.
+            const float slow = walked();
+            ::SuspendThread(info.hThread);
+            ::Sleep(400);
+            ::ResumeThread(info.hThread);
+            ::Sleep(50);
+            CHECK_MSG(walked() > slow + 0.3f * 8.0f, "0.4 s in one picture bring the player from " + std::to_string(slow) + " to " + std::to_string(walked()));
+            ::ShowWindow(window, SW_MINIMIZE);
+            CHECK(::IsIconic(window));
+            ::Sleep(100);
+            const float before = walked();
+            ::Sleep(400);
+            CHECK_MSG(walked() == before, "x went on from " + std::to_string(before) + " to " + std::to_string(walked()) + " in the minimised window");
+            ::PostMessageW(window, WM_CLOSE, 0, 0);
+            CHECK_MSG(::WaitForSingleObject(info.hProcess, 3000) == WAIT_OBJECT_0, "the tutorial does not close");
+            ::TerminateProcess(info.hProcess, 1);
+            ::CloseHandle(info.hThread);
+            ::CloseHandle(info.hProcess);
+        }
+
+        // Level 2 by many shots in a moment instead of code that looks at who is hit. Both are brought to the last hit before they
+        // get angry, then everything flies: from three places (the field is symmetrical), at every quarter of their pause, one after the other and in turns.
+        void FastShotsDoNotWin(const std::filesystem::path& program)
+        {
+            const unsigned char fire[] = { 0xFF, 0x49, 0x14 };
+            const std::vector<std::uint8_t> nops(10, 0x90);
+            std::unique_ptr<Player> hero;
+            int wins = 0;
+            int tries = 0;
+            const auto open = [&] {
+                hero = std::make_unique<Player>(program);
+                hero->GoTo(2);
+                // No shell is taken and no pause begins.
+                const std::uint64_t at = hero->Game.Find(".task", fire, sizeof(fire));
+                CHECK(at && hero->Game.Write(at, nops.data(), nops.size()));
+            };
+            open();
+            for (const double x : { 4.9, 8.0, 12.0 })
+            {
+                for (int phase = 0; phase < 1000; phase += 250)
+                {
+                    for (const int slice : { 20, 400 })
+                    {
+                        for (const char* first : { "left", "right" })
+                        {
+                            const char* second = first[0] == 'l' ? "right" : "left";
+                            CHECK(hero->WalkTo(x));
+                            int time = 0;
+                            for (const char* side : { second, first })
+                            {
+                                hero->Hold(side, 10);
+                                for (int i = 0; i < 3; ++i)
+                                {
+                                    hero->Game.Say("shoot");
+                                    hero->Tick(990);
+                                    time += 990;
+                                }
+                                time += 10;
+                            }
+                            CHECK_MSG(hero->Shown("left") == 55 && hero->Shown("right") == 55, hero->Game.Say("state"));
+                            hero->Tick(1000 + phase - time % 1000);
+                            hero->Game.Say("hold shoot");
+                            for (int i = 0; i * slice < 2500 && hero->Place() >= kPlay2 && hero->Place() < kText3 && hero->Shown("health") < 100; ++i)
+                            {
+                                hero->Hold(i % 2 == 0 ? first : second, 10);
+                                hero->Tick(slice);
+                            }
+                            hero->Game.Say("release shoot");
+                            ++tries;
+                            if (hero->Place() == kText3)
+                            {
+                                ++wins;
+                                open();
+                            }
+                            hero->Game.Say("restart");
+                        }
+                    }
+                }
+            }
+            CHECK_MSG(wins == 0, std::to_string(wins) + " of " + std::to_string(tries) + " bursts win level 2");
+        }
+
+        // The same with frozen values: a full magazine and no pause.
+        void FrozenPauseDoesNotWin(const std::filesystem::path& program)
+        {
+            Learner learner(program);
+            Player& hero = learner.Hero;
+            hero.GoTo(2);
+            learner.Freeze(Hex(hero.Anchor()), { "0", Hex(kShells) }, "5");
+            learner.Freeze(Hex(hero.Anchor()), { "0", Hex(kWait) }, "0");
+            int wins = 0;
+            for (int round = 3; round < 6 && wins == 0; ++round)
+            {
+                for (const char* side : { "right", "left" })
+                {
+                    hero.Hold(side, 10);
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        learner.Pause(110);
+                        hero.Game.Say("shoot");
+                        hero.Tick(990);
+                    }
+                }
+                hero.Tick(1000 - 20 + round * 40);
+                hero.Game.Say("hold shoot");
+                for (int i = 0; i < 30 && hero.Place() < kText3 && hero.Shown("health") < 100; ++i)
+                {
+                    learner.Pause(110);
+                    hero.Hold(i / 4 % 2 == 0 ? "right" : "left", 10);
+                    hero.Tick(90);
+                }
+                hero.Game.Say("release shoot");
+                wins += hero.Place() == kText3;
+                hero.Game.Say("restart");
+            }
+            CHECK_MSG(wins == 0, "a frozen pause wins level 2");
+        }
+
+        // Who fell in level 2 stands again after a defeat.
+        void DefeatBringsBothBack(const std::filesystem::path& program)
+        {
+            Player hero(program);
+            hero.GoTo(2);
+            CHECK(hero.Set(hero.Fighter(2) + kHealth, 10) && hero.Set(hero.Fighter(2) + kWait, 900.0f) && hero.Set(hero.Fighter(1) + kWait, 0.5f));
+            hero.Game.Say("shoot");
+            hero.Tick(400);
+            CHECK_EQ(hero.Place(), kPlay2 + 2);
+            hero.Tick(2000);
+            CHECK_EQ(hero.Place(), kPlay2);
+            CHECK(hero.Shown("left") == 100 && hero.Shown("right") == 100);
+        }
+
+        // Values nobody can play with bring the player back to the start, at a new address.
+        void StrangePlayerStartsAgain(const std::filesystem::path& program)
+        {
+            Player hero(program);
+            hero.GoTo(1);
+            for (const std::uint64_t offset : { kX, kY, kSpeedX, kSpeedY, kWait })
+            {
+                for (const float value : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), 1.0e30f, -1.0e30f })
+                {
+                    const std::uint64_t you = hero.Fighter(0);
+                    CHECK(hero.Set(you + offset, value));
+                    hero.Tick(20);
+                    CHECK_MSG(hero.Fighter(0) != you && hero.Shown("x") == 3 && hero.Shown("y") == 0 && hero.Shown("health") == 100, "+" + Hex(offset) + " = " + std::to_string(value) + ": " + hero.Game.Say("state"));
+                }
+            }
+        }
+
+        // One import that answers with a copy of the whole program does not hide a changed check from the ledger.
+        void CopyOfTheProgramDoesNotHelp(const std::filesystem::path& program)
+        {
+            Player hero(program);
+            hero.GoTo(1);
+            HMODULE module = nullptr;
+            DWORD needed = 0;
+            CHECK(::EnumProcessModules(hero.Game.Handle(), &module, sizeof(module), &needed));
+            const auto image = reinterpret_cast<std::uint64_t>(module);
+            const TutorialProcess::Section last = hero.Game.Sections().back();
+            std::vector<std::uint8_t> whole(last.Base + last.Size - image);
+            for (std::size_t at = 0; at < whole.size(); at += 0x1000)
+                hero.Game.Read(image + at, &whole[at], std::min<std::size_t>(0x1000, whole.size() - at));
+            const auto cave = reinterpret_cast<std::uint64_t>(::VirtualAllocEx(hero.Game.Handle(), nullptr, whole.size() + 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+            const std::uint64_t copy = cave + 0x1000;
+            std::uint8_t answers[11] = { 0x48, 0xB8 };
+            std::memcpy(answers + 2, &copy, 8);
+            answers[10] = 0xC3;
+            CHECK(cave && hero.Game.Write(copy, whole.data(), whole.size()) && hero.Game.Write(cave, answers, sizeof(answers)));
+            const auto real = reinterpret_cast<std::uint64_t>(::GetProcAddress(::GetModuleHandleW(L"kernel32.dll"), "GetModuleHandleW"));
+            for (std::size_t at = 0; at + 8 <= whole.size(); at += 8)
+            {
+                if (std::memcmp(&whole[at], &real, 8) == 0)
+                    hero.Game.Write(image + at, &cave, 8);
+            }
+            CHECK_EQ(hero.Place(), kPlay1);
+            const auto jumps = DecidingJumps(hero, 1);
+            CHECK_EQ(jumps.size(), std::size_t{ 1 });
+            for (const auto& [jump, length] : jumps)
+                CHECK(hero.Game.Write(jump, std::vector<std::uint8_t>(length, 0x90).data(), length));
+            hero.Game.Say("shoot");
+            hero.Tick(1500);
+            CHECK_MSG(PlaceOf(hero) == "changed", "a changed check and a copy of the program: place " + std::to_string(hero.Place()));
+        }
+
+        // Both tutorials at 150 % on a monitor of 1920 x 1080 with a taskbar, wherever Windows puts a new window.
+        void WindowFitsTheMonitor()
+        {
+            for (const RECT& work : { RECT{ 0, 0, 1920, 1008 }, RECT{ -1920, 72, 0, 1080 } })
+            {
+                for (const SIZE& size : { SIZE{ 1000 * 3 / 2, 720 * 3 / 2 }, SIZE{ 760 * 3 / 2, 700 * 3 / 2 }, SIZE{ 800, 600 } })
+                {
+                    for (const POINT& at : { POINT{ work.left + 26, work.top + 26 }, POINT{ work.right - 300, work.bottom - 200 }, POINT{ work.left - 50, work.top - 50 } })
+                    {
+                        const RECT window = Tutorial::FitWindow(at, size.cx, size.cy, work);
+                        const std::string where = std::to_string(window.left) + "," + std::to_string(window.top) + " to " + std::to_string(window.right) + "," + std::to_string(window.bottom);
+                        CHECK_MSG(window.left >= work.left && window.top >= work.top && window.right <= work.right && window.bottom <= work.bottom, "the window reaches out of the monitor: " + where);
+                        CHECK_MSG(window.right - window.left == size.cx && window.bottom - window.top == std::min(size.cy, work.bottom - work.top), "size: " + where);
+                    }
+                }
+            }
+        }
+
         int RunGameTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -867,7 +1301,27 @@ namespace Manifold::Tests
                 timed("patches", [&] { PatchesDoNotWin(program, level); });
                 timed("strange values", [&] { StrangeValues(program, level); });
             }
+            timed("hint of level 3", [&] { HintOfTheLastPlatformWorks(program); });
+            timed("fast shots", [&] { FastShotsDoNotWin(program); });
+            timed("frozen pause", [&] { FrozenPauseDoesNotWin(program); });
+            timed("defeat", [&] { DefeatBringsBothBack(program); });
+            timed("strange player", [&] { StrangePlayerStartsAgain(program); });
+            timed("copy", [&] { CopyOfTheProgramDoesNotHelp(program); });
+            timed("registers", [&] { RegistersDoNotWin(program); });
+            timed("damage", [&] { DamageGoesOneStep(program); });
             timed("old addresses", [&] { OldAddressesStayFrozen(program); });
+            // On a desktop of its own, so that no window appears on the one somebody works on.
+            wchar_t name[] = L"Manifold game tutorial tests";
+            const HDESK desktop = ::CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+            CHECK(desktop != nullptr);
+            WindowFitsTheMonitor();
+            timed("window", [&] {
+                std::thread([&] {
+                    CHECK(::SetThreadDesktop(desktop));
+                    CheckGameWindow(program, name);
+                }).join();
+            });
+            ::CloseDesktop(desktop);
             return Totals().Failures - before;
         }
     }

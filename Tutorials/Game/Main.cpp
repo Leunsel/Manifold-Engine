@@ -110,6 +110,8 @@ namespace Tutorial
                 for (int i = 0; i < steps && LevelOf(at) != 0; ++i)
                     at = Step(at);
                 m_page = at;
+                // ∑ Nothing reads the keys while the window is minimized, and time goes on there.
+                m_window = 0;
             }
 
             void Draw() override;
@@ -179,15 +181,15 @@ namespace Tutorial
 
                 const float before = you.Y;
                 const float direction = static_cast<float>(((keys & kRight) != 0) - ((keys & kLeft) != 0));
-                Walk(you, direction, FieldWidth(level));
+                Task<Walk>::Call(you, direction, FieldWidth(level));
                 if (direction != 0.0f)
-                    Turn(you, direction);
+                    Task<Turn>::Call(you, direction);
                 if ((keys & kLeap) && StoneBetween(level, you.X, before, before) >= 0)
-                    Jump(you);
-                Fall(you);
+                    Task<Jump>::Call(you);
+                Task<Fall>::Call(you);
                 const int stone = StoneBetween(level, you.X, before, you.Y);
                 if (stone >= 0)
-                    Land(you, kStones[stone].Top);
+                    Task<Land>::Call(you, kStones[stone].Top);
                 return level == 3 ? Climb(at, *cast, stone) : Fight(at, *cast, keys);
             }
 
@@ -213,29 +215,32 @@ namespace Tutorial
             {
                 World& world = *cast.Field;
                 Fighter& you = *cast.You;
-                Cool(you);
+                // ∑ A shot flies nearly as long as your pause lasts. So a magazine without end and no pause do not bring both opponents
+                //   down in the second between two of their shots: that takes code which looks at who is hit.
+                const bool flies = LevelOf(at) == 2 && std::any_of(std::begin(world.Shots), std::end(world.Shots), [](const Shot& shot) { return shot.Side == kYou; });
+                Task<Cool>::Call(you);
                 if (you.Shells <= 0)
                 {
                     if (you.Wait <= -kReload)
                     {
-                        Load(you);
+                        Task<Load>::Call(you);
                         if (LevelOf(at) == 1)
-                            Repair(*cast.Others[0]);
+                            Task<Repair>::Call(*cast.Others[0]);
                     }
                 }
-                else if (you.Wait <= 0.0f && (keys & kShoot))
+                else if (you.Wait <= 0.0f && !flies && (keys & kShoot))
                 {
-                    Fire(you);
+                    Task<Fire>::Call(you);
                     Shoot(world, you, kYou);
                     world.Alarm = 1;
                 }
                 for (int i = 0; i < cast.Count; ++i)
                 {
                     Fighter& other = *cast.Others[i];
-                    Cool(other);
+                    Task<Cool>::Call(other);
                     if (LevelOf(at) == 2 && !(DoneOf(at) >> i & 1) && world.Alarm != 0 && other.Wait <= 0.0f)
                     {
-                        Rest(other, kOthersPause);
+                        Task<Rest>::Call(other, kOthersPause);
                         Shoot(world, other, kThem);
                     }
                 }
@@ -264,7 +269,7 @@ namespace Tutorial
                     if ((DoneOf(at) >> i & 1) || !(std::fabs(shot.X - other.X) < 1.0f && shot.Y >= other.Y && shot.Y <= other.Y + kBodyHeight))
                         continue;
                     shot.Side = 0;
-                    Damage(other, kShot);
+                    Task<Damage>::Call(other, kShot);
                     if (other.Health <= 0 && m_ledger.Move(at, at + (1u << i)))
                         at += 1u << i;
                 }
@@ -287,7 +292,7 @@ namespace Tutorial
                 }
                 shot.Side = 0;
                 // ∑ All of your health at once, however much that is: a value that is written back ten times a second comes too late.
-                Damage(you, Angry(at, cast) ? you.Health : kOthersShot);
+                Task<Damage>::Call(you, Angry(at, cast) ? you.Health : kOthersShot);
             }
 
             std::uint32_t Climb(std::uint32_t at, const Cast& cast, int stone)
@@ -297,9 +302,9 @@ namespace Tutorial
                 {
                     const Post& post = kPosts[i];
                     Guard& guard = cast.Field->Guards[i];
-                    Patrol(guard, post.Left, post.Right);
+                    Task<Patrol>::Call(guard, post.Left, post.Right);
                     if (std::fabs(you.X - guard.X) < post.Half + kBodyHalf && you.Y < post.Floor + post.Height && you.Y + kBodyHeight > post.Floor)
-                        Caught(you);
+                        Task<Caught>::Call(you);
                 }
                 if (you.Health <= 0)
                     return Restart(at, kCaught);
@@ -369,20 +374,20 @@ namespace Tutorial
                     "The code is another way: right-click the address, choose Find Out What Writes to This Address and shoot. Right-click the instruction in the new window, choose Show in the Disassembler, right-click it there and choose Replace with Code That Does Nothing.",
                     "The shield is a value too." } },
             { "Level 2: Two Against One",
-                "You stand between two opponents, and their shots always find you. A hit takes 2 from your health. As soon as one of them has less than half of its health left, both get angry: from then on a single hit takes all the health you have. They do not shoot before you do.",
+                "You stand between two opponents, and their shots always find you. A hit takes 2 from your health. As soon as one of them has less than half of its health left, both get angry: from then on a single hit takes all the health you have. They do not shoot before you do. Only one of your shots can be in the air.",
                 "Shoot both of them down while you live.",
                 "Space or a click into the picture shoots, to the side you look at. A and D or the arrow keys turn you and walk, W or Up jumps. R starts the level again.",
                 { "To freeze your health is not enough here. An angry hit takes all of it at once, and you are down before the old value is written back.",
                     "Scan for your health before you shoot, and scan again after every hit; Process > Pause Process gives you time for that. Then right-click the address and choose Find Out What Writes to This Address. One instruction takes the health away, and it is the same one for you and for them. When it does nothing, your shots do no harm either.",
-                    "So the code has to look at who is hit. Everyone has the same structure in memory, and one number in it is different for you and for them. Find Out What Addresses This Instruction Accesses lists everyone who was hit; Tools > Structure Dissect shows two of these addresses side by side.",
-                    "Right-click the instruction in the disassembler and choose Create Script > Code Injection. In the script, compare that number and jump over the instruction when it is you.",
+                    "So the code has to look at who is hit. Everyone has the same structure in memory, and one number in it says who is who: 1 for you, 2 for them. Find Out What Addresses This Instruction Accesses lists everyone who was hit; Tools > Structure Dissect shows two of these addresses side by side.",
+                    "Right-click the instruction in the disassembler and choose Create Script > Code injection. In the script, compare that number and jump over the instruction when it is you.",
                     "After a defeat everyone lies at a new address. The code stays where it is." } },
             { "Level 3: The Locked Door",
                 "The door opens when all six lamps are lit. A lamp lights up when you stand on its platform, and it stays lit. The guards end your try when they touch you. Platform 6 is too high for a jump, and on the only step below it stands a guard who leaves no room for you.",
                 "Light all six lamps and walk to the open door.",
                 "A and D or the arrow keys walk. Space, W or Up jumps. R brings you back to the start.",
                 { "The picture shows your place: x to the right and y upwards. Both are values of the type Float. Scan for x, walk a little and scan for the new number. y comes 4 bytes after x.",
-                    "Write another place into them: x 30 and y 13 are in the air above platform 6.",
+                    "Write another place into them: x 32 and y 13 are in the air above platform 6.",
                     "Tools > Structure Dissect at the address of x shows what else belongs to you. Some of these numbers never change: how fast you walk, how strong you jump and how heavy you are.",
                     "Or look at the guards: find out what writes to your health when one of them touches you.",
                     "The speedhack, below the scan options, makes the guard on the ground slow. It does not make you jump higher." } }
