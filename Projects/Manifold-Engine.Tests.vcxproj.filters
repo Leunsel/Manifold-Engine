@@ -879,6 +879,9 @@
     <ClCompile Include="..\Tests\ThemeTests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="..\Tests\TutorialTests.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="..\Tests\UiLayoutTests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
@@ -901,6 +904,9 @@
       <Filter>Tests</Filter>
     </ClCompile>
     <ClInclude Include="..\Tests\TestKit.h">
+      <Filter>Tests</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Tests\TutorialKit.h">
       <Filter>Tests</Filter>
     </ClInclude>
     <ClInclude Include="..\Tests\Target\FakeClr.h">

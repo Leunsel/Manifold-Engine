@@ -19,6 +19,10 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "ManagedDumper", "Projects\M
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "ManifoldClr", "Projects\ManifoldClr.vcxproj", "{6C7D8E9F-A0B1-42C3-94D5-F60718293A41}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Manifold-Tutorial", "Projects\Manifold-Tutorial.vcxproj", "{7D8E9FA0-B1C2-43D4-A5E6-0718293A4B52}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Manifold-Tutorial-Game", "Projects\Manifold-Tutorial-Game.vcxproj", "{8E9FA0B1-C2D3-44E5-B6F7-18293A4B5C63}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -91,6 +95,22 @@ Global
 		{6C7D8E9F-A0B1-42C3-94D5-F60718293A41}.Release|x64.Build.0 = Release|x64
 		{6C7D8E9F-A0B1-42C3-94D5-F60718293A41}.Release|Win32.ActiveCfg = Release|Win32
 		{6C7D8E9F-A0B1-42C3-94D5-F60718293A41}.Release|Win32.Build.0 = Release|Win32
+		{7D8E9FA0-B1C2-43D4-A5E6-0718293A4B52}.Debug|x64.ActiveCfg = Debug|x64
+		{7D8E9FA0-B1C2-43D4-A5E6-0718293A4B52}.Debug|x64.Build.0 = Debug|x64
+		{7D8E9FA0-B1C2-43D4-A5E6-0718293A4B52}.Debug|Win32.ActiveCfg = Debug|Win32
+		{7D8E9FA0-B1C2-43D4-A5E6-0718293A4B52}.Debug|Win32.Build.0 = Debug|Win32
+		{7D8E9FA0-B1C2-43D4-A5E6-0718293A4B52}.Release|x64.ActiveCfg = Release|x64
+		{7D8E9FA0-B1C2-43D4-A5E6-0718293A4B52}.Release|x64.Build.0 = Release|x64
+		{7D8E9FA0-B1C2-43D4-A5E6-0718293A4B52}.Release|Win32.ActiveCfg = Release|Win32
+		{7D8E9FA0-B1C2-43D4-A5E6-0718293A4B52}.Release|Win32.Build.0 = Release|Win32
+		{8E9FA0B1-C2D3-44E5-B6F7-18293A4B5C63}.Debug|x64.ActiveCfg = Debug|x64
+		{8E9FA0B1-C2D3-44E5-B6F7-18293A4B5C63}.Debug|x64.Build.0 = Debug|x64
+		{8E9FA0B1-C2D3-44E5-B6F7-18293A4B5C63}.Debug|Win32.ActiveCfg = Debug|Win32
+		{8E9FA0B1-C2D3-44E5-B6F7-18293A4B5C63}.Debug|Win32.Build.0 = Debug|Win32
+		{8E9FA0B1-C2D3-44E5-B6F7-18293A4B5C63}.Release|x64.ActiveCfg = Release|x64
+		{8E9FA0B1-C2D3-44E5-B6F7-18293A4B5C63}.Release|x64.Build.0 = Release|x64
+		{8E9FA0B1-C2D3-44E5-B6F7-18293A4B5C63}.Release|Win32.ActiveCfg = Release|Win32
+		{8E9FA0B1-C2D3-44E5-B6F7-18293A4B5C63}.Release|Win32.Build.0 = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

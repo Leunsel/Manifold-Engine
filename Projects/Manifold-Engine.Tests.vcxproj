@@ -383,6 +383,7 @@ python "$(ProjectDir)..\Tools\gen_buildinfo.py" "$(IntDir)Info\ManifoldBuild.h"<
     <ClCompile Include="..\Tests\TemplateTests.cpp" />
     <ClCompile Include="..\Tests\TextTests.cpp" />
     <ClCompile Include="..\Tests\ThemeTests.cpp" />
+    <ClCompile Include="..\Tests\TutorialTests.cpp" />
     <ClCompile Include="..\Tests\UiLayoutTests.cpp" />
     <ClCompile Include="..\Tests\UnrealTests.cpp" />
     <ClCompile Include="..\Tests\UpdateTests.cpp" />
@@ -393,6 +394,7 @@ python "$(ProjectDir)..\Tools\gen_buildinfo.py" "$(IntDir)Info\ManifoldBuild.h"<
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\Tests\TestKit.h" />
+    <ClInclude Include="..\Tests\TutorialKit.h" />
     <ClInclude Include="..\Tests\Target\FakeClr.h" />
     <ClInclude Include="..\Tests\Target\FakeIl2CppScene.h" />
     <ClInclude Include="..\Tests\Target\FakeRtti.h" />
@@ -421,6 +423,20 @@ python "$(ProjectDir)..\Tools\gen_buildinfo.py" "$(IntDir)Info\ManifoldBuild.h"<
   <ItemGroup>
     <ProjectReference Include="ManifoldClr.vcxproj">
       <Project>{6C7D8E9F-A0B1-42C3-94D5-F60718293A41}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="Manifold-Tutorial.vcxproj">
+      <Project>{7D8E9FA0-B1C2-43D4-A5E6-0718293A4B52}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="Manifold-Tutorial-Game.vcxproj">
+      <Project>{8E9FA0B1-C2D3-44E5-B6F7-18293A4B5C63}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>

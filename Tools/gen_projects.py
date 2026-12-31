@@ -15,6 +15,8 @@ GUIDS = {
     "SyscallTest": "{4A5B6C7D-8E9F-40A1-B2C3-D4E5F6071829}",
     "ManagedDumper": "{5B6C7D8E-9FA0-41B2-83C4-E5F607182930}",
     "ManifoldClr": "{6C7D8E9F-A0B1-42C3-94D5-F60718293A41}",
+    "Manifold-Tutorial": "{7D8E9FA0-B1C2-43D4-A5E6-0718293A4B52}",
+    "Manifold-Tutorial-Game": "{8E9FA0B1-C2D3-44E5-B6F7-18293A4B5C63}",
 }
 
 TEST_EXCLUDED_DIRS = ()
@@ -394,6 +396,8 @@ def main():
     tests += build_only_reference("ManifoldAgent")
     tests += build_only_reference("ManagedDumper")
     tests += build_only_reference("ManifoldClr")
+    tests += build_only_reference("Manifold-Tutorial")
+    tests += build_only_reference("Manifold-Tutorial-Game")
     tests += tail()
     tests = disable_jmc_for(tests, "Source/Syscalls/Syscall.cpp")
     tests = with_prebuild(tests)
@@ -517,8 +521,21 @@ def main():
     clr = with_x86_twin(clr, "ManifoldClr")
     write("ManifoldClr.vcxproj", clr)
 
+    for name, folder in (("Manifold-Tutorial", "Basics"), ("Manifold-Tutorial-Game", "Game")):
+        folders = [os.path.join(ROOT, "Tutorials", part) for part in ("Common", folder)]
+        tutorial = common_head(name, "Application", name)
+        tutorial = tutorial.replace(f"    <TargetName>{name}</TargetName>\n", f"    <TargetName>{name}</TargetName>\n    <GenerateManifest>false</GenerateManifest>\n    <EmbedManifest>false</EmbedManifest>\n")
+        tutorial += config_groups(True, "Windows", True)
+        tutorial = tutorial.replace("%(AdditionalIncludeDirectories)", "$(ProjectDir)..\\Tutorials;%(AdditionalIncludeDirectories)")
+        tutorial += items("ClCompile", [p for f in folders for p in collect(f, {".cpp"})])
+        tutorial += items("ClInclude", [p for f in folders for p in collect(f, {".h"})])
+        tutorial += items("ResourceCompile", ["Tutorials/Common/Tutorial.rc"])
+        tutorial += reference("Dependencies")
+        tutorial += tail()
+        write(f"{name}.vcxproj", tutorial)
+
     sln = "\r\nMicrosoft Visual Studio Solution File, Format Version 12.00\r\n# Visual Studio Version 17\r\nVisualStudioVersion = 17.0.31903.59\r\nMinimumVisualStudioVersion = 10.0.40219.1\r\n"
-    names = ("Manifold-Engine", "Dependencies", "Manifold-Engine.Tests", "TestTarget", "ManifoldAgent", "SyscallTest", "ManagedDumper", "ManifoldClr")
+    names = ("Manifold-Engine", "Dependencies", "Manifold-Engine.Tests", "TestTarget", "ManifoldAgent", "SyscallTest", "ManagedDumper", "ManifoldClr", "Manifold-Tutorial", "Manifold-Tutorial-Game")
     for name in names:
         sln += f'Project("{{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}}") = "{name}", "Projects\\{name}.vcxproj", "{GUIDS[name]}"\r\nEndProject\r\n'
     sln += "Global\r\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\r\n"
