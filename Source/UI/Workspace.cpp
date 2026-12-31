@@ -1210,6 +1210,9 @@ namespace Manifold::UI
             if (!record || hidden.empty())
                 continue;
             m_engine.ResolveRecord(*record);
+            // ∑ A symbol lookup callback may delete the record whenever its address is read.
+            if (m_engine.Table().FindById(id) != record)
+                continue;
             if (record->AddressOk && hidden.contains(record->ResolvedAddress))
                 record->ObscuredAt = record->ResolvedAddress;
         }
@@ -1241,6 +1244,8 @@ namespace Manifold::UI
             if (!record || record->Kind != Table::RecordKind::Value || !record->CustomTypeName.empty() || !m_engine.HasProcess())
                 continue;
             m_engine.ResolveRecord(*record);
+            if (m_engine.Table().FindById(id) != record)
+                continue;
             if (record->AddressOk && record->ObscuredAt != record->ResolvedAddress)
                 places.emplace_back(record->ResolvedAddress, static_cast<std::size_t>(record->Size(m_engine.Process()->PointerSize())));
         }

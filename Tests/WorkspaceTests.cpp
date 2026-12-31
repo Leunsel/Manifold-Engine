@@ -1063,6 +1063,29 @@ namespace Manifold::Tests
             CHECK_MSG(!stage.App.Table().FindById(id) && numbers[0] == 5 && said.empty(), what + Format("the next one gives %d and the undo says", numbers[0]) + said);
         }
 
+        // The same while the places of a record are looked at for protected values, and while the answer to that question is
+        // noted: what lies in the memory of the record by then is neither read nor written.
+        void ProtectedPlaceOfADeletedRecord(bool answered)
+        {
+            static std::int32_t number;
+            ValueUndoStage stage;
+            const int id = stage.App.Table().AddValue("gone", "gonenumber", Scan::ValueType::FourBytes).Id;
+            // ∑ ResolvedAddress and ObscuredAt lie side by side: the memory is filled again with two numbers in turn, so they differ
+            const Status ready = stage.App.Lua().Run(Format("function filled(i) return string.rep(string.rep('\\1', 8) .. string.rep('\\2', 8), 100):sub(1, %zu + i %% 80) end\n"
+                "registerSymbolLookupCallback(function(name) if name ~= 'gonenumber' or kept then return end "
+                "getAddressList().getMemoryRecordByID(%d).destroy() kept = {} for i = 1, 4000 do kept[i] = filled(i) end return 0x%s end, slFailure)",
+                sizeof(Table::MemoryRecord) - 64, id, Hex(reinterpret_cast<std::uintptr_t>(&number)).c_str()), "deletes");
+            CHECK_MSG(ready.Ok(), ready.Text);
+            std::size_t places = 0;
+            if (answered)
+                stage.Space.RememberObscured({ id }, { 0x0101010101010101, 0x0202020202020202 });
+            else
+                places = stage.Space.UnansweredPlaces({ id }).size();
+            const Status intact = stage.App.Lua().Run("assert(kept, 'not deleted') for i = 1, 4000 do assert(kept[i] == filled(i), 'written after it was freed') end", "intact");
+            CHECK_MSG(intact.Ok(), std::string(answered ? "the answer is noted for a deleted record: " : "a deleted record is looked at: ") + intact.Text);
+            CHECK_MSG(places == 0, "a deleted record has " + std::to_string(places) + " places to ask about");
+        }
+
         // The undo of a change in one process writes nothing into the process opened afterwards.
         void ValueUndoAfterAnotherProcess(const std::filesystem::path& targetPath)
         {
@@ -6457,6 +6480,8 @@ namespace Manifold::Tests
                 for (int lookup = 1; lookup <= (bits ? 5 : 4); ++lookup)
                     ValueUndoOfADeletedRecord(bits, lookup);
             }
+            for (const bool answered : { false, true })
+                ProtectedPlaceOfADeletedRecord(answered);
             ValueDialogStartsAtTheValue();
             ValueDialogWritesThePickedEntry();
             CutKeepsWhatIsNotCopied();
