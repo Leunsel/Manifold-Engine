@@ -96,6 +96,15 @@ namespace Tutorial
                 cell = 0;
         }
 
+        // ∑ The learner's code comes back with whatever a script or a breakpoint left in the registers, and the compiler keeps the verdict in some
+        //   of them. Named here, all that a function has to keep are saved on the stack before the call and put back after it.
+        template <auto Code, class... Arguments>
+        __declspec(noinline) void Call(Arguments... arguments)
+        {
+            Code(arguments...);
+            __asm__ volatile("" ::: "rbx", "rbp", "rsi", "rdi", "r12", "r13", "r14", "r15", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15");
+        }
+
         bool Stands(const Fighter* fighter)
         {
             return fighter->Health > 0.0f;
@@ -126,7 +135,7 @@ namespace Tutorial
                 if (blow % 10 == 0)
                     yours = Random(0, 9);
                 Fighter* const* hit = sides[blow % 10 == yours];
-                Damage(Stands(hit[0]) && (!Stands(hit[1]) || Random(0, 1) == 0) ? hit[0] : hit[1], static_cast<float>(Random(10, 20)));
+                Call<Damage>(Stands(hit[0]) && (!Stands(hit[1]) || Random(0, 1) == 0) ? hit[0] : hit[1], static_cast<float>(Random(10, 20)));
                 if (!Stands(sides[0][0]) || !Stands(sides[0][1]))
                     return FriendFell;
                 if (!Stands(sides[1][0]) && !Stands(sides[1][1]))
@@ -327,11 +336,11 @@ namespace Tutorial
                 {
                     Counter other{};
                     const int before = other.Value = Random(1000, 9999);
-                    SetNumber(&other, Another(before));
+                    Call<SetNumber>(&other, Another(before));
                     quiet = quiet && other.Value == before;
                 }
                 const int before = m_number.Value;
-                SetNumber(&m_number, Another(before));
+                Call<SetNumber>(&m_number, Another(before));
                 m_note = quiet ? NoNote : m_number.Value == before ? NumberHeldOnly : NumberChanged;
                 if (quiet)
                     m_ledger.Move(place, FindCode * kStages + kSolved);
@@ -347,13 +356,13 @@ namespace Tutorial
                     Counter other{};
                     const int before = other.Value = Random(1000, 9999);
                     const int clicks = other.Clicks = Random(1000, 9999);
-                    TakeHit(&other);
+                    Call<TakeHit>(&other);
                     healed = healed && other.Value == before + 2;
                     counted = counted && other.Clicks == clicks + 1;
                 }
                 if (m_runner.Value <= 0)
                     m_runner.Value = 100;
-                TakeHit(&m_runner);
+                Call<TakeHit>(&m_runner);
                 m_note = !healed ? HitWrong : !counted ? HitNotCounted : NoNote;
                 if (healed && counted)
                     m_ledger.Move(place, Injection * kStages + kSolved);
@@ -364,7 +373,7 @@ namespace Tutorial
             {
                 if (!Stands(&fighter))
                     fighter.Health = 100.0f;
-                Damage(&fighter, static_cast<float>(Random(5, 12)));
+                Call<Damage>(&fighter, static_cast<float>(Random(5, 12)));
                 return true;
             }
 
@@ -455,9 +464,9 @@ namespace Tutorial
             {
                 const int number = Random(1000, kHeld - 1);
                 if (Purse* const purse = place / kStages == OnePointer ? FindPurse(place) : nullptr)
-                    SetCoins(purse, number);
+                    Call<SetCoins>(purse, number);
                 else if (Cell* const cell = place / kStages == FourPointers ? FindCell(place) : nullptr)
-                    SetCharge(cell, number);
+                    Call<SetCharge>(cell, number);
                 else
                     m_note = PointerWrong;
                 return true;

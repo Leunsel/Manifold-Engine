@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
@@ -891,6 +892,83 @@ namespace Manifold::Tests
             CHECK_EQ(walk->Say("next"), std::string("ok"));
         }
 
+        // The learner's code comes back with other numbers in the registers a function has to keep, as a script or a breakpoint can leave them. The code
+        // itself does what it always did. No step is passed by that, and the program goes on.
+        void CheckRegisters(const std::filesystem::path& program, const Finds& finds)
+        {
+            const std::vector<std::uint8_t> loads[] = { { 0x48, 0xC7, 0xC3 }, { 0x48, 0xC7, 0xC5 }, { 0x48, 0xC7, 0xC6 }, { 0x48, 0xC7, 0xC7 }, { 0x49, 0xC7, 0xC4 }, { 0x49, 0xC7, 0xC5 }, { 0x49, 0xC7, 0xC6 }, { 0x49, 0xC7, 0xC7 } };
+            const std::vector<std::uint8_t> zeros = { 0x0F, 0x57, 0xF6, 0x0F, 0x57, 0xFF, 0x45, 0x0F, 0x57, 0xC0, 0x45, 0x0F, 0x57, 0xC9, 0x45, 0x0F, 0x57, 0xD2, 0x45, 0x0F, 0x57, 0xDB, 0x45, 0x0F, 0x57, 0xE4, 0x45, 0x0F, 0x57, 0xED,
+                0x45, 0x0F, 0x57, 0xF6, 0x45, 0x0F, 0x57, 0xFF }; // xorps for xmm6 to xmm15
+            struct Case
+            {
+                int Step;
+                std::vector<std::uint8_t> Code;
+                const char* Action;
+                std::uint64_t Shown;
+            };
+            for (const Case& one : { Case{ 4, { 0x89, 0x51, 0x10 }, "change", finds.Number - 0x10 }, Case{ 5, { 0x89, 0x51, 0x18 }, "change", 0 }, Case{ 6, { 0xFF, 0x49, 0x10 }, "hit", finds.Runner - 0x10 },
+                     Case{ 7, { 0x89, 0x51, 0x28 }, "change", 0 }, Case{ 8, { 0xF3, 0x0F, 0x10, 0x41, 0x14 }, "fight", 0 }, Case{ 8, { 0xF3, 0x0F, 0x10, 0x41, 0x14 }, "hit 1", 0 } })
+            {
+                Walk walk(program, finds, one.Step);
+                const std::uint64_t found = walk->Find(".task", one.Code.data(), one.Code.size()) - walk.At(0);
+                const std::uint64_t space = walk->FindSection(".task")->Base + 0x100 - walk.At(0);
+                std::vector<std::uint8_t> old(24);
+                CHECK(walk->Read(walk.At(found), old.data(), old.size()));
+                Guard guard;
+                std::string through;
+                int ended = 0;
+                int runs = 0;
+                for (int which = 1; which < (one.Shown ? 512 : 256); ++which)  // a bit for each register, and one for: only in the call for the number on the screen
+                {
+                    for (const std::int32_t number : { 0, 1, 5, 2000, -1 })
+                    {
+                        if (ended == 100 || through.size() > 100)
+                            break;
+                        std::vector<std::uint8_t> code = number ? std::vector<std::uint8_t>{} : zeros;
+                        for (int i = 0; i < 8; ++i)
+                        {
+                            if (!(which >> i & 1))
+                                continue;
+                            code.insert(code.end(), loads[i].begin(), loads[i].end());
+                            const std::vector<std::uint8_t> bytes = Number(number);
+                            code.insert(code.end(), bytes.begin(), bytes.end());
+                        }
+                        if (which >= 256)
+                        {
+                            const std::uint64_t shown = walk.At(one.Shown);
+                            std::vector<std::uint8_t> only = { 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0x48, 0x39, 0xC1, 0x75, static_cast<std::uint8_t>(code.size()) }; // mov rax,shown / cmp rcx,rax / jne over
+                            std::memcpy(only.data() + 2, &shown, sizeof(shown));
+                            code.insert(code.begin(), only.begin(), only.end());
+                        }
+                        code.insert(code.end(), old.begin(), old.end());
+                        CHECK(walk->Write(walk.At(space), code.data(), code.size()));
+                        const std::uint64_t at = walk.At(found);
+                        std::vector<std::uint8_t> jump = { 0xE9, 0, 0, 0, 0 };
+                        const auto distance = static_cast<std::int32_t>(space - found - jump.size());
+                        std::memcpy(jump.data() + 1, &distance, sizeof(distance));
+                        guard.Watch(walk->Handle());
+                        walk->Write(at, jump.data(), jump.size());
+                        walk->Say(one.Action);
+                        walk->Write(at, old.data(), jump.size());
+                        const std::string place = walk->Say("place");
+                        guard.Watch(nullptr);
+                        ++runs;
+                        if (place == "(ended)")
+                            ++ended;
+                        else if (place != Start(one.Step))
+                            through += " " + std::to_string(number) + " in " + Hex(static_cast<std::uint64_t>(which)) + " (" + place + ")";
+                        else
+                            continue;
+                        walk.Restart(one.Step);
+                    }
+                }
+                CHECK_MSG(through.empty(), "step " + std::to_string(one.Step) + " was passed with other registers:" + through);
+                CHECK_MSG(ended == 0, "step " + std::to_string(one.Step) + ", " + one.Action + ": the program ended " + std::to_string(ended) + " times in " + std::to_string(runs) + " runs with other registers");
+                walk.Solve(one.Step);
+                CHECK_EQ(walk->Say("next"), std::string("ok"));
+            }
+        }
+
         // The conditional jumps of the functions that hold the checks, each turned around for one action and put back.
         void CheckPatches(const std::filesystem::path& program, const Finds& finds)
         {
@@ -903,15 +981,30 @@ namespace Manifold::Tests
                 const TutorialProcess::Section text = walk->FindSection(".text").value_or(TutorialProcess::Section{});
                 std::string code(text.Size, '\0');
                 CHECK(walk->Read(text.Base, code.data(), code.size()));
-                // The checks hold 1000 or 5000 as a number in an instruction, or call the learner's code.
+                // The checks hold 1000 or 5000 as a number in an instruction, or call the learner's code, or call the function that does (it saves the registers).
                 const std::uint64_t task = walk->FindSection(".task").value_or(TutorialProcess::Section{}).Base;
+                std::set<std::uint64_t> learners;
+                const auto called = [&](std::size_t at)
+                    {
+                        std::int32_t distance = 0;
+                        std::memcpy(&distance, code.data() + at + 1, sizeof(distance));
+                        return code[at] == '\xE8' ? text.Base + at + 5 + static_cast<std::uint64_t>(static_cast<std::int64_t>(distance)) : 0;
+                    };
+                for (std::size_t at = 0; at + 5 <= code.size(); ++at)
+                {
+                    if (called(at) - task < 0x100)
+                    {
+                        if (const auto span = engine.FunctionAround(text.Base + at))
+                            learners.insert(span->Start);
+                    }
+                }
                 std::set<std::uint64_t> functions;
                 std::vector<std::uint64_t> jumps;
                 for (std::size_t at = 0; at + 5 <= code.size(); ++at)
                 {
                     std::int32_t number = 0;
                     std::memcpy(&number, code.data() + at + 1, sizeof(number));
-                    const bool calls = code[at] == '\xE8' && text.Base + at + 5 + static_cast<std::uint64_t>(static_cast<std::int64_t>(number)) - task < 0x100;
+                    const bool calls = called(at) - task < 0x100 || learners.contains(called(at));
                     if (!calls && number != 1000 && number != 5000)
                         continue;
                     const auto span = engine.FunctionAround(text.Base + at);
@@ -924,7 +1017,7 @@ namespace Manifold::Tests
                         const Disasm::Instruction instruction = engine.Disassembler().Read(*engine.Process(), place, nullptr);
                         if (instruction.Kind == Disasm::Flow::ConditionalJump)
                             found.push_back(place + (instruction.Bytes[0] == 0x0F ? 1 : 0));
-                        checks = checks || (instruction.Target && *instruction.Target - task < 0x100) || (instruction.Mnemonic == "cmp" && (instruction.Text().ends_with(",3E8") || instruction.Text().ends_with(",1388")));
+                        checks = checks || (instruction.Target && (*instruction.Target - task < 0x100 || learners.contains(*instruction.Target))) || (instruction.Mnemonic == "cmp" && (instruction.Text().ends_with(",3E8") || instruction.Text().ends_with(",1388")));
                         place = instruction.Next();
                     }
                     if (!checks)
@@ -1118,6 +1211,7 @@ namespace Manifold::Tests
                 });
             timed("fair play", [&] { CheckFairPlay(program, finds); });
             timed("shortcuts", [&] { CheckShortcuts(program, finds); });
+            timed("registers", [&] { CheckRegisters(program, finds); });
             timed("patches", [&] { CheckPatches(program, finds); });
             timed("odd values", [&] { CheckOddValues(program, finds); });
             // On a desktop of its own, so that no window appears on the one somebody works on.
