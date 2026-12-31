@@ -519,6 +519,7 @@ namespace Tutorial
             // Without new blocks everything stays as it was.
             bool MoveBlocks(std::uint32_t place)
             {
+                m_places = static_cast<std::uint32_t>(Random(0, INT_MAX - 1));
                 if (place / kStages == OnePointer)
                 {
                     Purse* const purse = NewBlock<Purse>();
@@ -634,7 +635,7 @@ namespace Tutorial
                     const int* const number = Number(m_shown);
                     const bool testing = Testing(m_shown);
                     const float since = testing ? static_cast<float>(kMoveSeconds - m_left) : pressed.What == 'm' ? pressed.Ago : 1.0f;
-                    DrawBlocks({ .Seals = page == OnePointer ? &m_purseSeal : m_fleetSeals, .Count = page == OnePointer ? 1 : 4, .Linked = number != nullptr, .Held = m_whole && number && *number == kHeld,
+                    DrawBlocks({ .Places = m_places, .Count = page == OnePointer ? 1 : 4, .Linked = number != nullptr, .Held = m_whole && number && *number == kHeld,
                         .Since = since >= 0.0f && since <= 1.0f ? since : 1.0f, .Moves = testing ? static_cast<int>(m_shown % kStages) : 0 });
                     break;
                 }
@@ -697,6 +698,7 @@ namespace Tutorial
             int m_note = NoNote;
             char m_pressed = '\0';
             double m_pressedAt = -1000.0;
+            std::uint32_t m_places = 0;
 
             int m_health = 100;
             int m_hidden = Random(300, kFullBar);

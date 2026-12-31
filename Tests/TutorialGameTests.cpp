@@ -1090,9 +1090,8 @@ namespace Manifold::Tests
             {
                 float value = 0.0f;
                 std::memcpy(&value, &odd, sizeof(value));
-                const std::uint64_t seals[4] = { odd, odd * 0x100000001u, odd, ~std::uint64_t{ odd } };
                 const int most = std::max({ corners([&] { Tutorial::DrawThrower(value, value, false, { 'h', 0.1f }); }), corners([&] { Tutorial::DrawMachine(static_cast<int>(odd), false, { 'c', 0.1f }); }),
-                    corners([&] { Tutorial::DrawBlocks({ seals, 4, true, true, 0.2f, 3 }); }), corners([&] { Tutorial::DrawFour({ value, value, value, value }, false, true, { 'f', 0.1f }); }) });
+                    corners([&] { Tutorial::DrawBlocks({ odd, 4, true, true, 0.2f, 3 }); }), corners([&] { Tutorial::DrawFour({ value, value, value, value }, false, true, { 'f', 0.1f }); }) });
                 CHECK_MSG(most < usual * 3, std::to_string(odd) + ": " + std::to_string(most) + " corners, usual are " + std::to_string(usual));
             }
             ImGui::DestroyContext(context);

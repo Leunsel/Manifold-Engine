@@ -184,8 +184,9 @@ namespace Tutorial
         const float each = (strip.Width * 0.97f - first) / static_cast<float>(blocks.Count);
         for (int i = 0; i < blocks.Count; ++i)
         {
-            const float side = static_cast<float>(blocks.Seals[i] >> 16 & 0xFF) / 255.0f;
-            const float up = blocks.Count > 1 ? static_cast<float>(blocks.Seals[i] >> 24 & 3) * 0.3f : 0.0f;
+            const std::uint32_t place = blocks.Places >> 7 * i;
+            const float side = static_cast<float>(place & 0x1F) / 31.0f;
+            const float up = blocks.Count > 1 ? static_cast<float>(place >> 5 & 3) * 0.3f : 0.0f;
             const bool last = i == blocks.Count - 1;
             const float x = first + each * (static_cast<float>(i) + 0.5f) + (each - 1.8f) * (side - 0.5f) * (blocks.Count > 1 ? 0.5f : 1.0f);
             if (!blocks.Linked && last)

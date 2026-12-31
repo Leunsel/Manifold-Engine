@@ -16,10 +16,11 @@ namespace Tutorial
     void DrawThrower(float health, float ammunition, bool solved, const Pressed& pressed);
     // Step 4
     void DrawMachine(int number, bool solved, const Pressed& pressed);
-    // Steps 5 and 7: the pointer at its place and `count` blocks. Where a block lies comes from its seal, a number that is new after every move.
+    // Steps 5 and 7: the pointer at its place and `count` blocks.
+    // ∑ Where they lie in the picture is a number of its own. Taken from their addresses, it would tell which of the numbers a scan finds is the learner's.
     struct Blocks
     {
-        const std::uint64_t* Seals;
+        std::uint32_t Places;  // new after every move
         int Count;
         bool Linked;     // the pointers lead to the last one
         bool Held;       // 5000 is in it
