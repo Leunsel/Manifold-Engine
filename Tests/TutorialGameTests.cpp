@@ -1026,8 +1026,8 @@ namespace Manifold::Tests
             CHECK_EQ(hero.Place(), kPlay3 + 32);
         }
 
-        // In its window: a key that is down when the window is minimised does not stay down.
-        void MinimisedWindowDropsKeys(const std::filesystem::path& program, wchar_t* desktop)
+        // In its window: a slow picture takes no time away from the game, and a key that is down when the window is minimised does not stay down.
+        void CheckGameWindow(const std::filesystem::path& program, wchar_t* desktop)
         {
             Player place(program);
             place.GoTo(1);
@@ -1077,6 +1077,13 @@ namespace Manifold::Tests
             ::PostMessageW(window, WM_KEYDOWN, 'D', 1);
             ::Sleep(200);
             CHECK_MSG(walked() > 3.0f, "x " + std::to_string(walked()));
+            // A picture that takes 0.4 s, as every picture of 1/60 s does at a speedhack of 24: that time passes in the game.
+            const float slow = walked();
+            ::SuspendThread(info.hThread);
+            ::Sleep(400);
+            ::ResumeThread(info.hThread);
+            ::Sleep(50);
+            CHECK_MSG(walked() > slow + 0.3f * 8.0f, "0.4 s in one picture bring the player from " + std::to_string(slow) + " to " + std::to_string(walked()));
             ::ShowWindow(window, SW_MINIMIZE);
             CHECK(::IsIconic(window));
             ::Sleep(100);
@@ -1309,7 +1316,7 @@ namespace Manifold::Tests
             timed("window", [&] {
                 std::thread([&] {
                     CHECK(::SetThreadDesktop(desktop));
-                    MinimisedWindowDropsKeys(program, name);
+                    CheckGameWindow(program, name);
                 }).join();
             });
             ::CloseDesktop(desktop);

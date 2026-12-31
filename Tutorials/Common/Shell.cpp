@@ -190,7 +190,8 @@ namespace Tutorial
                 if (!running)
                     break;
                 const auto now = std::chrono::steady_clock::now();
-                const double seconds = std::min(std::chrono::duration<double>(now - last).count(), 0.1);
+                // ∑ A speedhack makes every picture last longer. Less than this would end its effect at a speed a learner tries.
+                const double seconds = std::min(std::chrono::duration<double>(now - last).count(), 0.5);
                 last = now;
                 if (::IsIconic(window))
                 {
