@@ -1338,6 +1338,7 @@ namespace Manifold::UI
             {
                 m_editPath = path;
                 m_editCell = EditCell::Value;
+                m_editColumn = 0;
                 m_editText.clear();
                 std::vector<std::uint8_t> bytes(static_cast<std::size_t>(FieldWidth(field, pointerSize)));
                 if (m_engine.Process()->ReadExact(address, bytes.data(), bytes.size()))
@@ -1442,10 +1443,18 @@ namespace Manifold::UI
 
     void StructureWindow::Toolbar()
     {
+        // ∑ The addresses share one line, so that comparing five objects takes no more height than looking at one. A field
+        //   keeps the room of a 12-digit address; another line starts only where even that does not fit.
+        const float button = ImGui::GetFrameHeight();
+        const float beside = (m_columns.size() > 1 ? Px(2.0f) + button : 0.0f) + ImGui::GetStyle().ItemSpacing.x;
+        const float space = ImGui::GetContentRegionAvail().x - button;
+        const float slot = std::clamp(std::floor(space / static_cast<float>(m_columns.size())), Px(90.0f) + beside, Px(200.0f) + beside);
+        const std::size_t perLine = static_cast<std::size_t>(std::max(1.0f, space / slot));
         for (std::size_t i = 0; i < m_columns.size(); ++i)
         {
             ImGui::PushID(static_cast<int>(i));
-            AddressInput("##address", m_engine, m_columns[i].Address, Px(200.0f), "address of the structure");
+            const float warning = m_columns[i].Address.Error.empty() ? 0.0f : button;
+            AddressInput("##address", m_engine, m_columns[i].Address, slot - beside - warning, "address of the structure");
             if (m_columns.size() > 1)
             {
                 ImGui::SameLine(0.0f, Px(2.0f));
@@ -1456,7 +1465,8 @@ namespace Manifold::UI
                     break;
                 }
             }
-            ImGui::SameLine();
+            if ((i + 1) % perLine != 0 || i + 1 == m_columns.size())
+                ImGui::SameLine();
             ImGui::PopID();
         }
         if (IconButton(ICON_FA_PLUS "##addcolumn", WithKeys("Add an Address to Compare", Command::AddStructureColumn).c_str()))
@@ -2070,12 +2080,15 @@ namespace Manifold::UI
             (field.Type == Scan::ValueType::Binary && field.CustomType.empty() ? ":" + std::to_string(field.BitStart) : std::string());
         const bool selected = m_selected.count(fieldPath) > 0;
         bool clicked = false;
-        // The editor in a cell: as wide as the cell, with the keyboard in it.
+        // The editor in a cell: as wide as the cell and as high as its text, with the keyboard in it.
         const auto cellEditor = [this](const char* id)
             {
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 ImGui::SetKeyboardFocusHere();
-                return InputText(id, m_editText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+                const bool entered = InputText(id, m_editText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+                ImGui::PopStyleVar();
+                return entered;
             };
         if (m_editPath == fieldPath && m_editCell == EditCell::Offset)
         {
@@ -2148,9 +2161,10 @@ namespace Manifold::UI
             ImGui::ScrollToRect(ImGui::GetCurrentWindow(), rect, ImGuiScrollFlags_KeepVisibleEdgeY);
             m_scrollToRow = -1;
         }
+        const int column = ImGui::TableGetHoveredColumn();
+        const std::size_t value = column > 3 ? static_cast<std::size_t>(column - 4) : 0;
         if (clicked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
         {
-            const int column = ImGui::TableGetHoveredColumn();
             if (column == 3)
             {
                 ImGui::OpenPopup("##fieldmenu");
@@ -2164,22 +2178,25 @@ namespace Manifold::UI
             {
                 StartOffsetEdit(fieldPath, field);
             }
-            else
+            else if (column == 2 || (value < addresses.size() && addresses[value] && m_engine.HasProcess()))
             {
                 m_editPath = fieldPath;
                 m_editCell = column == 2 ? EditCell::Name : EditCell::Value;
+                m_editColumn = value;
                 m_editText = m_editCell == EditCell::Name ? field.Name : "";
-                if (m_editCell == EditCell::Value && !addresses.empty() && addresses.front() && m_engine.HasProcess())
+                if (m_editCell == EditCell::Value)
                 {
                     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(FieldWidth(field, pointerSize)));
-                    if (m_engine.Process()->ReadExact(addresses.front(), bytes.data(), bytes.size()))
-                        m_editText = FieldText(field, bytes, addresses.front(), pointerSize);
+                    if (m_engine.Process()->ReadExact(addresses[value], bytes.data(), bytes.size()))
+                        m_editText = FieldText(field, bytes, addresses[value], pointerSize);
                 }
             }
         }
         PopMono();
         if (ImGui::BeginPopupContextItem("##fieldmenu"))
         {
+            if (ImGui::IsWindowAppearing())
+                m_menuColumn = value;
             FieldMenu(definition, field, addresses, fieldPath);
             ImGui::EndPopup();
         }
@@ -2236,15 +2253,20 @@ namespace Manifold::UI
         {
             ImGui::TableNextColumn();
             const std::uint64_t address = addresses[column];
+            const bool editing = column == m_editColumn && m_editPath == fieldPath && m_editCell == EditCell::Value;
             if (!address || !m_engine.HasProcess())
             {
+                // ∑ An edit without its address would go on, with the old text, at whatever address comes next in this column.
+                if (editing)
+                    m_editPath.clear();
                 Muted("??");
                 continue;
             }
-            const bool editing = column == 0 && m_editPath == fieldPath && m_editCell == EditCell::Value;
             if (editing)
             {
+                PushMono();
                 const bool entered = cellEditor("##value");
+                PopMono();
                 if (entered && ShowsBits(field))
                 {
                     m_workspace.Report(WriteBits(field, address, m_editText));
@@ -2631,7 +2653,12 @@ namespace Manifold::UI
         else
             ImGui::TextDisabled("%s", field.Name.c_str());
         ImGui::Separator();
-        item(ICON_FA_EDIT "  Change the Value", Command::ChangeFieldValue, first != 0 && m_engine.HasProcess());
+        const std::uint64_t clicked = m_menuColumn < addresses.size() ? addresses[m_menuColumn] : 0;
+        if (CommandItem(ICON_FA_EDIT "  Change the Value", Command::ChangeFieldValue, false, clicked != 0 && m_engine.HasProcess()))
+        {
+            RunFieldCommand(Command::ChangeFieldValue, definition, field, clicked, path, pointerSize);
+            m_editColumn = m_menuColumn;
+        }
         item(ICON_FA_I_CURSOR "  Rename", Command::RenameField);
         item(ICON_FA_ARROWS_ALT_V "  Change the Offset", Command::ChangeFieldOffset, !multi);
         if (ImGui::MenuItem(ICON_FA_COPY "  Copy the Address", nullptr, false, first != 0))
