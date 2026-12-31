@@ -376,7 +376,7 @@ The **Comment List** (Table menu, the memory viewer's Tools and context menus, `
 - what addresses an instruction accesses,
 - what calls an address.
 
-Each runs in its own window with hit counts and the registers of the last hit.
+Each runs in its own window with hit counts and the registers of the last hit. `Ctrl`, `Shift` and `Ctrl+A` select several rows, and Enter (the key of the scan results) or **Add Selected** puts them into the address list.
 
 ## Structure Dissect
 

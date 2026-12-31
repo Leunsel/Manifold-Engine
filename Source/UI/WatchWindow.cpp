@@ -2,6 +2,7 @@
 
 #include "Core/Text.h"
 #include "Generated/IconsFontAwesome5.h"
+#include "UI/Shortcuts.h"
 #include "UI/UiScale.h"
 #include "UI/Widgets.h"
 
@@ -28,6 +29,7 @@ namespace Manifold::UI
         int id = m_watchId;
         if (m_engine.Debugger().StartWatch(m_kind, m_address, m_size, id))
             m_watchId = id;
+        m_selection.Clear();
     }
 
     void WatchWindow::Draw()
@@ -43,7 +45,8 @@ namespace Manifold::UI
         const bool known = debugger.CopyWatch(m_watchId, m_copy);
         const bool running = known && m_copy.Running && debugger.Attached();
         const bool byAddress = m_kind == Debug::WatchKind::InstructionAccesses;
-        if (m_selected >= static_cast<int>(m_copy.Entries.size()))
+        const int count = static_cast<int>(m_copy.Entries.size());
+        if (m_selected >= count || !m_selection.Contains(static_cast<ImGuiID>(m_selected)))
             m_selected = -1;
         if (ImGui::BeginMenuBar())
         {
@@ -58,7 +61,7 @@ namespace Manifold::UI
                 if (ImGui::MenuItem(ICON_FA_ERASER "  Clear the List", nullptr, false, !m_copy.Entries.empty()))
                 {
                     debugger.ClearWatch(m_watchId);
-                    m_selected = -1;
+                    m_selection.Clear();
                 }
                 ItemTooltip("Forget the rows and counts so far. The watch keeps running.");
                 ImGui::EndMenu();
@@ -82,6 +85,12 @@ namespace Manifold::UI
             ImGui::Button(ICON_FA_STOP "  Stopped", Px(90.0f, 0.0f));
             ImGui::EndDisabled();
         }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(m_selection.Size == 0);
+        if (ImGui::Button(ICON_FA_PLUS "  Add Selected"))
+            AddSelected();
+        ImGui::EndDisabled();
+        ItemTooltip(WithKeys("Add to Address List", Command::AddResults).c_str());
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         Muted(Grouped(m_copy.Hits) + " hits  ·  " + std::to_string(m_copy.Entries.size()) + (m_kind == Debug::WatchKind::InstructionAccesses ? " addresses" : " instructions") +
@@ -126,13 +135,15 @@ namespace Manifold::UI
             ImGui::TableSetupColumn(byAddress ? "Address" : m_kind == Debug::WatchKind::Calls ? "Caller" : "Instruction", ImGuiTableColumnFlags_WidthStretch, 1.2f);
             ImGui::TableSetupColumn(byAddress ? "Value" : "Code", ImGuiTableColumnFlags_WidthStretch, 2.0f);
             ImGui::TableHeadersRow();
-            for (int i = 0; i < static_cast<int>(m_copy.Entries.size()); ++i)
+            m_selection.ApplyRequests(ImGui::BeginMultiSelect(ImGuiMultiSelectFlags_None, m_selection.Size, count));
+            for (int i = 0; i < count; ++i)
             {
                 const Debug::WatchEntry& entry = m_copy.Entries[static_cast<std::size_t>(i)];
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::PushID(i);
-                if (ImGui::Selectable(Grouped(entry.Count).c_str(), m_selected == i, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick))
+                ImGui::SetNextItemSelectionUserData(i);
+                if (ImGui::Selectable((Grouped(entry.Count) + "###row").c_str(), m_selection.Contains(static_cast<ImGuiID>(i)), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick))
                 {
                     m_selected = i;
                     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
@@ -192,6 +203,13 @@ namespace Manifold::UI
                     ImGui::Dummy(ImVec2(ImGui::CalcTextSize(instructionText.c_str()).x, ImGui::GetTextLineHeight()));
                 }
             }
+            ImGuiMultiSelectIO* const clicks = ImGui::EndMultiSelect();
+            // ∑ Shift can start at a row that Clear the List took away; rows that come later must not be selected by it
+            for (ImGuiSelectionRequest& request : clicks->Requests)
+                request.RangeLastItem = std::min<ImGuiSelectionUserData>(request.RangeLastItem, count - 1);
+            m_selection.ApplyRequests(clicks);
+            if (Pressed(Command::AddResults))
+                AddSelected();
             ImGui::EndTable();
         }
         PopMono();
@@ -222,8 +240,6 @@ namespace Manifold::UI
             if (ImGui::MenuItem(ICON_FA_TH "  Show the Address in the Hex View"))
                 m_workspace.OpenMemoryViewer(entry.Accessed, true);
             ImGui::Separator();
-            if (ImGui::MenuItem(ICON_FA_PLUS "  Add the Address to the List"))
-                m_workspace.AddAddress(entry.Accessed, Scan::ValueType::FourBytes);
             if (ImGui::MenuItem(ICON_FA_SITEMAP "  Dissect"))
                 m_workspace.OpenStructure(entry.Accessed);
         }
@@ -240,9 +256,28 @@ namespace Manifold::UI
             ItemTooltip("Opens the instruction in the memory viewer; right click it there and pick Create script.");
         }
         ImGui::Separator();
+        if (CommandItem(ICON_FA_PLUS "  Add Selected to the Address List", Command::AddResults))
+            AddSelected();
         const std::string address = m_engine.Describe(m_kind == Debug::WatchKind::InstructionAccesses ? entry.Accessed : entry.Instruction);
         if (ImGui::MenuItem(ICON_FA_COPY "  Copy the Address", address.c_str()))
             ImGui::SetClipboardText(address.c_str());
+    }
+
+    void WatchWindow::AddSelected()
+    {
+        for (std::size_t i = 0; i < m_copy.Entries.size(); ++i)
+        {
+            const Debug::WatchEntry& entry = m_copy.Entries[i];
+            if (!m_selection.Contains(static_cast<ImGuiID>(i)))
+                continue;
+            if (m_kind == Debug::WatchKind::InstructionAccesses)
+                m_workspace.AddAddress(entry.Accessed, Scan::ValueType::FourBytes);
+            else
+            {
+                const auto text = m_text.find(entry.Instruction);
+                m_workspace.AddAddress(entry.Instruction, Scan::ValueType::ByteArray, text == m_text.end() ? std::string() : text->second);
+            }
+        }
     }
 
     void WatchWindow::CopyList() const
