@@ -1281,6 +1281,40 @@ namespace Manifold::Tests
             }
         }
 
+        // The same trick as the import: the header says where the sections lie, and it is not measured either.
+        void HeaderOfTheProgramDoesNotHelp(const std::filesystem::path& program)
+        {
+            Player hero(program);
+            hero.GoTo(1);
+            HMODULE module = nullptr;
+            DWORD needed = 0;
+            CHECK(::EnumProcessModules(hero.Game.Handle(), &module, sizeof(module), &needed));
+            const auto image = reinterpret_cast<std::uint64_t>(module);
+            const TutorialProcess::Section last = hero.Game.Sections().back();
+            std::vector<std::uint8_t> whole(last.Base + last.Size - image);
+            for (std::size_t at = 0; at < whole.size(); at += 0x1000)
+                hero.Game.Read(image + at, &whole[at], std::min<std::size_t>(0x1000, whole.size() - at));
+            std::uint64_t copy = 0;
+            for (std::uint64_t at = (image + whole.size() + 0xFFFFF) & ~std::uint64_t{ 0xFFFF }; copy == 0 && at < image + 0x40000000; at += 0x10000)
+                copy = reinterpret_cast<std::uint64_t>(::VirtualAllocEx(hero.Game.Handle(), reinterpret_cast<void*>(at), whole.size(), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+            CHECK(copy != 0);
+            const auto away = static_cast<DWORD>(copy - image);
+            auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(whole.data() + reinterpret_cast<const IMAGE_DOS_HEADER*>(whole.data())->e_lfanew);
+            nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IAT].VirtualAddress += away;
+            IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(nt);
+            for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i)
+                section[i].VirtualAddress += away;
+            const LONG header = reinterpret_cast<const IMAGE_DOS_HEADER*>(whole.data())->e_lfanew + static_cast<LONG>(away);
+            const auto jumps = DecidingJumps(hero, 1);
+            CHECK_EQ(jumps.size(), std::size_t{ 1 });
+            CHECK(hero.Game.Write(copy, whole.data(), whole.size()) && hero.Game.Write(image + offsetof(IMAGE_DOS_HEADER, e_lfanew), &header, sizeof(header)));
+            for (const auto& [jump, length] : jumps)
+                CHECK(hero.Game.Write(jump, std::vector<std::uint8_t>(length, 0x90).data(), length));
+            hero.Game.Say("shoot");
+            hero.Tick(1500);
+            CHECK_MSG(PlaceOf(hero) == "changed", "a changed check and a header that points to a copy: place " + std::to_string(hero.Place()));
+        }
+
         int RunGameTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1309,6 +1343,7 @@ namespace Manifold::Tests
             timed("copy", [&] { CopyOfTheProgramDoesNotHelp(program); });
             timed("registers", [&] { RegistersDoNotWin(program); });
             timed("damage", [&] { DamageGoesOneStep(program); });
+            timed("header", [&] { HeaderOfTheProgramDoesNotHelp(program); });
             timed("old addresses", [&] { OldAddressesStayFrozen(program); });
             // On a desktop of its own, so that no window appears on the one somebody works on.
             wchar_t name[] = L"Manifold game tutorial tests";

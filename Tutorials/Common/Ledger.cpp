@@ -35,6 +35,8 @@ namespace Tutorial
                 if ((section->Characteristics & (IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_DISCARDABLE)) != IMAGE_SCN_MEM_READ ||
                     std::memcmp(section->Name, ".task", sizeof(".task")) == 0)
                     continue;
+                // ∑ The header is not measured itself: changed, it could name a copy of the program as the place to look at.
+                sum = Mix(sum, section->VirtualAddress);
                 for (DWORD at = section->VirtualAddress; at < section->VirtualAddress + section->Misc.VirtualSize; at += sizeof(std::uint64_t))
                 {
                     if (at - imports.VirtualAddress < imports.Size)
