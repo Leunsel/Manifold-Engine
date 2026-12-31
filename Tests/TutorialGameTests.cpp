@@ -428,6 +428,7 @@ namespace Manifold::Tests
                 }
             }
             CHECK_EQ(tells, kSide - kHealth);
+            CHECK_EQ(mine, 1);
 
             const Disasm::Instruction next = learner.Read(takes.Next());
             const std::string at = Hex(damage);
