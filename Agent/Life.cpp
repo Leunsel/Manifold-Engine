@@ -61,7 +61,9 @@ namespace
     //   and the counts still agree once the host writes it.
     DWORD WINAPI LifeLoop(LPVOID)
     {
-        std::uint64_t last = RealTickCount64();
+        // ∑ Not the clock: a stop right after the load can hold this thread before its first instruction, and the clock read after
+        //   it would hide the stop.
+        std::uint64_t last = g_life.Activity;
         for (;;)
         {
             ::Sleep(kLoopMs);

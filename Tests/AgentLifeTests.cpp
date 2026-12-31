@@ -290,11 +290,51 @@ namespace Manifold::Tests
             CHECK_MSG(Unloads(target.Info.dwProcessId, static_cast<int>(kGrace) + 3000), what + ": the agent stayed although no part needs it");
         }
 
-        // A call into the agent can wait in a game that stands still, at a debugger's stop or paused, for longer than the grace time. The
-        // agent is still there when the game goes on and the call starts.
-        void CheckCallAfterAStop(const std::filesystem::path& path, const char* label)
+        // Loads the agent and holds its lifetime thread before the first instruction, where a stop right after the load finds it. A
+        // debugger sees every new thread there.
+        HANDLE LoadWithHeldThread(const Target::Process& process, DWORD pid)
         {
-            const std::string what = std::string(label) + " call after a stop";
+            if (!::DebugActiveProcess(pid))
+                return nullptr;
+            ::DebugSetProcessKillOnExit(FALSE);
+            HANDLE held = nullptr;
+            std::atomic<bool> done = false;
+            std::thread load;
+            const ULONGLONG until = ::GetTickCount64() + 20000;
+            while (!done && (load.joinable() || ::GetTickCount64() < until))
+            {
+                DEBUG_EVENT event{};
+                if (!::WaitForDebugEvent(&event, 20))
+                    continue;
+                if (event.dwDebugEventCode == EXCEPTION_DEBUG_EVENT && !load.joinable())   // the breakpoint of the attach
+                    load = std::thread([&] { Target::LoadAgent(process); done = true; });
+                if (event.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT && load.joinable() && !held)
+                {
+                    const auto fresh = Target::Process::Open(MakeProcessId(pid));
+                    const auto module = fresh ? (*fresh)->ModuleAt(reinterpret_cast<std::uintptr_t>(event.u.CreateThread.lpStartAddress)) : std::nullopt;
+                    if (module && module->Name == Target::AgentFileName(process.Is64Bit()))
+                    {
+                        held = ::OpenThread(THREAD_SUSPEND_RESUME, FALSE, event.dwThreadId);
+                        ::SuspendThread(held);
+                    }
+                }
+                if (event.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT)
+                    ::CloseHandle(event.u.CreateProcessInfo.hFile);
+                if (event.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT)
+                    ::CloseHandle(event.u.LoadDll.hFile);
+                ::ContinueDebugEvent(event.dwProcessId, event.dwThreadId, DBG_CONTINUE);
+            }
+            if (load.joinable())
+                load.join();
+            ::DebugActiveProcessStop(pid);
+            return held;
+        }
+
+        // A call into the agent can wait in a game that stands still, at a debugger's stop or paused, for longer than the grace time. The
+        // agent is still there when the game goes on and the call starts, also when the stop came before its lifetime thread ran.
+        void CheckCallAfterAStop(const std::filesystem::path& path, const char* label, bool atLoad)
+        {
+            const std::string what = std::string(label) + (atLoad ? " call after a stop right at the load" : " call after a stop");
             Child target;
             if (!Launch(path, L"--crash", target))
             {
@@ -308,13 +348,19 @@ namespace Manifold::Tests
             Target::Process& process = **opened;
             CHECK(WaitFor(5000, [&] { process.RefreshModules(); return process.FindExport("kernel32.dll", "LoadLibraryW") != 0; }));
             Target::SetAgentGrace(1000);
-            CHECK(Target::LoadAgent(process).Ok());
+            const HANDLE held = atLoad ? LoadWithHeldThread(process, target.Info.dwProcessId) : nullptr;
+            CHECK_MSG(atLoad ? held != nullptr : Target::LoadAgent(process).Ok(), what + ": the agent did not load as wanted");
             const std::uint64_t call = process.FindExport(Target::AgentFileName(process.Is64Bit()), "ManifoldCrashCall");
             const HANDLE thread = ::CreateRemoteThread(process.Handle(), nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(call), reinterpret_cast<LPVOID>(static_cast<std::uintptr_t>(Target::Crash::CallStop)),
                 CREATE_SUSPENDED, nullptr);
             CHECK(call && thread && process.Suspend());
             ::Sleep(2500);
             CHECK(process.Resume());
+            if (held)
+            {
+                ::ResumeThread(held);
+                ::CloseHandle(held);
+            }
             WaitFor(600, [&] { return !LookAt(target.Info.dwProcessId).Loaded; });   // the other threads of the game run first
             ::ResumeThread(thread);
             ::WaitForSingleObject(thread, 2000);
@@ -454,7 +500,8 @@ namespace Manifold::Tests
             {
                 CheckCountedLoad(path, label);
                 CheckLoadsAtOnce(path, label);
-                CheckCallAfterAStop(path, label);
+                for (const bool atLoad : { false, true })
+                    CheckCallAfterAStop(path, label, atLoad);
                 CheckOtherCopy(path, label);
                 CheckLoadAtStart(path, label);
                 CheckLoadIntoHeld(path, label);
