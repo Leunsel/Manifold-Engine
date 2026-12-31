@@ -84,7 +84,7 @@ namespace Tutorial
             "A hit takes 1 health and counts the hit. To make a hit heal, the code must do something new, and new code rarely fits into the old place. So put a jump there. It leads to memory of your own, where your code runs, and then back. Manifold Engine writes such a script for you.",
             "Every hit must add 2 health, and it must still be counted.",
             "1. Find the health (4 Bytes) and the instruction that writes it, as in step 4. It is dec dword ptr [rcx+10].\n"
-            "2. In the disassembler, right-click this line and choose Create Script > Code injection.\n"
+            "2. In the disassembler, right-click this line and choose Create Script > Code injection. Keep the address it asks for.\n"
             "3. The script shows the old code below originalcode:. Replace dec dword ptr [rcx+10] with add dword ptr [rcx+10],2. Leave the next line, inc dword ptr [rcx+18], as it is: it counts the hits.\n"
             "4. Press Execute, then press Take a hit here." },
 
@@ -94,9 +94,9 @@ namespace Tutorial
             "Keep the charge at 5000 through all five moves.",
             "1. Find the address of the charge. Right-click it and choose Pointer Scan for This Address. Set Levels to 4 and press Scan.\n"
             "2. A path begins with Manifold-Tutorial.exe and has four offsets. Double-click it to put it into the address list.\n"
-            "3. If there are more paths: press Move here, find the charge again and use Rescan with its new address. Only the paths that are still right stay.\n"
+            "3. If there are more paths: press Move here, find the charge again, type its new address beside Keep paths that lead to the address and press Rescan.\n"
             "4. Change the value of the record to 5000, freeze it and press Start the test.\n\n"
-            "By hand: find the pointer to the block of the charge, as in step 5. It lies in the block before. Find Out What Accesses This Address shows how far behind the start of that block. Go on like this until an address begins with Manifold-Tutorial.exe. Then make a record with four offsets; the first pointer comes first." },
+            "By hand: find the pointer to the block of the charge, as in step 5. It lies in the block before. Find Out What Accesses This Address shows how far behind the start of that block. Go on like this until an address begins with Manifold-Tutorial.exe. Then add that address to the list and give it four offsets. The offset in the first block comes first." },
 
         { "Shared code",
             "Two are on your side, two on the other. One piece of code takes the health from all four. Switch it off, and nobody falls. Your code must look at who is hit.\n\n"
@@ -119,7 +119,7 @@ namespace Tutorial
             "  -  tell apart what one piece of code works on",
             "Where to go on:\n"
             "  -  The second tutorial, Manifold-Tutorial-Game.exe, is a small game. It needs the same techniques, but does not tell you which.\n"
-            "  -  Docs/FEATURES.md describes every window. Good next topics: Signatures, Script templates, Speedhack, Lua.",
+            "  -  Docs/FEATURES.md, beside the source code of Manifold Engine, describes every window. Good next topics: Signatures, Script templates, Speedhack, Lua.",
             nullptr },
     };
 }

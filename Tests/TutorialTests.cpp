@@ -28,6 +28,7 @@ namespace Manifold::Tests
     {
         constexpr int kStages = 16;
         constexpr int kSteps = 8;
+        constexpr int kHitButton = 230;  // where Take a hit is in the first step, in pixels at 100 %
 
         // Changed code or constants outside the learner's section stop the progress, and nothing is lost once they are back.
         void CheckLedger(const std::filesystem::path& program)
@@ -383,6 +384,7 @@ namespace Manifold::Tests
                 hit.push_back(entry.Accessed);
             std::sort(hit.begin(), hit.end());
             CHECK_MSG(hit.size() == 4 && hit.front() == ada, std::to_string(hit.size()) + " addresses");
+            CHECK_EQ(engine.Evaluate(engine.Describe(ada) + "-14").value_or(0), ada - 0x14); // as it is typed into Structure Dissect
             std::vector<int> telling;
             for (int offset = 0; hit.size() == 4 && offset < 0x1C; offset += 4)
             {
@@ -759,6 +761,19 @@ namespace Manifold::Tests
         // The shortcut each step invites to.
         void CheckShortcuts(const std::filesystem::path& program, const Finds& finds)
         {
+            {
+                Walk walk(program, finds, 3);
+                for (const float value : { 4999.5f, -5000.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() })
+                {
+                    walk.Set<float>(walk.At(finds.Energy), value);
+                    walk.Set<double>(walk.At(finds.Ammunition), 6000.0);
+                    CHECK_MSG(Before(walk, 3), walk->Say("state"));
+                    walk.Set<float>(walk.At(finds.Energy), 6000.0f);
+                    walk.Set<double>(walk.At(finds.Ammunition), value);
+                    CHECK_MSG(Before(walk, 3), walk->Say("state"));
+                }
+            }
+
             for (const int step : { 4, 6 })
             {
                 Walk walk(program, finds, step);
@@ -845,7 +860,7 @@ namespace Manifold::Tests
                 { "everybody has 9999", { 0xC7, 0x41, 0x14, 0x00, 0x3C, 0x1C, 0x46, 0xC3 } },
                 { "everybody has NaN", { 0xC7, 0x41, 0x14, 0x00, 0x00, 0xC0, 0x7F, 0xC3 } },
                 { "everybody is healed", { 0xF3, 0x0F, 0x58, 0x49, 0x14, 0xF3, 0x0F, 0x11, 0x49, 0x14, 0xC3 } },
-                { "everybody is on the other side", { 0xC7, 0x41, 0x18, 2, 0, 0, 0, 0xC3 } },
+                { "everybody is put on the other side", { 0xC7, 0x41, 0x18, 2, 0, 0, 0, 0xF3, 0x0F, 0x10, 0x41, 0x14, 0xF3, 0x0F, 0x5C, 0xC1, 0xF3, 0x0F, 0x11, 0x41, 0x14, 0xC3 } },
             };
             for (const auto& [name, code] : codes)
             {
@@ -1008,6 +1023,74 @@ namespace Manifold::Tests
             }
         }
 
+        // The program in its window: the buttons are where the picture shows them, and a scan finds the health and no copies of it that drawing leaves behind.
+        void CheckWindow(const std::filesystem::path& program, const Finds& finds, wchar_t* desktop)
+        {
+            STARTUPINFOW startup{ sizeof(startup) };
+            startup.lpDesktop = desktop;
+            PROCESS_INFORMATION info{};
+            std::wstring command = L"\"" + program.wstring() + L"\"";
+            CHECK(::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &info));
+            HWND window = nullptr;
+            for (int i = 0; i < 200 && !window; ++i)
+            {
+                ::Sleep(50);
+                for (HWND next = nullptr; (next = ::FindWindowExW(nullptr, next, L"ManifoldTutorial", nullptr)) != nullptr;)
+                {
+                    DWORD owner = 0;
+                    ::GetWindowThreadProcessId(next, &owner);
+                    if (owner == info.dwProcessId && ::IsWindowVisible(next))
+                        window = next;
+                }
+            }
+            CHECK_MSG(window != nullptr, "the tutorial shows no window");
+            {
+                Settings settings;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(info.dwProcessId)).Ok());
+                const auto module = engine.HasProcess() ? engine.Process()->MainModule() : std::nullopt;
+                const std::uint64_t health = module ? module->Base + finds.Health : 0;
+                const auto click = [&](int x, int y)
+                    {
+                        const int scale = static_cast<int>(::GetDpiForWindow(window));
+                        RECT client{};
+                        ::GetClientRect(window, &client);
+                        const LPARAM at = MAKELPARAM(x * scale / 96, y < 0 ? client.bottom + y * scale / 96 : y * scale / 96);
+                        ::PostMessageW(window, WM_MOUSEMOVE, 0, at);
+                        ::PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, at);
+                        ::PostMessageW(window, WM_LBUTTONUP, 0, at);
+                        ::Sleep(200);
+                    };
+                ::Sleep(300);
+                click(60, -20);
+                Scan::ScanOptions options;
+                std::int32_t last = engine.HasProcess() ? engine.Process()->ReadValue<std::int32_t>(health).value_or(0) : 0;
+                options.Value = std::to_string(last);
+                Scan(engine, options, true);
+                int hits = 0;
+                for (int i = 0; i < 6 && engine.HasProcess(); ++i)
+                {
+                    click(60, kHitButton);
+                    const std::int32_t now = engine.Process()->ReadValue<std::int32_t>(health).value_or(0);
+                    hits += now < last;
+                    last = now;
+                    options.Value = std::to_string(now);
+                    Scan(engine, options, false);
+                }
+                CHECK_MSG(hits == 6, std::to_string(hits) + " of 6 clicks on Take a hit took health");
+                std::string places;
+                for (const std::uint64_t address : Results(engine))
+                    places += " " + engine.Describe(address);
+                CHECK_MSG(engine.Scanner().Count() == 1, "the scan leaves" + places);
+            }
+            if (window)
+                ::PostMessageW(window, WM_CLOSE, 0, 0);
+            CHECK_MSG(::WaitForSingleObject(info.hProcess, 3000) == WAIT_OBJECT_0, "the tutorial does not close");
+            ::TerminateProcess(info.hProcess, 1);
+            ::CloseHandle(info.hThread);
+            ::CloseHandle(info.hProcess);
+        }
+
         int RunTutorialTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1032,6 +1115,19 @@ namespace Manifold::Tests
             timed("shortcuts", [&] { CheckShortcuts(program, finds); });
             timed("patches", [&] { CheckPatches(program, finds); });
             timed("odd values", [&] { CheckOddValues(program, finds); });
+            // On a desktop of its own, so that no window appears on the one somebody works on.
+            wchar_t name[] = L"Manifold tutorial tests";
+            const HDESK desktop = ::CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+            CHECK(desktop != nullptr);
+            timed("window", [&]
+                {
+                    std::thread([&]
+                        {
+                            CHECK(::SetThreadDesktop(desktop));
+                            CheckWindow(program, finds, name);
+                        }).join();
+                });
+            ::CloseDesktop(desktop);
             return Totals().Failures - before;
         }
     }
