@@ -2080,12 +2080,15 @@ namespace Manifold::UI
             (field.Type == Scan::ValueType::Binary && field.CustomType.empty() ? ":" + std::to_string(field.BitStart) : std::string());
         const bool selected = m_selected.count(fieldPath) > 0;
         bool clicked = false;
-        // The editor in a cell: as wide as the cell, with the keyboard in it.
+        // The editor in a cell: as wide as the cell and as high as its text, with the keyboard in it.
         const auto cellEditor = [this](const char* id)
             {
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 ImGui::SetKeyboardFocusHere();
-                return InputText(id, m_editText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+                const bool entered = InputText(id, m_editText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+                ImGui::PopStyleVar();
+                return entered;
             };
         if (m_editPath == fieldPath && m_editCell == EditCell::Offset)
         {
@@ -2261,7 +2264,9 @@ namespace Manifold::UI
             }
             if (editing)
             {
+                PushMono();
                 const bool entered = cellEditor("##value");
+                PopMono();
                 if (entered && ShowsBits(field))
                 {
                     m_workspace.Report(WriteBits(field, address, m_editText));

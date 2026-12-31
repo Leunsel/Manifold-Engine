@@ -3135,6 +3135,39 @@ namespace Manifold::Tests
             CHECK_MSG(ImGui::GetIO().WantTextInput, "after a double click on the value at no address, Enter no longer edits Value 1");
         }
 
+        // The editor of a value, a name or an offset is no higher than the row it is in: the rows below stay where they are.
+        void DissectEditorKeepsTheRow()
+        {
+            static std::int32_t value = 5;
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.LoadTable(WritePlayer("editor-row.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"team\"/>"), false).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&value), "Player");
+            frames.Frames(workspace, 5);
+            const ImGuiWindow* rows = ImGui::FindWindowByName(InnerWindow("Structure Dissect").c_str());
+            CHECK(rows != nullptr);
+            if (!rows)
+                return;
+            const float before = rows->ContentSize.y;
+            for (const auto& [what, key, shift] : { std::tuple{ "value", ImGuiKey_Enter, false }, std::tuple{ "name", ImGuiKey_F2, false }, std::tuple{ "offset", ImGuiKey_Enter, true } })
+            {
+                frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+                ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, shift);
+                frames.Key(workspace, key, "Structure Dissect");
+                ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+                frames.Frames(workspace, 3);
+                CHECK_MSG(ImGui::GetIO().WantTextInput, std::string("no editor opened for the ") + what);
+                CHECK_MSG(rows->ContentSize.y == before, std::string("the editor of the ") + what + " makes its row " + std::to_string(rows->ContentSize.y - before) + " px higher");
+                frames.Key(workspace, ImGuiKey_Enter);
+                frames.Frames(workspace, 2);
+                CHECK_MSG(!ImGui::GetIO().WantTextInput, std::string("Enter left the editor of the ") + what + " open");
+            }
+        }
+
         // What the Assemble box starts with after a double click on a line in the middle of the listing.
         std::string DoubleClickedLine(UiFrames& frames, Workspace& workspace, const ImGuiWindow& area)
         {
@@ -6403,6 +6436,7 @@ namespace Manifold::Tests
             DissectMarksDifferences();
             DissectAddressesStayInTheWindow();
             DissectEditsTheClickedValue();
+            DissectEditorKeepsTheRow();
             AssembleBoxMeansTheSame();
             AssembleBoxOnABreakpoint(target);
             HexViewEditsTheMarkedCell();
