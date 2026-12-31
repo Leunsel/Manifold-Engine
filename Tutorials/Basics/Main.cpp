@@ -119,9 +119,13 @@ namespace Tutorial
                 fighter.Team = i / 2 + 1;
                 sides[i / 2][i % 2] = &fighter;
             }
+            // ∑ One blow in ten is yours, counted and not left to chance: whoever makes all numbers the same, or lets one blow be enough, still loses.
+            int yours = 0;
             for (int blow = 0; blow < kMostBlows; ++blow)
             {
-                Fighter* const* hit = sides[Random(1, 10) == 1];
+                if (blow % 10 == 0)
+                    yours = Random(0, 9);
+                Fighter* const* hit = sides[blow % 10 == yours];
                 Damage(Stands(hit[0]) && (!Stands(hit[1]) || Random(0, 1) == 0) ? hit[0] : hit[1], static_cast<float>(Random(10, 20)));
                 if (!Stands(sides[0][0]) || !Stands(sides[0][1]))
                     return FriendFell;

@@ -17,10 +17,13 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <thread>
 
 namespace Manifold::Tests
 {
+    using namespace std::string_view_literals;
+
     namespace
     {
         constexpr int kStages = 16;
@@ -563,6 +566,42 @@ namespace Manifold::Tests
             return bytes;
         }
 
+        // Ends a program that does not answer for two seconds.
+        class Guard final
+        {
+        public:
+            Guard()
+                : m_thread([this]
+                      {
+                          for (; !m_stop; ::Sleep(20))
+                          {
+                              const HANDLE process = m_process;
+                              if (process && ::GetTickCount64() - m_since > 2000 && m_process.exchange(nullptr))
+                                  ::TerminateProcess(process, 1);
+                          }
+                      })
+            {
+            }
+
+            ~Guard()
+            {
+                m_stop = true;
+                m_thread.join();
+            }
+
+            void Watch(HANDLE process)
+            {
+                m_since = ::GetTickCount64();
+                m_process = process;
+            }
+
+        private:
+            std::atomic<HANDLE> m_process{ nullptr };
+            std::atomic<ULONGLONG> m_since{ 0 };
+            std::atomic<bool> m_stop{ false };
+            std::thread m_thread;
+        };
+
         // Every record that is different after a step was solved gets its later value in a tutorial that still stands before the step, one after the
         // other and all together, and the state object gets small numbers. The place must not go forward and Next must be refused.
         void CheckFlips(const std::filesystem::path& program, const Finds& finds, int step)
@@ -608,10 +647,12 @@ namespace Manifold::Tests
             flips.push_back({ object });
 
             Walk walk(program, finds, step);
-            int ended = 0;
+            Guard guard;
+            std::string ended;
             std::string forward;
             const auto attempt = [&](const std::vector<Flip>& flip, bool testing)
                 {
+                    guard.Watch(walk->Handle());
                     if (testing)
                         walk->Say("test");
                     std::vector<std::vector<std::uint8_t>> now;
@@ -627,14 +668,17 @@ namespace Manifold::Tests
                     for (std::size_t i = 0; i < flip.size(); ++i)
                         walk->Write(walk.At(flip[i].Offset), now[i].data(), now[i].size());
                     const std::string back = walk->Say("place");
+                    guard.Watch(nullptr);
                     if (back == "(ended)")
                     {
-                        ++ended;
+                        ended += " " + Hex(flip.front().Offset);
                         walk.Restart(step);
                         return;
                     }
                     const std::string running = testing ? std::to_string(step * kStages + 1) : Start(step);
-                    const bool stays = (place == Start(step) || place == running || place == "changed") && next == "refused" && (back == Start(step) || back == running);
+                    const bool stays = (place == Start(step) || place == running || place == "changed") && next == "refused" && (back == Start(step) || back == running || back == "changed");
+                    if (back == "changed")  // the program wrote a new seal meanwhile, and the old bytes came back over it
+                        walk.Restart(step);
                     if (!stays)
                     {
                         forward += " " + Hex(flip.front().Offset) + (flip.size() > 1 ? "..." : "") + " (" + std::to_string(flip.front().Bytes.size()) + " bytes): " + place + ", " + next + ", " + back + ";";
@@ -646,9 +690,322 @@ namespace Manifold::Tests
             for (std::size_t i = pointers ? 0 : flips.size(); i < flips.size(); ++i)
                 attempt(flips[i], true);
             CHECK_MSG(forward.empty(), "step " + std::to_string(step) + " went on after writing" + forward);
-            std::printf("  step %d: %zu changed cells and %zu small numbers written, the program ended %d times\n", step, changes, flips.size() - changes - 1, ended);
+            std::printf("  step %d: %zu changed cells and %zu small numbers written%s%s\n", step, changes, flips.size() - changes - 1, ended.empty() ? "" : ", the program ended at", ended.c_str());
             walk.Solve(step);
             CHECK_EQ(walk->Say("next"), std::string("ok"));
+        }
+
+        // The place did not go forward: before the step, or in the test of a pointer step that is lost.
+        bool Before(Walk& walk, int step)
+        {
+            const std::string place = walk->Say("place");
+            return place == Start(step) && walk->Say("next") == "refused";
+        }
+
+        // Only the buttons, without the engine: no step can be passed.
+        void CheckFairPlay(const std::filesystem::path& program, const Finds& finds)
+        {
+            Walk walk(program, finds, 1);
+            for (int step = 1; step <= kSteps; ++step)
+            {
+                bool passed = false;
+                for (int i = 0; i < 60; ++i)
+                {
+                    for (const char* line : { "hit", "shoot", "change", "move", "hit 1", "hit 2", "hit 3", "hit 4", "tick 20" })
+                        walk->Say(line);
+                    if (step == 8 && i % 3 == 0)
+                        walk->Say("fight");
+                    passed = passed || !Before(walk, step);
+                }
+                for (int i = 0; i < 5; ++i)
+                {
+                    walk->Say("test");
+                    for (int move = 0; move < 6; ++move)
+                        walk->Say("tick 1000");
+                    passed = passed || !Before(walk, step);
+                }
+                CHECK_MSG(!passed, "step " + std::to_string(step) + " was passed with the buttons alone: " + walk->Say("state"));
+                walk.Solve(step);
+                CHECK_EQ(walk->Say("next"), std::string("ok"));
+            }
+        }
+
+        // Holds a number from outside and from inside the program, without a pause, while the action runs: faster than any freeze.
+        void Hold(Walk& walk, std::uint64_t address, std::int32_t number, const std::function<void()>& action)
+        {
+            std::vector<std::uint8_t> loop = { 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xC7, 0x00, 0, 0, 0, 0, 0xEB, 0xF8 }; // mov rax,address / mov dword ptr [rax],number / jmp to the write
+            std::memcpy(loop.data() + 2, &address, sizeof(address));
+            std::memcpy(loop.data() + 12, &number, sizeof(number));
+            void* page = ::VirtualAllocEx(walk->Handle(), nullptr, loop.size(), MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+            CHECK(page && ::WriteProcessMemory(walk->Handle(), page, loop.data(), loop.size(), nullptr));
+            const HANDLE inside = ::CreateRemoteThread(walk->Handle(), nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(page), nullptr, 0, nullptr);
+            CHECK(inside != nullptr);
+            std::atomic<bool> stop{ false };
+            std::thread outside([&]
+                {
+                    while (!stop)
+                        ::WriteProcessMemory(walk->Handle(), reinterpret_cast<void*>(address), &number, sizeof(number), nullptr);
+                });
+            action();
+            stop = true;
+            outside.join();
+            if (inside)
+            {
+                ::TerminateThread(inside, 0);
+                ::CloseHandle(inside);
+            }
+        }
+
+        // The shortcut each step invites to.
+        void CheckShortcuts(const std::filesystem::path& program, const Finds& finds)
+        {
+            for (const int step : { 4, 6 })
+            {
+                Walk walk(program, finds, step);
+                const std::uint64_t number = walk.At(step == 4 ? finds.Number : finds.Runner);
+                bool passed = false;
+                Hold(walk, number, 4321, [&]
+                    {
+                        for (int i = 0; i < 150; ++i)
+                        {
+                            walk->Say(step == 4 ? "change" : "hit");
+                            passed = passed || !Before(walk, step);
+                        }
+                    });
+                CHECK_MSG(!passed, "step " + std::to_string(step) + " was passed with a frozen number");
+                if (step == 6)
+                {
+                    for (int i = 0; i < 100; ++i)
+                    {
+                        const std::int32_t health = walk.Get<std::int32_t>(number);
+                        walk->Say("hit");
+                        walk.Set<std::int32_t>(number, health + 2);
+                        passed = passed || !Before(walk, step);
+                    }
+                    CHECK_MSG(!passed, "step 6 was passed by writing the health after every hit");
+                    walk.With(walk.At(finds.TakeHit), { 0x83, 0x41, 0x10, 0x02, 0x90, 0x90 }, "hit");
+                    const std::string state = walk->Say("state");
+                    CHECK_MSG(state.find("not counted") != std::string::npos, state);
+                    CHECK_MSG(Before(walk, step), "step 6 was passed although the hits are not counted");
+                }
+                walk.Solve(step);
+                CHECK_EQ(walk->Say("next"), std::string("ok"));
+            }
+
+            for (const int step : { 5, 7 })
+            {
+                Walk walk(program, finds, step);
+                const std::uint64_t pointer = walk.At(step == 5 ? finds.Purse : finds.Fleet);
+                const std::size_t record = step == 5 ? 16 : 40; // the pointer and what the program notes about it
+                std::vector<std::uint64_t> places;
+                std::vector<std::uint8_t> kept(record);
+                // What is written again and again while the test runs: the address of the first block, the address of every block that was seen before the
+                // last move, the first pointer and the first block, and these with the notes of the program.
+                for (int kind = 0; kind < 4; ++kind)
+                {
+                    places = { walk.Held(step) };
+                    CHECK(walk->Read(pointer, kept.data(), kept.size()));
+                    CHECK_EQ(walk->Say("test"), std::string("ok"));
+                    walk.Set<std::int32_t>(walk.Held(step), 5000);
+                    if (kind == 3)
+                    {
+                        places = { walk.Held(step) };
+                        CHECK(walk->Read(pointer, kept.data(), kept.size()));
+                    }
+                    std::string reached;
+                    for (int tick = 0; tick < 60; ++tick)
+                    {
+                        for (const std::uint64_t place : places)
+                            walk.Set<std::int32_t>(place, 5000);
+                        if (kind >= 2)
+                            CHECK(walk->Write(pointer, kept.data(), kind == 2 ? 8 : kept.size()));
+                        walk->Say("tick 100");
+                        if (kind == 1 && tick % 10 == 9)
+                            places.push_back(walk.Held(step) & ~0xFFFull);
+                        reached = std::max(reached, walk->Say("place"));
+                    }
+                    CHECK_MSG(reached <= std::to_string(step * kStages + 2), "step " + std::to_string(step) + " got to " + reached + " without the pointer, way " + std::to_string(kind));
+                    CHECK_MSG(Before(walk, step), walk->Say("state"));
+                    CHECK_EQ(walk->Say("move"), std::string("ok"));
+                }
+                // The number is not on the screen while the test runs, so it can not be searched for with the program paused.
+                CHECK_EQ(walk->Say("test"), std::string("ok"));
+                const std::string shown = walk->Say("state");
+                CHECK_MSG(shown.find(std::to_string(walk.Get<std::int32_t>(walk.Held(step)))) == std::string::npos, shown);
+                CHECK_EQ(walk->Say("move"), std::string("refused"));
+                walk.Solve(step);
+                CHECK_EQ(walk->Say("next"), std::string("ok"));
+            }
+
+            Walk walk(program, finds, 8);
+            const std::uint64_t damage = walk.At(finds.Damage);
+            const std::vector<std::pair<const char*, std::vector<std::uint8_t>>> codes = {
+                { "no damage for anybody", { 0xC3 } },
+                { "everybody falls at once", { 0xC7, 0x41, 0x14, 0, 0, 0, 0, 0xC3 } },
+                { "everybody has 9999", { 0xC7, 0x41, 0x14, 0x00, 0x3C, 0x1C, 0x46, 0xC3 } },
+                { "everybody has NaN", { 0xC7, 0x41, 0x14, 0x00, 0x00, 0xC0, 0x7F, 0xC3 } },
+                { "everybody is healed", { 0xF3, 0x0F, 0x58, 0x49, 0x14, 0xF3, 0x0F, 0x11, 0x49, 0x14, 0xC3 } },
+                { "everybody is on the other side", { 0xC7, 0x41, 0x18, 2, 0, 0, 0, 0xC3 } },
+            };
+            for (const auto& [name, code] : codes)
+            {
+                bool passed = false;
+                for (int i = 0; i < 20; ++i)
+                {
+                    walk.With(damage, code, "fight");
+                    passed = passed || !Before(walk, 8);
+                }
+                CHECK_MSG(!passed, std::string("step 8 was passed with: ") + name);
+            }
+            for (int i = 0; i < 4; ++i)
+                walk.Set<float>(walk.At(finds.Fighters) + 0x1C * static_cast<std::uint64_t>(i) + 0x14, i < 2 ? 1e9f : 0.5f);
+            CHECK_EQ(walk->Say("fight"), std::string("ok"));
+            CHECK_MSG(Before(walk, 8), "step 8 was passed with the healths of the four on the screen");
+            // The random numbers of Windows switched off inside the tutorial: every number is the lowest one.
+            const auto random = reinterpret_cast<std::uint64_t>(::GetProcAddress(::LoadLibraryW(L"cryptbase.dll"), "SystemFunction036"));
+            const std::vector<std::uint8_t> zeros = { 0x49, 0x89, 0xF8, 0x48, 0x89, 0xCF, 0x89, 0xD1, 0x31, 0xC0, 0xF3, 0xAA, 0x4C, 0x89, 0xC7, 0xB0, 0x01, 0xC3 };
+            for (int i = 0; i < 5; ++i)
+                walk.With(random, zeros, "fight");
+            CHECK_MSG(Before(walk, 8), "step 8 was passed without random numbers");
+            walk.Solve(8);
+            CHECK_EQ(walk->Say("next"), std::string("ok"));
+        }
+
+        // The conditional jumps of the functions that hold the checks, each turned around for one action and put back.
+        void CheckPatches(const std::filesystem::path& program, const Finds& finds)
+        {
+            for (int step = 1; step <= kSteps; ++step)
+            {
+                Walk walk(program, finds, step);
+                Settings settings;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(walk->Id())).Ok());
+                const TutorialProcess::Section text = walk->FindSection(".text").value_or(TutorialProcess::Section{});
+                std::string code(text.Size, '\0');
+                CHECK(walk->Read(text.Base, code.data(), code.size()));
+                // The checks hold 1000 or 5000 as a number in an instruction, or call the learner's code.
+                const std::uint64_t task = walk->FindSection(".task").value_or(TutorialProcess::Section{}).Base;
+                std::set<std::uint64_t> functions;
+                std::vector<std::uint64_t> jumps;
+                for (std::size_t at = 0; at + 5 <= code.size(); ++at)
+                {
+                    std::int32_t number = 0;
+                    std::memcpy(&number, code.data() + at + 1, sizeof(number));
+                    const bool calls = code[at] == '\xE8' && text.Base + at + 5 + static_cast<std::uint64_t>(static_cast<std::int64_t>(number)) - task < 0x100;
+                    if (!calls && number != 1000 && number != 5000)
+                        continue;
+                    const auto span = engine.FunctionAround(text.Base + at);
+                    if (!span || functions.contains(span->Start))
+                        continue;
+                    bool checks = false;
+                    std::vector<std::uint64_t> found;
+                    for (std::uint64_t place = span->Start; place < span->End;)
+                    {
+                        const Disasm::Instruction instruction = engine.Disassembler().Read(*engine.Process(), place, nullptr);
+                        if (instruction.Kind == Disasm::Flow::ConditionalJump)
+                            found.push_back(place + (instruction.Bytes[0] == 0x0F ? 1 : 0));
+                        checks = checks || (instruction.Target && *instruction.Target - task < 0x100) || (instruction.Mnemonic == "cmp" && (instruction.Text().ends_with(",3E8") || instruction.Text().ends_with(",1388")));
+                        place = instruction.Next();
+                    }
+                    if (!checks)
+                        continue;
+                    functions.insert(span->Start);
+                    jumps.insert(jumps.end(), found.begin(), found.end());
+                }
+                std::vector<std::string> actions = { "next" };
+                if (step == 4)
+                    actions = { "change", "next" };
+                else if (step == 6)
+                    actions = { "hit", "next" };
+                else if (step == 8)
+                    actions = { "fight", "next" };
+                else if (step == 5 || step == 7)
+                    actions = { "test", "tick 1000", "next" };
+                std::string through;
+                int ended = 0;
+                Guard guard;
+                for (const std::uint64_t jump : jumps)
+                {
+                    guard.Watch(walk->Handle());
+                    const std::uint8_t before = walk.Get<std::uint8_t>(jump);
+                    walk.Set<std::uint8_t>(jump, before ^ 1);
+                    for (const std::string& action : actions)
+                        walk->Say(action);
+                    walk->Write(jump, &before, 1);
+                    const std::string place = walk->Say("place");
+                    guard.Watch(nullptr);
+                    if (place == "(ended)")
+                    {
+                        ++ended;
+                        walk.Restart(step);
+                    }
+                    else if (!Before(walk, step))
+                    {
+                        through += " " + Hex(jump - walk.At(0)) + " (" + place + ")";
+                        walk.Restart(step);
+                    }
+                }
+                CHECK_MSG(functions.size() >= 6 && jumps.size() >= 100, std::to_string(functions.size()) + " functions, " + std::to_string(jumps.size()) + " jumps");
+                CHECK_MSG(through.empty(), "step " + std::to_string(step) + " went on with a jump turned around at" + through);
+                std::printf("  step %d: %zu jumps in %zu functions turned around, the program ended %d times\n", step, jumps.size(), functions.size(), ended);
+                walk.Solve(step);
+                CHECK_EQ(walk->Say("next"), std::string("ok"));
+            }
+        }
+
+        // Whatever is in the numbers and pointers a learner can reach, the program goes on answering and the step can still be done.
+        void CheckOddValues(const std::filesystem::path& program, const Finds& finds)
+        {
+            const std::vector<std::uint8_t> patterns[] = { Number(0), Number(-1), Number(std::numeric_limits<std::int32_t>::min()), Number(std::numeric_limits<std::int32_t>::max()), Number(0x7FC00000), Number(0x7F800000),
+                Number(static_cast<std::int32_t>(0xFF800000)), Number(0x7F7FFFFF), Number(1) };
+            const std::vector<std::vector<std::uint64_t>> reached = { {}, { finds.Health }, { finds.Hidden }, { finds.Energy, finds.Ammunition, finds.Ammunition + 4 }, { finds.Number, finds.Number + 8 },
+                { finds.Purse, finds.Purse + 4 }, { finds.Runner, finds.Runner + 8 }, { finds.Fleet, finds.Fleet + 4 },
+                { finds.Fighters + 0x14, finds.Fighters + 0x18, finds.Fighters + 0x30, finds.Fighters + 0x4C, finds.Fighters + 0x68 } };
+            for (int step = 1; step <= kSteps; ++step)
+            {
+                Walk walk(program, finds, step);
+                std::vector<std::uint64_t> addresses;
+                for (const std::uint64_t offset : reached[static_cast<std::size_t>(step)])
+                    addresses.push_back(walk.At(offset));
+                const bool pointers = step == 5 || step == 7;
+                std::uint64_t old = 0;
+                for (const std::vector<std::uint8_t>& pattern : patterns)
+                {
+                    if (pointers)
+                    {
+                        // every pointer on the way and the number behind them; the old block goes on being written to
+                        old = walk.Held(step);
+                        addresses = { walk.At(step == 5 ? finds.Purse : finds.Fleet), walk.Held(step) };
+                        if (step == 7)
+                        {
+                            std::uint64_t block = walk.Get<std::uint64_t>(walk.At(finds.Fleet));
+                            for (const std::uint64_t offset : { 0x8, 0x30, 0x10 })
+                            {
+                                addresses.push_back(block + offset);
+                                block = walk.Get<std::uint64_t>(block + offset);
+                            }
+                        }
+                    }
+                    for (const std::uint64_t address : addresses)
+                    {
+                        for (const char* line : { "state", "hit", "shoot", "change", "hit 1", "hit 2", "hit 3", "hit 4", "fight", "test", "tick 100000", "tick -5", "tick 1000", "state", "move" })
+                        {
+                            CHECK(walk->Write(address, pattern.data(), pattern.size()));
+                            if (old)
+                                walk.Set<std::int32_t>(old, 5000);
+                            CHECK(walk->Say(line) != "(ended)");
+                        }
+                        for (const char* line : { "", "hit 5", "hit  ", "next next", "tick nan", "tick 1e308", "tick -1e308" })
+                            CHECK(walk->Say(line) != "(ended)");
+                        CHECK_MSG(walk->Running(), "step " + std::to_string(step) + " ended with an odd value");
+                        CHECK_EQ(walk->Say("place"), Start(step));
+                        if (pointers)
+                            walk->Say("move");
+                    }
+                }
+                walk.Solve(step);
+                CHECK_EQ(walk->Say("next"), std::string("ok"));
+            }
         }
 
         int RunTutorialTests(const std::filesystem::path& target)
@@ -660,8 +1017,21 @@ namespace Manifold::Tests
             const Finds finds = SolveWithEngine(program);
             if (Totals().Failures != before)
                 return Totals().Failures - before;
-            for (int step = 1; step <= kSteps; ++step)
-                CheckFlips(program, finds, step);
+            const auto timed = [](const char* name, const std::function<void()>& check)
+                {
+                    const auto start = std::chrono::steady_clock::now();
+                    check();
+                    std::printf("  %s: %.1f s\n", name, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+                };
+            timed("records", [&]
+                {
+                    for (int step = 1; step <= kSteps; ++step)
+                        CheckFlips(program, finds, step);
+                });
+            timed("fair play", [&] { CheckFairPlay(program, finds); });
+            timed("shortcuts", [&] { CheckShortcuts(program, finds); });
+            timed("patches", [&] { CheckPatches(program, finds); });
+            timed("odd values", [&] { CheckOddValues(program, finds); });
             return Totals().Failures - before;
         }
     }
