@@ -2902,6 +2902,69 @@ namespace Manifold::Tests
             engine.NewTable();
         }
 
+        // The addresses to compare share one line and get narrower with each other: five take no more height than one, and however
+        // many there are, none of them, nor the button that adds one, leaves the window.
+        void DissectAddressesStayInTheWindow()
+        {
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            CHECK(engine.LoadTable(WritePlayer("addresses.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"team\"/>"), false).Ok());
+            workspace.OpenStructure(0x10000, "Player");
+            frames.Frames(workspace, 5);
+            ImGuiWindow* dissect = nullptr;
+            for (ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+            {
+                if (candidate->WasActive && !candidate->ParentWindow && std::string(candidate->Name).find("Structure Dissect") != std::string::npos)
+                    dissect = candidate;
+            }
+            CHECK(dissect != nullptr);
+            if (!dissect)
+                return;
+            // Where the fields begin below the addresses.
+            const auto top = [&] {
+                const ImGuiTable* table = ImGui::TableFindByID(ImHashStr("##fields", 0, dissect->ID));
+                return table ? table->OuterRect.Min.y - dissect->Pos.y : 0.0f;
+            };
+            const float one = top();
+            CHECK(one > 0.0f);
+            int count = 1;
+            for (const int wanted : { 5, 9 })
+            {
+                for (; count < wanted; ++count)
+                    frames.Press(workspace, InnerWindow("Structure Dissect"), ImGuiKey_A, ImGuiMod_Ctrl);
+                CHECK_EQ(ImGui::TableFindByID(ImHashStr("##fields", 0, dissect->ID))->ColumnsCount, 4 + count);
+                for (const char* text : { "10000", "no address" })   // what is no address has a warning sign beside it
+                {
+                    for (int column = 0; column < count; ++column)
+                    {
+                        frames.Frame([&] {
+                            ImGui::FocusWindow(dissect);
+                            ImGui::ActivateItemByID(ImHashStr("##address", 0, ImHashData(&column, sizeof(column), dissect->ID)));
+                            workspace.Draw();
+                        });
+                        frames.Frames(workspace, 2);
+                        TypeOver(frames, workspace, text);
+                    }
+                    float over = 0.0f;
+                    float lower = 0.0f;
+                    for (float width = 680.0f; width <= 1000.0f; width += 4.0f)
+                    {
+                        ImGui::SetWindowSize(dissect, ImVec2(width, 640.0f));
+                        frames.Frames(workspace, 3);
+                        CHECK_EQ(dissect->Size.x, width);
+                        over = std::max(over, dissect->ContentSize.x - dissect->ContentRegionRect.GetWidth());
+                        lower = std::max(lower, top() - one);
+                    }
+                    const std::string what = std::to_string(count) + " addresses \"" + text + "\"";
+                    CHECK_MSG(over <= 1.0f, what + " reach " + std::to_string(over) + " px out of the window");
+                    CHECK_MSG(count > 5 || lower == 0.0f, what + " take " + std::to_string(lower) + " px more height than one");
+                }
+            }
+        }
+
         // What the Assemble box starts with after a double click on a line in the middle of the listing.
         std::string DoubleClickedLine(UiFrames& frames, Workspace& workspace, const ImGuiWindow& area)
         {
@@ -6168,6 +6231,7 @@ namespace Manifold::Tests
             DissectOpensAPointerToItsOwnStructure();
             DissectRenameAfterDrop();
             DissectMarksDifferences();
+            DissectAddressesStayInTheWindow();
             AssembleBoxMeansTheSame();
             AssembleBoxOnABreakpoint(target);
             HexViewEditsTheMarkedCell();

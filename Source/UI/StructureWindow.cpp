@@ -1442,10 +1442,18 @@ namespace Manifold::UI
 
     void StructureWindow::Toolbar()
     {
+        // ∑ The addresses share one line, so that comparing five objects takes no more height than looking at one. A field
+        //   keeps the room of a 12-digit address; another line starts only where even that does not fit.
+        const float button = ImGui::GetFrameHeight();
+        const float beside = (m_columns.size() > 1 ? Px(2.0f) + button : 0.0f) + ImGui::GetStyle().ItemSpacing.x;
+        const float space = ImGui::GetContentRegionAvail().x - button;
+        const float slot = std::clamp(std::floor(space / static_cast<float>(m_columns.size())), Px(90.0f) + beside, Px(200.0f) + beside);
+        const std::size_t perLine = static_cast<std::size_t>(std::max(1.0f, space / slot));
         for (std::size_t i = 0; i < m_columns.size(); ++i)
         {
             ImGui::PushID(static_cast<int>(i));
-            AddressInput("##address", m_engine, m_columns[i].Address, Px(200.0f), "address of the structure");
+            const float warning = m_columns[i].Address.Error.empty() ? 0.0f : button;
+            AddressInput("##address", m_engine, m_columns[i].Address, slot - beside - warning, "address of the structure");
             if (m_columns.size() > 1)
             {
                 ImGui::SameLine(0.0f, Px(2.0f));
@@ -1456,7 +1464,8 @@ namespace Manifold::UI
                     break;
                 }
             }
-            ImGui::SameLine();
+            if ((i + 1) % perLine != 0 || i + 1 == m_columns.size())
+                ImGui::SameLine();
             ImGui::PopID();
         }
         if (IconButton(ICON_FA_PLUS "##addcolumn", WithKeys("Add an Address to Compare", Command::AddStructureColumn).c_str()))
