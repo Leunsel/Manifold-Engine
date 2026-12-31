@@ -6,6 +6,8 @@
 #include <cstring>
 #include <random>
 
+extern "C" const IMAGE_DOS_HEADER __ImageBase;
+
 namespace Tutorial
 {
     namespace
@@ -19,7 +21,8 @@ namespace Tutorial
         // The sections nobody writes to in a normal run, without the learner's code.
         std::uint64_t Measure()
         {
-            const auto* base = reinterpret_cast<const std::byte*>(::GetModuleHandleW(nullptr));
+            // ∑ Not asked of Windows: the answer would come through the import table, which is not measured.
+            const auto* base = reinterpret_cast<const std::byte*>(&__ImageBase);
             const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
             // ∑ Overlays and recorders put their hooks into the import table, which lies among the constants.
             const IMAGE_DATA_DIRECTORY& imports = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IAT];

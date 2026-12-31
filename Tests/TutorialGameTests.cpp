@@ -737,21 +737,18 @@ namespace Manifold::Tests
             std::printf("  level %d: %d values of an honest win and %d small numbers\n", level, static_cast<int>(changed), static_cast<int>(cells.size() - changed));
         }
 
-        // A jump of the rules that does not jump any more wins nothing, neither at once nor after it is put back.
-        void PatchesDoNotWin(const std::filesystem::path& program, int level)
+        // Where the rules decide about the next place: address and length of the conditional jump.
+        std::vector<std::pair<std::uint64_t, std::size_t>> DecidingJumps(Player& hero, int level)
         {
-            Player hero(program);
-            hero.GoTo(level);
-            const std::string start = PlaceOf(hero);
             const auto text = hero.Game.FindSection(".text");
             const unsigned char takes[] = { 0x29, 0x51, 0x10 };
             const std::uint64_t damage = hero.Game.Find(".task", takes, sizeof(takes));
+            std::vector<std::pair<std::uint64_t, std::size_t>> jumps;
             CHECK(text && damage);
             if (!text || !damage)
-                return;
+                return jumps;
             std::vector<std::uint8_t> code(text->Size);
             CHECK(hero.Game.Read(text->Base, code.data(), code.size()));
-            std::vector<std::pair<std::uint64_t, std::size_t>> jumps;
             // The bytes of a conditional jump, near or short.
             const auto jumpAt = [&](std::size_t at, std::uint8_t condition) -> std::size_t { return code[at] == 0x0F && code[at + 1] == 0x80 + condition ? 6 : code[at] == 0x70 + condition ? 2 : 0; };
             const auto called = [&](std::size_t at) {
@@ -773,6 +770,16 @@ namespace Manifold::Tests
                 if ((level < 3 ? down : lit) && length != 0)
                     jumps.emplace_back(text->Base + at, length);
             }
+            return jumps;
+        }
+
+        // A jump of the rules that does not jump any more wins nothing, neither at once nor after it is put back.
+        void PatchesDoNotWin(const std::filesystem::path& program, int level)
+        {
+            Player hero(program);
+            hero.GoTo(level);
+            const std::string start = PlaceOf(hero);
+            const auto jumps = DecidingJumps(hero, level);
             CHECK_MSG(jumps.size() == 1, std::to_string(jumps.size()) + " jumps look like the one of level " + std::to_string(level));
             for (const auto& [jump, length] : jumps)
             {
@@ -1210,6 +1217,41 @@ namespace Manifold::Tests
             }
         }
 
+        // One import that answers with a copy of the whole program does not hide a changed check from the ledger.
+        void CopyOfTheProgramDoesNotHelp(const std::filesystem::path& program)
+        {
+            Player hero(program);
+            hero.GoTo(1);
+            HMODULE module = nullptr;
+            DWORD needed = 0;
+            CHECK(::EnumProcessModules(hero.Game.Handle(), &module, sizeof(module), &needed));
+            const auto image = reinterpret_cast<std::uint64_t>(module);
+            const TutorialProcess::Section last = hero.Game.Sections().back();
+            std::vector<std::uint8_t> whole(last.Base + last.Size - image);
+            for (std::size_t at = 0; at < whole.size(); at += 0x1000)
+                hero.Game.Read(image + at, &whole[at], std::min<std::size_t>(0x1000, whole.size() - at));
+            const auto cave = reinterpret_cast<std::uint64_t>(::VirtualAllocEx(hero.Game.Handle(), nullptr, whole.size() + 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+            const std::uint64_t copy = cave + 0x1000;
+            std::uint8_t answers[11] = { 0x48, 0xB8 };
+            std::memcpy(answers + 2, &copy, 8);
+            answers[10] = 0xC3;
+            CHECK(cave && hero.Game.Write(copy, whole.data(), whole.size()) && hero.Game.Write(cave, answers, sizeof(answers)));
+            const auto real = reinterpret_cast<std::uint64_t>(::GetProcAddress(::GetModuleHandleW(L"kernel32.dll"), "GetModuleHandleW"));
+            for (std::size_t at = 0; at + 8 <= whole.size(); at += 8)
+            {
+                if (std::memcmp(&whole[at], &real, 8) == 0)
+                    hero.Game.Write(image + at, &cave, 8);
+            }
+            CHECK_EQ(hero.Place(), kPlay1);
+            const auto jumps = DecidingJumps(hero, 1);
+            CHECK_EQ(jumps.size(), std::size_t{ 1 });
+            for (const auto& [jump, length] : jumps)
+                CHECK(hero.Game.Write(jump, std::vector<std::uint8_t>(length, 0x90).data(), length));
+            hero.Game.Say("shoot");
+            hero.Tick(1500);
+            CHECK_MSG(PlaceOf(hero) == "changed", "a changed check and a copy of the program: place " + std::to_string(hero.Place()));
+        }
+
         int RunGameTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1235,6 +1277,7 @@ namespace Manifold::Tests
             timed("frozen pause", [&] { FrozenPauseDoesNotWin(program); });
             timed("defeat", [&] { DefeatBringsBothBack(program); });
             timed("strange player", [&] { StrangePlayerStartsAgain(program); });
+            timed("copy", [&] { CopyOfTheProgramDoesNotHelp(program); });
             timed("registers", [&] { RegistersDoNotWin(program); });
             timed("damage", [&] { DamageGoesOneStep(program); });
             timed("old addresses", [&] { OldAddressesStayFrozen(program); });
