@@ -541,6 +541,24 @@ namespace Manifold::UI
         return Status::Success();
     }
 
+    void StructureWindow::WritePointer(std::uint64_t address, const std::vector<std::uint8_t>& bytes)
+    {
+        std::uint64_t target = 0;
+        std::memcpy(&target, bytes.data(), std::min(bytes.size(), sizeof(target)));
+        std::uint8_t probe = 0;
+        if (m_engine.Process()->ReadExact(target, &probe, sizeof(probe)))
+        {
+            m_workspace.WriteMemory({ { address, bytes } });
+            return;
+        }
+        m_workspace.Confirm("Write Pointer", "There is no memory that can be read at " + Hex(target) + ". The game may crash when it uses this pointer.\n\nWrite it anyway?",
+            [&workspace = m_workspace, address, bytes, generation = m_engine.ProcessGeneration()]()
+            {
+                if (workspace.Core().HasProcess() && workspace.Core().ProcessGeneration() == generation)
+                    workspace.WriteMemory({ { address, bytes } });
+            }, "Write");
+    }
+
     Table::StructDefinition* StructureWindow::Current()
     {
         return m_structure.empty() ? nullptr : m_engine.Structures().Find(m_structure);
@@ -1343,6 +1361,7 @@ namespace Manifold::UI
                 std::vector<std::uint8_t> bytes(static_cast<std::size_t>(FieldWidth(field, pointerSize)));
                 if (m_engine.Process()->ReadExact(address, bytes.data(), bytes.size()))
                     m_editText = FieldText(field, bytes, address, pointerSize);
+                m_editBefore = m_editText;
             }
             break;
         case Command::RenameField:
@@ -2189,6 +2208,7 @@ namespace Manifold::UI
                     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(FieldWidth(field, pointerSize)));
                     if (m_engine.Process()->ReadExact(addresses[value], bytes.data(), bytes.size()))
                         m_editText = FieldText(field, bytes, addresses[value], pointerSize);
+                    m_editBefore = m_editText;
                 }
             }
         }
@@ -2272,6 +2292,11 @@ namespace Manifold::UI
                     m_workspace.Report(WriteBits(field, address, m_editText));
                     m_editPath.clear();
                 }
+                else if (entered && pointer && m_editText == m_editBefore)
+                {
+                    // ∑ Writing the shown pointer back would undo a change the game made meanwhile, to an object it may have let go of.
+                    m_editPath.clear();
+                }
                 else if (entered)
                 {
                     Scan::ValueFormat format;
@@ -2283,7 +2308,7 @@ namespace Manifold::UI
                     if (custom && m_engine.Lua().CustomFromText(*custom, m_editText, address, converted))
                         m_workspace.Report(m_engine.Process()->Write(address, converted));
                     else if (const auto parsed = field.CustomType.empty() ? Scan::ParseValue(field.Type, m_editText, format) : std::nullopt)
-                        m_workspace.WriteMemory({ { address, *parsed } });
+                        pointer ? WritePointer(address, *parsed) : m_workspace.WriteMemory({ { address, *parsed } });
                     else
                         m_workspace.Report(Status::Fail(ErrorCode::ScanBadValue, m_editText));
                     m_editPath.clear();
