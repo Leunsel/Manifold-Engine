@@ -533,6 +533,7 @@ namespace Manifold
         Asm::AaHost host;
         host.Process = m_target.Process().get();
         host.Symbols = &m_target.Symbols();
+        host.ReadCode = [this, process = host.Process](std::uint64_t address, std::uint8_t* buffer, std::size_t size) { return m_debugger.ReadAround(*process, address, buffer, size); };
         // ∑ The record by its id and table, found again for every block: a {$lua} block may delete it (or replace the table),
         //   and a later block of the same script would then read freed memory through the pointer.
         const bool forRecord = record != nullptr;

@@ -1844,6 +1844,11 @@ namespace Manifold::Asm
                 return true;
             }
 
+            bool ReadCode(std::uint64_t address, std::uint8_t* buffer, std::size_t size) const
+            {
+                return m_host.ReadCode ? m_host.ReadCode(address, buffer, size) : m_host.Process->ReadExact(address, buffer, size);
+            }
+
             bool ReadMemory()
             {
                 for (const PendingRead& read : m_reads)
@@ -1872,7 +1877,7 @@ namespace Manifold::Asm
                     }
                     if (!address.Ok())
                         return Fail(ErrorCode::AaBadArguments, read.Line, "readmem(address, size) got an invalid address or size", read.Text);
-                    if (!m_host.Process->ReadExact(*address.Value, statement.Data.data(), statement.Data.size()))
+                    if (!ReadCode(*address.Value, statement.Data.data(), statement.Data.size()))
                     {
                         m_result.Error = Status::Fail(ErrorCode::AaReadMemFailed, Hex(*address.Value));
                         m_result.Line = read.Line;
@@ -2449,7 +2454,11 @@ namespace Manifold::Asm
                         return failed;
                     }
                     Disasm::Disassembler disassembler(m_is64);
-                    const Disasm::Instruction instruction = disassembler.Read(*m_host.Process, *source.Value, nullptr);
+                    std::uint8_t bytes[16]{};
+                    std::size_t got = sizeof(bytes);
+                    while (got && !ReadCode(*source.Value, bytes, got))
+                        --got;
+                    const Disasm::Instruction instruction = disassembler.Decode(*source.Value, bytes, got);
                     if (m_options.CheckOnly)
                     {
                         if (!instruction.Valid)
@@ -2503,7 +2512,7 @@ namespace Manifold::Asm
                         return false;
                     }
                     std::vector<std::uint8_t> actual(pattern->Bytes.size());
-                    const bool readable = m_host.Process->ReadExact(*address.Value, actual.data(), actual.size());
+                    const bool readable = ReadCode(*address.Value, actual.data(), actual.size());
                     if (!readable || !pattern->Matches(actual.data()))
                     {
                         if (m_log)

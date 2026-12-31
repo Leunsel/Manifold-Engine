@@ -274,6 +274,58 @@ namespace Manifold::Tests
             CHECK(process.Write(place, keptPlace).Ok() && process.Write(twin, keptTwin).Ok());
         }
 
+        // What a script keeps, copies or compares of the code is the code without the debugger's int3s: [DISABLE] would put an int3
+        // into the program for good once the breakpoint is gone. Switched directly and, as a record is, in the background.
+        void CheckScriptsOverBreakpoints(Engine& engine)
+        {
+            Debug::Debugger& debugger = engine.Debugger();
+            const Target::Process& process = *engine.Process();
+            const std::uint64_t place = engine.Evaluate("TestTarget.CoverNever").value_or(0);   // never run, so an int3 there stays
+            std::uint8_t code[16]{};
+            CHECK(process.ReadExact(place, code, sizeof(code)));
+            const std::string script = "[ENABLE]\nalloc(z_kept,64)\nregistersymbol(z_kept)\nz_kept:\nreadmem(TestTarget.CoverNever,6)\nreassemble(TestTarget.CoverNever)\n"
+                                       "[DISABLE]\nTestTarget.CoverNever:\nreadmem(z_kept,6)\nunregistersymbol(z_kept)\ndealloc(z_kept)\n";
+            for (const bool background : { false, true })
+            {
+                const std::string way = background ? "in the background" : "directly";
+                engine.SetAsync(background);
+                const int id = engine.Table().AddScript("kept over a breakpoint", script).Id;
+                const auto switched = [&](bool on)
+                {
+                    Table::MemoryRecord* record = engine.Table().FindById(id);
+                    if (!background)
+                        return engine.SetActive(*record, on).Ok();
+                    engine.RequestActive(*record, on);
+                    for (int i = 0; i < 300 && engine.Working(); ++i)
+                    {
+                        engine.Tick();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    }
+                    record = engine.Table().FindById(id);
+                    return record && record->Active == on;
+                };
+                CHECK(debugger.SetBreakpoint(place, Debug::BreakpointType::Execute, 1, false).Ok());
+                CHECK_MSG(switched(true), way);
+                std::uint8_t kept[9]{};
+                CHECK(process.ReadExact(engine.Evaluate("z_kept").value_or(0), kept, sizeof(kept)));
+                CHECK_MSG(std::equal(kept, kept + 6, code), way + ": readmem at a breakpoint keeps " + HexBytes(std::span(kept, 6)) + " of " + HexBytes(std::span(code, 6)));
+                CHECK_MSG(std::equal(kept + 6, kept + 9, code), way + ": reassemble at a breakpoint gives " + HexBytes(std::span(kept + 6, 3)) + " for " + HexBytes(std::span(code, 3)));
+                CHECK(debugger.RemoveBreakpoint(place).Ok());
+                CHECK_MSG(switched(false), way);
+                std::uint8_t after[16]{};
+                CHECK(process.ReadExact(place, after, sizeof(after)));
+                CHECK_MSG(std::equal(after, after + 16, code), way + ": the code is " + HexBytes(after) + " after the script, and was " + HexBytes(code));
+                CHECK(process.Write(place, code).Ok());
+                if (Table::MemoryRecord* record = engine.Table().FindById(id))
+                    engine.Table().Remove(*record);
+            }
+            engine.SetAsync(false);
+            CHECK(debugger.SetBreakpoint(place, Debug::BreakpointType::Execute, 1, false).Ok());
+            const Asm::AaResult asserted = engine.AutoAssemble("assert(TestTarget.CoverNever," + HexBytes(std::span(code, 6)) + ")\n", false);
+            CHECK_MSG(asserted.Ok(), "assert at a breakpoint: " + asserted.Error.Text);
+            CHECK(debugger.RemoveBreakpoint(place).Ok());
+        }
+
         void Pause(Engine& engine, int milliseconds)
         {
             const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
@@ -1262,6 +1314,7 @@ namespace Manifold::Tests
             CheckTraceOneThread(engine, false);
             CheckWritesKeepBreakpoints(engine);
             CheckTemplatesOverBreakpoints(engine);
+            CheckScriptsOverBreakpoints(engine);
             CheckWatchesOnOneInstruction(engine, false);
             CHECK(process.ReadExact(damage, &afterBreakpoints, 1) && afterBreakpoints == original[0]);
             CheckMono(engine);
