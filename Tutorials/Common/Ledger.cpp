@@ -23,7 +23,8 @@ namespace Tutorial
             const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
             // ∑ Overlays and recorders put their hooks into the import table, which lies among the constants.
             const IMAGE_DATA_DIRECTORY& imports = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IAT];
-            std::uint64_t sum = 0;
+            // ∑ Until the next restart of Windows the program is loaded at the same address, so seal and salt of one that is further would fit here too.
+            std::uint64_t sum = ::GetCurrentProcessId();
             const IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(nt);
             for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section)
             {

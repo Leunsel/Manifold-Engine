@@ -718,6 +718,11 @@ namespace Manifold::Tests
             for (std::size_t i = 0; i < changed; ++i)
                 CHECK(cheater.Game.Write(cells[i].Address, cells[i].Bytes.data(), cells[i].Bytes.size()));
             Holds(cheater, start, "everything together");
+            // The records of a program that has won, with their salt.
+            std::vector<std::uint8_t> won(whole.size());
+            CHECK(winner.Game.Read(winner.Anchor() - kStateBefore, won.data(), won.size()));
+            CHECK(cheater.Game.Write(cheater.Anchor() - kStateBefore, won.data(), won.size()));
+            Holds(cheater, start, "the whole object of the winner");
             CHECK(cheater.Game.Write(cheater.Anchor() - kStateBefore, whole.data(), whole.size()));
             cheater.Tick(20);
             CHECK_EQ(PlaceOf(cheater), start);
