@@ -19,7 +19,7 @@ The learner may change everything a task is about: its values, its pointers, its
 4. **Code outside the task counts.** The seal covers the program's code and constants. A patched jump in a check does not open the next step; it stops the progress until the code is whole again. The learner's code is marked `TASK_CODE` and lies in a section of its own, which may be changed. It is called through `Task<...>::Call`, which gives every register its old value back: what the changed code leaves in a register means nothing to the check.
 5. **Nothing punishes.** When the seal does not fit, the task stays on the screen, a line says what is wrong, and undoing the change is enough to go on.
 
-What this does not stop: someone who takes the ledger apart and calls it, or rebuilds the seal. Code of the learner that does not return to where it was called but to another place in the rules does the same: it can ask the ledger for any step. That is more work than the tutorial, and a program can not keep anything from the person who controls its memory.
+What this does not stop: someone who takes the ledger apart and calls it, or rebuilds the seal. Code of the learner that does not return to where it was called but to another place in the rules does the same: it can ask the ledger for any step. A hardware breakpoint that changes RIP on a check leaves the code as it is, so the seal does not see it. All of that starts with finding the right place in the checks. That is more work than the tutorial, and a program can not keep anything from the person who controls its memory.
 
 ## Without a window
 
