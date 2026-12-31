@@ -998,6 +998,61 @@ namespace Manifold::Tests
             }
         }
 
+        // The program stands still after every move, and one scan between two addresses finds the new numbers without the pointer: nothing but the blocks of the
+        // program lies there, as the addresses of a few moves show, and as 8 Bytes the pointers in them are too big. Then all of them become 5000, or one
+        // after the other does until the screen says 5000, and the wrong ones get their old number back.
+        void CheckScanned(const std::filesystem::path& program, const Finds& finds)
+        {
+            for (const int step : { 5, 7 })
+            {
+                for (const bool all : { true, false })
+                {
+                    Walk walk(program, finds, step);
+                    Settings settings;
+                    Engine engine(settings);
+                    CHECK(engine.OpenProcess(MakeProcessId(walk->Id())).Ok());
+                    Scan::ScanOptions options;
+                    options.Type = Scan::ValueType::EightBytes;
+                    options.Mode = Scan::Compare::Between;
+                    options.Value = "1";
+                    options.Value2 = "2147483647";
+                    options.Start = 0x30000000000;
+                    options.Stop = 0x7F0000000000;
+                    options.Alignment = 8;
+                    std::set<std::uint64_t> old;
+                    bool there = false;
+                    for (int round = 0; round < 25 && walk->Say("place") != Solved(step); ++round) // one block in sixty lies below the first address: then the test starts again
+                    {
+                        if (walk->Say("place") == Start(step))
+                            CHECK_EQ(walk->Say("test"), std::string("ok"));
+                        engine.Scanner().Reset();
+                        Scan(engine, options, true);
+                        std::vector<std::uint64_t> found = Results(engine);
+                        std::erase_if(found, [&](std::uint64_t address) { return !old.insert(address).second; });
+                        // Bad luck: the right one is the last that is tried.
+                        there = std::partition(found.begin(), found.end(), [real = walk.Held(step)](std::uint64_t address) { return address != real; }) != found.end() || there;
+                        for (const std::uint64_t address : found)
+                        {
+                            const auto number = walk.Get<std::int32_t>(address);
+                            walk.Set<std::int32_t>(address, 5000);
+                            if (all)
+                                continue;
+                            walk->Say("tick 10");
+                            if (walk->Say("state").find(": 5000") != std::string::npos)
+                                break;
+                            walk.Set<std::int32_t>(address, number);
+                        }
+                        walk->Say("tick 1000");
+                    }
+                    CHECK(there);
+                    CHECK_MSG(walk->Say("state").find("not yours") != std::string::npos, walk->Say("state"));
+                    CHECK_MSG(Before(walk, step), "step " + std::to_string(step) + " was passed without the pointer, one scan for every move and " + (all ? "all numbers changed: " : "one number tried after the other: ") + walk->Say("state"));
+                    walk.Solve(step);
+                    CHECK_EQ(walk->Say("next"), std::string("ok"));
+                }
+            }
+        }
+
         // One import with another function in it: every new block would be the command line, and one plain address right through all moves.
         void CheckImports(const std::filesystem::path& program, const Finds& finds)
         {
@@ -1410,6 +1465,7 @@ namespace Manifold::Tests
             timed("fair play", [&] { CheckFairPlay(program, finds); });
             timed("shortcuts", [&] { CheckShortcuts(program, finds); });
             timed("paused", [&] { CheckPaused(program, finds); });
+            timed("scanned", [&] { CheckScanned(program, finds); });
             timed("imports", [&] { CheckImports(program, finds); });
             timed("registers", [&] { CheckRegisters(program, finds); });
             timed("patches", [&] { CheckPatches(program, finds); });

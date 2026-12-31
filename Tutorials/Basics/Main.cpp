@@ -38,6 +38,7 @@ namespace Tutorial
         constexpr int kHeld = 5000;
         constexpr std::size_t kPage = 0x1000;
         constexpr int kTries = 16;
+        constexpr int kOthers = 7;
         constexpr const char* kNames[4] = { "Ada", "Ben", "Cora", "Dirk" };
 
         // What the last click showed, as the line above Next.
@@ -48,6 +49,7 @@ namespace Tutorial
             NumberHeldOnly,
             CoinsWrong,
             PointerWrong,
+            OthersChanged,
             HitWrong,
             HitNotCounted,
             FriendFell,
@@ -61,6 +63,7 @@ namespace Tutorial
             "Your number stayed, but the code still writes any other number it gets. Take the instruction itself out.",
             "When the next move came, the number was not 5000. Start the test again.",
             "The pointer does not lead to the block of the program. Press Move to set it again.",
+            "A number that is not yours was changed. During the test more of them lie in memory, and only the pointer shows which one is yours. Start the test again.",
             "The code did not add 2 at every hit.",
             "The health is right, but the hits are not counted any more. Leave that instruction in your code.",
             "Lost: one of your side fell.",
@@ -183,10 +186,16 @@ namespace Tutorial
                 m_shown = *place;
                 if (!Testing(*place))
                     return;
+                const std::uint32_t start = *place - *place % kStages;
+                if (!OthersKept(*place))
+                {
+                    m_note = OthersChanged;
+                    StartMove(*place, start);
+                    return;
+                }
                 m_left -= seconds;
                 if (m_left > 0.0)
                     return;
-                const std::uint32_t start = *place - *place % kStages;
                 const int* number = Number(*place);
                 const bool held = number && *number == kHeld;
                 m_note = held ? NoNote : number ? CoinsWrong : PointerWrong;
@@ -440,18 +449,52 @@ namespace Tutorial
                 return true;
             }
 
+            static int WrongNumber(std::uint32_t place)
+            {
+                // ∑ Any number while the test runs: with the program paused, a scan for four digits would find it without the pointer.
+                const int wrong = Testing(place) ? Random(1, INT_MAX - 1) : Random(1000, kHeld - 1);
+                return wrong + (wrong >= kHeld);
+            }
+
+            // ∑ With the program paused, a scan finds the few numbers of the new blocks without the pointer. So while the test runs, others lie among them that look
+            //   the same and have to stay as they are. They are looked at in every frame: at the end of a move, each could have been tried and put back.
+            struct Other
+            {
+                const int* Number;
+                std::uint64_t Where;
+                int Kept;
+            };
+
+            template <class T>
+            bool AddOthers(int T::* number, std::uint32_t place)
+            {
+                Other others[kOthers]{};
+                for (int i = 0; i < kOthers && Testing(place); ++i)
+                {
+                    T* const block = NewBlock<T>();
+                    if (!block)
+                        return false;
+                    int& other = block->*number = WrongNumber(place);
+                    others[i] = { &other, Seal(&other, place), ~other };
+                }
+                std::ranges::copy(others, m_others);
+                return true;
+            }
+
+            bool OthersKept(std::uint32_t place) const
+            {
+                return std::ranges::all_of(m_others, [place](Other other) { return other.Where == Seal(other.Number, place) && other.Kept == ~*other.Number; });
+            }
+
             // Without new blocks everything stays as it was.
             bool MoveBlocks(std::uint32_t place)
             {
-                // ∑ Any number while the test runs: with the program paused, a scan for four digits would find it without the pointer.
-                int wrong = Testing(place) ? Random(1, INT_MAX - 1) : Random(1000, kHeld - 1);
-                wrong += wrong >= kHeld;
                 if (place / kStages == OnePointer)
                 {
                     Purse* const purse = NewBlock<Purse>();
-                    if (!purse)
+                    if (!purse || !AddOthers(&Purse::Coins, place))
                         return false;
-                    purse->Coins = wrong;
+                    purse->Coins = WrongNumber(place);
                     m_purseSeal = Seal(purse, place);
                     m_purse = purse;
                     return true;
@@ -460,12 +503,12 @@ namespace Tutorial
                 Ship* const ship = NewBlock<Ship>();
                 Engine* const engine = NewBlock<Engine>();
                 Cell* const cell = NewBlock<Cell>();
-                if (!fleet || !ship || !engine || !cell)
+                if (!fleet || !ship || !engine || !cell || !AddOthers(&Cell::Charge, place))
                     return false;
                 fleet->Lead = ship;
                 ship->Drive = engine;
                 engine->Battery = cell;
-                cell->Charge = wrong;
+                cell->Charge = WrongNumber(place);
                 m_fleetSeals[0] = Seal(fleet, place);
                 m_fleetSeals[1] = Seal(ship, place);
                 m_fleetSeals[2] = Seal(engine, place);
@@ -612,6 +655,7 @@ namespace Tutorial
             std::uint64_t m_purseSeal = 0;
             Fleet* m_fleet = nullptr;
             std::uint64_t m_fleetSeals[4]{};
+            Other m_others[kOthers]{};
             double m_left = 0.0;
             Fighter m_fighters[4]{};
         };

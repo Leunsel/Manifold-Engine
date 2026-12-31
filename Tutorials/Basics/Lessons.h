@@ -71,7 +71,7 @@ namespace Tutorial
 
         { "Pointer",
             "Your coins lie in a block of memory. The button \"Move\" puts them into a new block, and then the address you found is worth nothing. The program must find its coins too: a pointer holds the address of the block. This pointer always stays at the same place in the program.\n\n"
-            "The button \"Start the test\" moves the coins five times, one second apart, and each time with a wrong number. Before the next move comes, there must be 5000 coins again.",
+            "The button \"Start the test\" moves the coins five times, one second apart, and each time with a wrong number. Before the next move comes, there must be 5000 coins again. During the test, coins of other people lie in the memory too. Leave them alone: only the pointer shows which coins are yours.",
             "Keep the coins at 5000 through all five moves.",
             "1. Find the address of the coins and put it into the address list. Right-click it and choose Find Static Pointers to This Address.\n"
             "2. Double-click the result that begins with Manifold-Tutorial.exe. It comes into the address list as a pointer.\n"
