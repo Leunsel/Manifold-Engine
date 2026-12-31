@@ -215,6 +215,9 @@ namespace Tutorial
             {
                 World& world = *cast.Field;
                 Fighter& you = *cast.You;
+                // ∑ A shot flies nearly as long as your pause lasts. So a magazine without end and no pause do not bring both opponents
+                //   down in the second between two of their shots: that takes code which looks at who is hit.
+                const bool flies = LevelOf(at) == 2 && std::any_of(std::begin(world.Shots), std::end(world.Shots), [](const Shot& shot) { return shot.Side == kYou; });
                 Task<Cool>::Call(you);
                 if (you.Shells <= 0)
                 {
@@ -225,7 +228,7 @@ namespace Tutorial
                             Task<Repair>::Call(*cast.Others[0]);
                     }
                 }
-                else if (you.Wait <= 0.0f && (keys & kShoot))
+                else if (you.Wait <= 0.0f && !flies && (keys & kShoot))
                 {
                     Task<Fire>::Call(you);
                     Shoot(world, you, kYou);
@@ -371,7 +374,7 @@ namespace Tutorial
                     "The code is another way: right-click the address, choose Find Out What Writes to This Address and shoot. Right-click the instruction in the new window, choose Show in the Disassembler, right-click it there and choose Replace with Code That Does Nothing.",
                     "The shield is a value too." } },
             { "Level 2: Two Against One",
-                "You stand between two opponents, and their shots always find you. A hit takes 2 from your health. As soon as one of them has less than half of its health left, both get angry: from then on a single hit takes all the health you have. They do not shoot before you do.",
+                "You stand between two opponents, and their shots always find you. A hit takes 2 from your health. As soon as one of them has less than half of its health left, both get angry: from then on a single hit takes all the health you have. They do not shoot before you do. Only one of your shots can be in the air.",
                 "Shoot both of them down while you live.",
                 "Space or a click into the picture shoots, to the side you look at. A and D or the arrow keys turn you and walk, W or Up jumps. R starts the level again.",
                 { "To freeze your health is not enough here. An angry hit takes all of it at once, and you are down before the old value is written back.",

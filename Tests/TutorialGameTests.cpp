@@ -749,7 +749,9 @@ namespace Manifold::Tests
                 return;
             std::vector<std::uint8_t> code(text->Size);
             CHECK(hero.Game.Read(text->Base, code.data(), code.size()));
-            std::vector<std::uint64_t> jumps;
+            std::vector<std::pair<std::uint64_t, std::size_t>> jumps;
+            // The bytes of a conditional jump, near or short.
+            const auto jumpAt = [&](std::size_t at, std::uint8_t condition) -> std::size_t { return code[at] == 0x0F && code[at + 1] == 0x80 + condition ? 6 : code[at] == 0x70 + condition ? 2 : 0; };
             const auto called = [&](std::size_t at) {
                 std::int32_t distance = 0;
                 std::memcpy(&distance, &code[at + 1], 4);
@@ -762,17 +764,18 @@ namespace Manifold::Tests
             for (std::size_t i = 5; i + 10 < code.size(); ++i)
             {
                 // Level 1 and 2: "is the one who was hit down?" after the call of the damage. Level 3: "are all lamps lit?" before the door.
-                const bool down = called(i - 5) <= entry && called(i - 5) + 0x80 > entry && code[i] == 0x83 && code[i + 2] == 0x10 &&
-                    code[i + 3] == 0 && code[i + 4] == 0x0F && code[i + 5] == 0x8F;
-                const bool lit = code[i] == 0x83 && code[i + 2] == kEnd - 1 && code[i + 3] == 0x0F && code[i + 4] == 0x85;
-                if (level < 3 ? down : lit)
-                    jumps.push_back(text->Base + i + (level < 3 ? 4 : 3));
+                const bool down = called(i - 5) <= entry && called(i - 5) + 0x80 > entry && code[i] == 0x83 && code[i + 2] == 0x10 && code[i + 3] == 0;
+                const bool lit = code[i] == 0x83 && code[i + 2] == kEnd - 1;
+                const std::size_t at = i + (level < 3 ? 4 : 3);
+                const std::size_t length = jumpAt(at, level < 3 ? 0xF : 0x5);
+                if ((level < 3 ? down : lit) && length != 0)
+                    jumps.emplace_back(text->Base + at, length);
             }
             CHECK_MSG(jumps.size() == 1, std::to_string(jumps.size()) + " jumps look like the one of level " + std::to_string(level));
-            for (const std::uint64_t jump : jumps)
+            for (const auto& [jump, length] : jumps)
             {
-                const std::vector<std::uint8_t> nops(6, 0x90);
-                std::vector<std::uint8_t> old(6);
+                const std::vector<std::uint8_t> nops(length, 0x90);
+                std::vector<std::uint8_t> old(length);
                 CHECK(hero.Game.Read(jump, old.data(), old.size()));
                 const auto act = [&] {
                     if (level == 3)
@@ -1076,6 +1079,104 @@ namespace Manifold::Tests
             ::CloseHandle(info.hProcess);
         }
 
+        // Level 2 by many shots in a moment instead of code that looks at who is hit. Both are brought to the last hit before they
+        // get angry, then everything flies: from three places (the field is symmetrical), at every quarter of their pause, one after the other and in turns.
+        void FastShotsDoNotWin(const std::filesystem::path& program)
+        {
+            const unsigned char fire[] = { 0xFF, 0x49, 0x14 };
+            const std::vector<std::uint8_t> nops(10, 0x90);
+            std::unique_ptr<Player> hero;
+            int wins = 0;
+            int tries = 0;
+            const auto open = [&] {
+                hero = std::make_unique<Player>(program);
+                hero->GoTo(2);
+                // No shell is taken and no pause begins.
+                const std::uint64_t at = hero->Game.Find(".task", fire, sizeof(fire));
+                CHECK(at && hero->Game.Write(at, nops.data(), nops.size()));
+            };
+            open();
+            for (const double x : { 4.9, 8.0, 12.0 })
+            {
+                for (int phase = 0; phase < 1000; phase += 250)
+                {
+                    for (const int slice : { 20, 400 })
+                    {
+                        for (const char* first : { "left", "right" })
+                        {
+                            const char* second = first[0] == 'l' ? "right" : "left";
+                            CHECK(hero->WalkTo(x));
+                            int time = 0;
+                            for (const char* side : { second, first })
+                            {
+                                hero->Hold(side, 10);
+                                for (int i = 0; i < 3; ++i)
+                                {
+                                    hero->Game.Say("shoot");
+                                    hero->Tick(990);
+                                    time += 990;
+                                }
+                                time += 10;
+                            }
+                            CHECK_MSG(hero->Shown("left") == 55 && hero->Shown("right") == 55, hero->Game.Say("state"));
+                            hero->Tick(1000 + phase - time % 1000);
+                            hero->Game.Say("hold shoot");
+                            for (int i = 0; i * slice < 2500 && hero->Place() >= kPlay2 && hero->Place() < kText3 && hero->Shown("health") < 100; ++i)
+                            {
+                                hero->Hold(i % 2 == 0 ? first : second, 10);
+                                hero->Tick(slice);
+                            }
+                            hero->Game.Say("release shoot");
+                            ++tries;
+                            if (hero->Place() == kText3)
+                            {
+                                ++wins;
+                                open();
+                            }
+                            hero->Game.Say("restart");
+                        }
+                    }
+                }
+            }
+            CHECK_MSG(wins == 0, std::to_string(wins) + " of " + std::to_string(tries) + " bursts win level 2");
+        }
+
+        // The same with frozen values: a full magazine and no pause.
+        void FrozenPauseDoesNotWin(const std::filesystem::path& program)
+        {
+            Learner learner(program);
+            Player& hero = learner.Hero;
+            hero.GoTo(2);
+            learner.Freeze(Hex(hero.Anchor()), { "0", Hex(kShells) }, "5");
+            learner.Freeze(Hex(hero.Anchor()), { "0", Hex(kWait) }, "0");
+            int wins = 0;
+            for (int round = 3; round < 6 && wins == 0; ++round)
+            {
+                for (const char* side : { "right", "left" })
+                {
+                    hero.Hold(side, 10);
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        learner.Pause(110);
+                        hero.Game.Say("shoot");
+                        hero.Tick(990);
+                    }
+                }
+                hero.Tick(1000 - 20 + round * 40);
+                hero.Game.Say("hold shoot");
+                for (int i = 0; i < 30 && hero.Place() < kText3 && hero.Shown("health") < 100; ++i)
+                {
+                    learner.Pause(110);
+                    hero.Hold(i / 4 % 2 == 0 ? "right" : "left", 10);
+                    hero.Tick(90);
+                }
+                hero.Game.Say("release shoot");
+                wins += hero.Place() == kText3;
+                hero.Game.Say("restart");
+            }
+            CHECK_MSG(wins == 0, "a frozen pause wins level 2");
+        }
+
         int RunGameTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1097,6 +1198,8 @@ namespace Manifold::Tests
                 timed("strange values", [&] { StrangeValues(program, level); });
             }
             timed("hint of level 3", [&] { HintOfTheLastPlatformWorks(program); });
+            timed("fast shots", [&] { FastShotsDoNotWin(program); });
+            timed("frozen pause", [&] { FrozenPauseDoesNotWin(program); });
             timed("registers", [&] { RegistersDoNotWin(program); });
             timed("damage", [&] { DamageGoesOneStep(program); });
             timed("old addresses", [&] { OldAddressesStayFrozen(program); });
