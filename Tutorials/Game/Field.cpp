@@ -231,7 +231,9 @@ namespace Tutorial
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (room - size.x) / 2.0f);
         const ImVec2 corner = ImGui::GetCursorScreenPos();
         const ImVec2 end(corner.x + size.x, corner.y + size.y);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
         ImGui::InvisibleButton("##field", size);
+        ImGui::PopItemFlag();
         const bool shoots = ImGui::IsItemActive();
 
         ImDrawList* list = ImGui::GetWindowDrawList();

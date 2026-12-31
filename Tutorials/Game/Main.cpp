@@ -329,6 +329,7 @@ namespace Tutorial
                 return true;
             }
 
+            static void ShowPreview(int level, bool won);
             void ShowText();
             void ShowLevel();
             std::string State() const;
@@ -341,6 +342,7 @@ namespace Tutorial
             int m_window = 0;
             int m_held = 0;
             int m_once = 0;
+            bool m_released = false;
             // For the picture only.
             std::uint32_t m_page = 0;
             bool m_whole = true;
@@ -367,11 +369,11 @@ namespace Tutorial
                     "The code is another way: right-click the address, choose Find Out What Writes to This Address and shoot. Right-click the instruction in the new window, choose Show in the Disassembler, right-click it there and choose Replace with Code That Does Nothing.",
                     "The shield is a value too." } },
             { "Level 2: Two Against One",
-                "You stand between two opponents, and their shots always find you. A hit takes 2 from your health. As soon as one of them has lost half of its health, both get angry: from then on a single hit takes all the health you have. They do not shoot before you do.",
+                "You stand between two opponents, and their shots always find you. A hit takes 2 from your health. As soon as one of them has less than half of its health left, both get angry: from then on a single hit takes all the health you have. They do not shoot before you do.",
                 "Shoot both of them down while you live.",
                 "Space or a click into the picture shoots, to the side you look at. A and D or the arrow keys turn you and walk, W or Up jumps. R starts the level again.",
                 { "To freeze your health is not enough here. An angry hit takes all of it at once, and you are down before the old value is written back.",
-                    "Scan for your health before you shoot. Then right-click the address, choose Find Out What Writes to This Address and shoot. One instruction takes the health away, and it is the same one for you and for them. When it does nothing, your shots do no harm either.",
+                    "Scan for your health before you shoot, and scan again after every hit; Process > Pause Process gives you time for that. Then right-click the address and choose Find Out What Writes to This Address. One instruction takes the health away, and it is the same one for you and for them. When it does nothing, your shots do no harm either.",
                     "So the code has to look at who is hit. Everyone has the same structure in memory, and one number in it is different for you and for them. Find Out What Addresses This Instruction Accesses lists everyone who was hit; Tools > Structure Dissect shows two of these addresses side by side.",
                     "Right-click the instruction in the disassembler and choose Create Script > Code Injection. In the script, compare that number and jump over the instruction when it is you.",
                     "After a defeat everyone lies at a new address. The code stays where it is." } },
@@ -435,6 +437,20 @@ namespace Tutorial
             ImGui::PopID();
         }
 
+        void Game::ShowPreview(int level, bool won)
+        {
+            const float room = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - ImGui::GetCursorScreenPos().y - ImGui::GetFontSize();
+            if (room < ImGui::GetFontSize() * 9.0f)
+                return;
+            World world{};
+            Fighter crew[3]{};
+            const Cast cast{ &world, &crew[0], { &crew[1], &crew[2] }, CountOf(level) };
+            Arrange(cast, level);
+            if (won)
+                crew[0].X = kDoor;
+            DrawField(&cast, { level, won ? kAllLamps : 0 }, room);
+        }
+
         void Game::ShowText()
         {
             const int level = TextOf(m_page);
@@ -448,14 +464,14 @@ namespace Tutorial
                 ImGui::TextWrapped("%s", "Three small levels, and playing well wins none of them. Open this program in Manifold Engine (Process > Open Process) and change the game until you can win.");
                 ImGui::TextWrapped("%s", "The whole game world is yours: every value, every pointer and the code that works with them. The tutorial only looks at what happens in the game. A level is won when you really do there what the goal says.");
             }
-            else
+            else if (level < 4)
                 Wrapped(ManifoldTheme::Success, ("Level " + std::to_string(level - 1) + " is won.").c_str());
             if (level == 4)
             {
                 Title("All Three Levels Are Won");
                 ImGui::TextWrapped("%s", "You found values and froze them, changed what the code does, told friend from foe in a structure and moved yourself through a world that was built to stop you. Other programs are bigger, but the work is the same.");
                 ImGui::TextWrapped("%s", "Every level has more than one way through. Start the tutorial again and try another one: win level 1 with the code instead of a frozen value, or level 3 without writing your place.");
-                ImGui::TextWrapped("%s", "A script in the address list keeps a change you want to use again. Table > Save Table writes it to a file.");
+                ImGui::TextWrapped("%s", "A script in the address list keeps a change you want to use again. File > Save writes it to a table.");
             }
             else
             {
@@ -469,16 +485,8 @@ namespace Tutorial
                 if (ImGui::Button("Play", ImVec2(ImGui::GetFontSize() * 8.0f, 0.0f)))
                     Next();
                 ImGui::PopStyleColor();
-                const float room = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - ImGui::GetCursorScreenPos().y;
-                if (room > ImGui::GetFontSize() * 10.0f)
-                {
-                    World world{};
-                    Fighter crew[3]{};
-                    const Cast cast{ &world, &crew[0], { &crew[1], &crew[2] }, CountOf(level) };
-                    Arrange(cast, level);
-                    DrawField(&cast, { level }, room - ImGui::GetFontSize());
-                }
             }
+            ShowPreview(std::min(level, 3), level == 4);
             ImGui::PopStyleVar();
             ImGui::EndChild();
         }
@@ -500,8 +508,11 @@ namespace Tutorial
             ShowHint(level);
 
             const auto down = [](ImGuiKey a, ImGuiKey b) { return ImGui::IsKeyDown(a) || ImGui::IsKeyDown(b); };
-            m_window = (down(ImGuiKey_A, ImGuiKey_LeftArrow) ? kLeft : 0) | (down(ImGuiKey_D, ImGuiKey_RightArrow) ? kRight : 0) | (down(ImGuiKey_W, ImGuiKey_UpArrow) ? kLeap : 0) |
+            const int keys = (down(ImGuiKey_A, ImGuiKey_LeftArrow) ? kLeft : 0) | (down(ImGuiKey_D, ImGuiKey_RightArrow) ? kRight : 0) | (down(ImGuiKey_W, ImGuiKey_UpArrow) ? kLeap : 0) |
                 (click ? kShoot : 0) | (ImGui::IsKeyDown(ImGuiKey_Space) ? (level == 3 ? kLeap : kShoot) : 0);
+            // The key that pressed Play does not shoot.
+            m_released = m_released || keys == 0;
+            m_window = m_released ? keys : 0;
         }
 
         void Game::Draw()
@@ -512,13 +523,16 @@ namespace Tutorial
             flags = plays ? flags & ~ImGuiConfigFlags_NavEnableKeyboard : flags | ImGuiConfigFlags_NavEnableKeyboard;
             m_window = 0;
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4());
-            ImGui::BeginChild("##page");
+            ImGui::BeginChild("##page", ImVec2(), ImGuiChildFlags_NavFlattened);
             if (!m_whole)
                 Wrapped(ManifoldTheme::Warning, "The tutorial's own code or records were changed. Undo your change to go on, or start the tutorial again.");
             if (plays)
                 ShowLevel();
             else
+            {
+                m_released = false;
                 ShowText();
+            }
             ImGui::EndChild();
             ImGui::PopStyleColor();
         }
@@ -569,7 +583,8 @@ namespace Tutorial
                     continue;
                 return "ok";
             }
-            if (line == "next")
+            // "start" is the first page's Play in both tutorials, the test of the ledger says it to both.
+            if (line == "next" || line == "start")
                 return Next() ? "ok" : "refused";
             if (line == "restart")
                 return Again() ? "ok" : "refused";

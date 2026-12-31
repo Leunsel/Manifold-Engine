@@ -648,9 +648,9 @@ namespace Manifold::Tests
                 std::uint64_t Address;
                 std::vector<std::uint8_t> Bytes;
             };
-            // The object begins with a pointer to its functions, 6 cells before the one to the world, and ends 0x2C after that.
+            // The object begins with a pointer to its functions, 6 cells before the one to the world, and ends 0x30 after that.
             constexpr std::uint64_t kStateBefore = 0x28;
-            constexpr std::uint64_t kStateAfter = 0x2C;
+            constexpr std::uint64_t kStateAfter = 0x30;
             Player winner(program);
             Player cheater(program);
             winner.GoTo(level);
