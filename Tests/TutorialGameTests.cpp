@@ -32,6 +32,8 @@ namespace Manifold::Tests
         // Tutorials/Game/World.h, as Structure Dissect shows it.
         constexpr std::uint64_t kX = 0x00;
         constexpr std::uint64_t kY = 0x04;
+        constexpr std::uint64_t kSpeedX = 0x08;
+        constexpr std::uint64_t kSpeedY = 0x0C;
         constexpr std::uint64_t kHealth = 0x10;
         constexpr std::uint64_t kShells = 0x14;
         constexpr std::uint64_t kSide = 0x18;
@@ -1177,6 +1179,37 @@ namespace Manifold::Tests
             CHECK_MSG(wins == 0, "a frozen pause wins level 2");
         }
 
+        // Who fell in level 2 stands again after a defeat.
+        void DefeatBringsBothBack(const std::filesystem::path& program)
+        {
+            Player hero(program);
+            hero.GoTo(2);
+            CHECK(hero.Set(hero.Fighter(2) + kHealth, 10) && hero.Set(hero.Fighter(2) + kWait, 900.0f) && hero.Set(hero.Fighter(1) + kWait, 0.5f));
+            hero.Game.Say("shoot");
+            hero.Tick(400);
+            CHECK_EQ(hero.Place(), kPlay2 + 2);
+            hero.Tick(2000);
+            CHECK_EQ(hero.Place(), kPlay2);
+            CHECK(hero.Shown("left") == 100 && hero.Shown("right") == 100);
+        }
+
+        // Values nobody can play with bring the player back to the start, at a new address.
+        void StrangePlayerStartsAgain(const std::filesystem::path& program)
+        {
+            Player hero(program);
+            hero.GoTo(1);
+            for (const std::uint64_t offset : { kX, kY, kSpeedX, kSpeedY, kWait })
+            {
+                for (const float value : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), 1.0e30f, -1.0e30f })
+                {
+                    const std::uint64_t you = hero.Fighter(0);
+                    CHECK(hero.Set(you + offset, value));
+                    hero.Tick(20);
+                    CHECK_MSG(hero.Fighter(0) != you && hero.Shown("x") == 3 && hero.Shown("y") == 0 && hero.Shown("health") == 100, "+" + Hex(offset) + " = " + std::to_string(value) + ": " + hero.Game.Say("state"));
+                }
+            }
+        }
+
         int RunGameTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1200,6 +1233,8 @@ namespace Manifold::Tests
             timed("hint of level 3", [&] { HintOfTheLastPlatformWorks(program); });
             timed("fast shots", [&] { FastShotsDoNotWin(program); });
             timed("frozen pause", [&] { FrozenPauseDoesNotWin(program); });
+            timed("defeat", [&] { DefeatBringsBothBack(program); });
+            timed("strange player", [&] { StrangePlayerStartsAgain(program); });
             timed("registers", [&] { RegistersDoNotWin(program); });
             timed("damage", [&] { DamageGoesOneStep(program); });
             timed("old addresses", [&] { OldAddressesStayFrozen(program); });
