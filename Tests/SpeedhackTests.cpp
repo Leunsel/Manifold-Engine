@@ -670,6 +670,7 @@ namespace Manifold::Tests
                     return;
                 CheckRates(session, 2.0, ("speed 2, another hook over " + hook->Name).c_str());
                 CHECK(engine.Speed().Remove().Ok());
+                Pause(20); // as in Put: the removal looks at the hooks while the target is stopped
                 CheckRates(session, 1.0, ("removed, another hook over " + hook->Name).c_str());
                 if (source == Target::Speed::SourceMultimedia)
                 {
