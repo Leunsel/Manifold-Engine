@@ -179,15 +179,15 @@ namespace Tutorial
 
                 const float before = you.Y;
                 const float direction = static_cast<float>(((keys & kRight) != 0) - ((keys & kLeft) != 0));
-                Walk(you, direction, FieldWidth(level));
+                Task<Walk>::Call(you, direction, FieldWidth(level));
                 if (direction != 0.0f)
-                    Turn(you, direction);
+                    Task<Turn>::Call(you, direction);
                 if ((keys & kLeap) && StoneBetween(level, you.X, before, before) >= 0)
-                    Jump(you);
-                Fall(you);
+                    Task<Jump>::Call(you);
+                Task<Fall>::Call(you);
                 const int stone = StoneBetween(level, you.X, before, you.Y);
                 if (stone >= 0)
-                    Land(you, kStones[stone].Top);
+                    Task<Land>::Call(you, kStones[stone].Top);
                 return level == 3 ? Climb(at, *cast, stone) : Fight(at, *cast, keys);
             }
 
@@ -213,29 +213,29 @@ namespace Tutorial
             {
                 World& world = *cast.Field;
                 Fighter& you = *cast.You;
-                Cool(you);
+                Task<Cool>::Call(you);
                 if (you.Shells <= 0)
                 {
                     if (you.Wait <= -kReload)
                     {
-                        Load(you);
+                        Task<Load>::Call(you);
                         if (LevelOf(at) == 1)
-                            Repair(*cast.Others[0]);
+                            Task<Repair>::Call(*cast.Others[0]);
                     }
                 }
                 else if (you.Wait <= 0.0f && (keys & kShoot))
                 {
-                    Fire(you);
+                    Task<Fire>::Call(you);
                     Shoot(world, you, kYou);
                     world.Alarm = 1;
                 }
                 for (int i = 0; i < cast.Count; ++i)
                 {
                     Fighter& other = *cast.Others[i];
-                    Cool(other);
+                    Task<Cool>::Call(other);
                     if (LevelOf(at) == 2 && !(DoneOf(at) >> i & 1) && world.Alarm != 0 && other.Wait <= 0.0f)
                     {
-                        Rest(other, kOthersPause);
+                        Task<Rest>::Call(other, kOthersPause);
                         Shoot(world, other, kThem);
                     }
                 }
@@ -264,7 +264,7 @@ namespace Tutorial
                     if ((DoneOf(at) >> i & 1) || !(std::fabs(shot.X - other.X) < 1.0f && shot.Y >= other.Y && shot.Y <= other.Y + kBodyHeight))
                         continue;
                     shot.Side = 0;
-                    Damage(other, kShot);
+                    Task<Damage>::Call(other, kShot);
                     if (other.Health <= 0 && m_ledger.Move(at, at + (1u << i)))
                         at += 1u << i;
                 }
@@ -287,7 +287,7 @@ namespace Tutorial
                 }
                 shot.Side = 0;
                 // ∑ All of your health at once, however much that is: a value that is written back ten times a second comes too late.
-                Damage(you, Angry(at, cast) ? you.Health : kOthersShot);
+                Task<Damage>::Call(you, Angry(at, cast) ? you.Health : kOthersShot);
             }
 
             std::uint32_t Climb(std::uint32_t at, const Cast& cast, int stone)
@@ -297,9 +297,9 @@ namespace Tutorial
                 {
                     const Post& post = kPosts[i];
                     Guard& guard = cast.Field->Guards[i];
-                    Patrol(guard, post.Left, post.Right);
+                    Task<Patrol>::Call(guard, post.Left, post.Right);
                     if (std::fabs(you.X - guard.X) < post.Half + kBodyHalf && you.Y < post.Floor + post.Height && you.Y + kBodyHeight > post.Floor)
-                        Caught(you);
+                        Task<Caught>::Call(you);
                 }
                 if (you.Health <= 0)
                     return Restart(at, kCaught);

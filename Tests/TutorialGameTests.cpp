@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -747,12 +748,19 @@ namespace Manifold::Tests
             std::vector<std::uint8_t> code(text->Size);
             CHECK(hero.Game.Read(text->Base, code.data(), code.size()));
             std::vector<std::uint64_t> jumps;
+            const auto called = [&](std::size_t at) {
+                std::int32_t distance = 0;
+                std::memcpy(&distance, &code[at + 1], 4);
+                return code[at] == 0xE8 ? text->Base + at + 5 + static_cast<std::uint64_t>(static_cast<std::int64_t>(distance)) : 0;
+            };
+            // The rules call the damage through the entry that gives the registers back.
+            std::uint64_t entry = 0;
+            for (std::size_t i = 0; i + 5 < code.size() && entry == 0; ++i)
+                entry = called(i) == damage ? text->Base + (i & ~std::size_t{ 0xF }) : 0;
             for (std::size_t i = 5; i + 10 < code.size(); ++i)
             {
-                std::int32_t call = 0;
-                std::memcpy(&call, &code[i - 4], 4);
                 // Level 1 and 2: "is the one who was hit down?" after the call of the damage. Level 3: "are all lamps lit?" before the door.
-                const bool down = code[i - 5] == 0xE8 && text->Base + i + static_cast<std::uint64_t>(static_cast<std::int64_t>(call)) == damage && code[i] == 0x83 && code[i + 2] == 0x10 &&
+                const bool down = called(i - 5) <= entry && called(i - 5) + 0x80 > entry && code[i] == 0x83 && code[i + 2] == 0x10 &&
                     code[i + 3] == 0 && code[i + 4] == 0x0F && code[i + 5] == 0x8F;
                 const bool lit = code[i] == 0x83 && code[i + 2] == kEnd - 1 && code[i + 3] == 0x0F && code[i + 4] == 0x85;
                 if (level < 3 ? down : lit)
@@ -847,6 +855,134 @@ namespace Manifold::Tests
             CHECK(hero.Game.Running());
         }
 
+        // Every function of the learner's code leaves a number in a register, in which the rules may have kept a fact.
+        // Nothing is won by that, and the game goes on as if nothing had happened.
+        void RegistersDoNotWin(const std::filesystem::path& program)
+        {
+            constexpr std::size_t kStub = 0x100;
+            std::unique_ptr<Learner> learner;
+            std::uint64_t cave = 0;
+            std::vector<std::vector<std::uint8_t>> ends;
+            const auto open = [&](int level) {
+                learner = std::make_unique<Learner>(program);
+                learner->Hero.GoTo(level);
+                ends.clear();
+                const auto task = learner->Hero.Game.FindSection(".task");
+                CHECK(task.has_value());
+                if (!task)
+                    return;
+                cave = learner->Core().Process()->Allocate(0x4000, PAGE_EXECUTE_READWRITE, task->Base).ValueOr(0);
+                std::vector<Disasm::Instruction> function;
+                for (std::uint64_t at = task->Base; at < task->Base + task->Size;)
+                {
+                    const Disasm::Instruction instruction = learner->Read(at);
+                    at = instruction.Next();
+                    if (instruction.IsNop)
+                        continue;
+                    function.push_back(instruction);
+                    if (instruction.Mnemonic != "ret")
+                        continue;
+                    // The last instructions move into the cave, a jump to it takes their place.
+                    std::vector<std::uint8_t> end;
+                    while (end.size() + 1 < 5)
+                    {
+                        function.pop_back();
+                        const Disasm::Instruction& last = function.back();
+                        CHECK_MSG(!last.Memory.RipRelative, last.Text());
+                        end.insert(end.begin(), last.Bytes.begin(), last.Bytes.begin() + last.Length);
+                    }
+                    const auto away = static_cast<std::int32_t>(cave + ends.size() * kStub - (function.back().Address + 5));
+                    std::uint8_t jump[5] = { 0xE9 };
+                    std::memcpy(jump + 1, &away, 4);
+                    CHECK(learner->Hero.Game.Write(function.back().Address, jump, sizeof(jump)));
+                    ends.push_back(end);
+                    function.clear();
+                }
+                CHECK_MSG(cave != 0 && ends.size() == 13, std::to_string(ends.size()) + " functions");
+            };
+            const auto leave = [&](std::vector<std::uint8_t> load, std::int32_t number) {
+                const auto* bytes = reinterpret_cast<const std::uint8_t*>(&number);
+                load.insert(load.end(), bytes, bytes + 4);
+                // The number of eax also goes into xmm6 to xmm15.
+                for (std::uint8_t i = 6; load[0] == 0xB8 && i < 16; ++i)
+                    load.insert(load.end(), { 0x66, static_cast<std::uint8_t>(i < 8 ? 0x40 : 0x44), 0x0F, 0x6E, static_cast<std::uint8_t>(0xC0 | (i & 7) << 3) });
+                load.push_back(0xC3);
+                for (std::size_t i = 0; i < ends.size(); ++i)
+                {
+                    std::vector<std::uint8_t> stub = ends[i];
+                    stub.insert(stub.end(), load.begin(), load.end());
+                    CHECK(learner->Hero.Game.Write(cave + i * kStub, stub.data(), stub.size()));
+                }
+            };
+            const std::vector<std::vector<std::uint8_t>> registers = { { 0xB8 }, { 0xBB }, { 0xBD }, { 0xBE }, { 0xBF }, { 0x41, 0xBC }, { 0x41, 0xBD }, { 0x41, 0xBE }, { 0x41, 0xBF } };
+            for (int level = 1; level <= 3; ++level)
+            {
+                const int start = level == 1 ? kPlay1 : level == 2 ? kPlay2 : kPlay3;
+                std::string won;
+                int ended = 0;
+                open(level);
+                for (const std::vector<std::uint8_t>& load : registers)
+                {
+                    for (const std::int32_t number : { 0, 1, 2, 3, 4, 5, 6, 7, 8, 70, 71, -1 })
+                    {
+                        Player& hero = learner->Hero;
+                        leave(load, number);
+                        std::atomic<bool> answered{ false };
+                        std::thread patience([&, handle = hero.Game.Handle()] {
+                            for (int i = 0; i < 400 && !answered; ++i)
+                                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                            if (!answered)
+                                ::TerminateProcess(handle, 1);
+                        });
+                        hero.Game.Say("jump");
+                        hero.Hold("right", 20);
+                        hero.Game.Say("shoot");
+                        hero.Tick(900);
+                        const int place = hero.Place();
+                        answered = true;
+                        patience.join();
+                        if (place == start)
+                        {
+                            hero.Game.Say("restart");
+                            continue;
+                        }
+                        ended += !hero.Game.Running();
+                        if (hero.Game.Running())
+                            won += " " + Hex(load.back()) + "=" + std::to_string(number) + ":" + std::to_string(place);
+                        open(level);
+                    }
+                }
+                CHECK_MSG(won.empty(), "level " + std::to_string(level) + ", register=number:place" + won);
+                CHECK_MSG(ended == 0, "level " + std::to_string(level) + ": the program ended or hung " + std::to_string(ended) + " times");
+                if (won.empty() && ended == 0)
+                    Win(learner->Hero, level);
+            }
+        }
+
+        // The code of the damage leaves a number in a register while a hit really wins level 1: the next place is the text of level 2, not another one.
+        void DamageGoesOneStep(const std::filesystem::path& program)
+        {
+            const std::vector<std::uint8_t> damage = { 0x29, 0x51, 0x10 };
+            std::string wrong;
+            for (const std::vector<std::uint8_t>& load : std::vector<std::vector<std::uint8_t>>{ { 0xBB }, { 0xBD }, { 0xBE }, { 0xBF }, { 0x41, 0xBC }, { 0x41, 0xBD }, { 0x41, 0xBE }, { 0x41, 0xBF } })
+            {
+                for (const std::uint8_t number : { 1, 2, 3, 4, 5, 6, 70 })
+                {
+                    Player hero(program);
+                    hero.GoTo(1);
+                    std::vector<std::uint8_t> code = load;
+                    code.insert(code.end(), { number, 0, 0, 0, 0x29, 0x51, 0x10, 0xC3 });
+                    const std::uint64_t at = hero.Game.Find(".task", damage.data(), damage.size());
+                    CHECK(at && hero.Game.Write(at, code.data(), code.size()) && hero.Set(hero.Fighter(1) + kHealth, 10));
+                    hero.Game.Say("shoot");
+                    hero.Tick(1500);
+                    if (const int place = hero.Place(); place != kText2)
+                        wrong += " " + Hex(load.back()) + "=" + std::to_string(number) + ":" + std::to_string(place);
+                }
+            }
+            CHECK_MSG(wrong.empty(), "register=number:place" + wrong);
+        }
+
         int RunGameTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -867,6 +1003,8 @@ namespace Manifold::Tests
                 timed("patches", [&] { PatchesDoNotWin(program, level); });
                 timed("strange values", [&] { StrangeValues(program, level); });
             }
+            timed("registers", [&] { RegistersDoNotWin(program); });
+            timed("damage", [&] { DamageGoesOneStep(program); });
             timed("old addresses", [&] { OldAddressesStayFrozen(program); });
             return Totals().Failures - before;
         }
