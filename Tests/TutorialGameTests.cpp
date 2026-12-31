@@ -1157,6 +1157,18 @@ namespace Manifold::Tests
             ::ResumeThread(info.hThread);
             ::Sleep(50);
             CHECK_MSG(walked() > slow + 0.3f * 8.0f, "0.4 s in one picture bring the player from " + std::to_string(slow) + " to " + std::to_string(walked()));
+            // Windows keeps the thread while the window is moved, and after Alt alone until the next key. The game goes on.
+            for (const WPARAM kept : { SC_MOVE, SC_KEYMENU })
+            {
+                ::PostMessageW(window, WM_SYSCOMMAND, kept, 0);
+                ::Sleep(100);
+                const float from = walked();
+                ::Sleep(200);
+                CHECK_MSG(walked() > from, "x stays at " + std::to_string(from) + (kept == SC_MOVE ? " while the window is moved" : " after Alt"));
+                ::PostMessageW(window, WM_KEYDOWN, VK_ESCAPE, 1);
+                ::PostMessageW(window, WM_KEYUP, VK_ESCAPE, 1);
+                ::Sleep(100);
+            }
             ::ShowWindow(window, SW_MINIMIZE);
             CHECK(::IsIconic(window));
             ::Sleep(100);

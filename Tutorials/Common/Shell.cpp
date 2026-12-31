@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cwchar>
+#include <functional>
 #include <iostream>
 #include <iterator>
 
@@ -36,6 +37,8 @@ namespace Tutorial
 
         UINT g_width = 0;
         UINT g_height = 0;
+        // ∑ Windows keeps the thread in a loop of its own while the window is moved or an edge is pulled. Without this the game stands still there and the old picture is stretched.
+        std::function<void()> g_picture;
 
         float ScaleOf(HWND window)
         {
@@ -94,6 +97,20 @@ namespace Tutorial
                 SetStyle(static_cast<float>(LOWORD(wide)) / USER_DEFAULT_SCREEN_DPI);
                 return 0;
             }
+            case WM_ENTERSIZEMOVE:
+                ::SetTimer(window, 1, 15, nullptr);
+                return 0;
+            case WM_EXITSIZEMOVE:
+                ::KillTimer(window, 1);
+                return 0;
+            case WM_TIMER:
+                g_picture();
+                return 0;
+            case WM_SYSCOMMAND:
+                // ∑ Alt alone would wait for a key of a menu that is not there.
+                if ((wide & 0xFFF0) == SC_KEYMENU && lng == 0)
+                    return 0;
+                break;
             case WM_DESTROY:
                 ::PostQuitMessage(0);
                 return 0;
@@ -201,6 +218,31 @@ namespace Tutorial
             UINT fitWidth = g_width;
             UINT fitHeight = g_height;
             auto last = std::chrono::steady_clock::now();
+            const auto picture = [&]() -> const wchar_t* {
+                const auto now = std::chrono::steady_clock::now();
+                // ∑ A speedhack makes every picture last longer. Less than this would end its effect at a speed a learner tries.
+                const double seconds = std::min(std::chrono::duration<double>(now - last).count(), 0.5);
+                last = now;
+                if (::IsIconic(window))
+                {
+                    // ∑ The learner may have the tutorial minimized while they work in the other program.
+                    program.Update(seconds);
+                    ::Sleep(15);
+                    return nullptr;
+                }
+                if (g_width != fitWidth || g_height != fitHeight)
+                {
+                    fitWidth = g_width;
+                    fitHeight = g_height;
+                    if (!graphics.Fit())
+                        return L"The picture could not be fitted to the window.";
+                }
+                // shortcut: a lost graphics device ends the tutorial, recreate it when someone meets that
+                if (!Frame(graphics, program, title + std::size(L"Manifold"), window, seconds))
+                    return L"The graphics device was lost. Please start the tutorial again.";
+                return nullptr;
+            };
+            g_picture = [&] { picture(); };
             bool running = true;
             int quiet = 0;  // pictures since the last message
             while (running)
@@ -215,27 +257,8 @@ namespace Tutorial
                 }
                 if (!running)
                     break;
-                const auto now = std::chrono::steady_clock::now();
-                // ∑ A speedhack makes every picture last longer. Less than this would end its effect at a speed a learner tries.
-                const double seconds = std::min(std::chrono::duration<double>(now - last).count(), 0.5);
-                last = now;
-                if (::IsIconic(window))
-                {
-                    // ∑ The learner may have the tutorial minimized while they work in the other program.
-                    program.Update(seconds);
-                    ::Sleep(15);
-                    continue;
-                }
-                if (g_width != fitWidth || g_height != fitHeight)
-                {
-                    fitWidth = g_width;
-                    fitHeight = g_height;
-                    if (!graphics.Fit())
-                        return fail(L"The picture could not be fitted to the window.");
-                }
-                // shortcut: a lost graphics device ends the tutorial, recreate it when someone meets that
-                if (!Frame(graphics, program, title + std::size(L"Manifold"), window, seconds))
-                    return fail(L"The graphics device was lost. Please start the tutorial again.");
+                if (const wchar_t* const why = picture())
+                    return fail(why);
                 if (!program.Plays() && ++quiet > 30)
                     ::Sleep(15);
             }
