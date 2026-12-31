@@ -17,6 +17,7 @@
 #include "Target/Process.h"
 #include "Target/RemoteCall.h"
 #include "UI/MonoWindow.h"
+#include "UI/Theme.h"
 #include "UI/UnrealWindow.h"
 #include "UI/UiHost.h"
 #include "UI/UpdateDialog.h"
@@ -31,6 +32,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -2776,6 +2778,128 @@ namespace Manifold::Tests
             CHECK_EQ(PlayerFields(engine), "b0");
             TypeOver(frames, workspace, "Renamed");
             CHECK_MSG(PlayerFields(engine) == "b0" && !engine.Table().Dirty(), "Rename, opened for one table, renamed the structure of the table opened meanwhile: " + PlayerFields(engine));
+        }
+
+        // With several addresses in Structure Dissect, a value that reads differently from Value 1 has the colour of a changed value.
+        void DissectMarksDifferences()
+        {
+            alignas(16) static std::uint8_t blocks[3][16] = {};
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.LoadTable(WritePlayer("differences.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"team\"/>"), false).Ok());
+            CHECK(engine.Lua().Run("registerCustomTypeLua('Not 9', 1, function(a) reads = (reads or 0) + 1 if a == 9 then error('no value') end return a end, function(v) return v end)", "a custom type").Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(blocks[0]), "Player");
+            frames.Frames(workspace, 5);
+            ImGuiWindow* dissect = nullptr;
+            for (ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+            {
+                if (candidate->WasActive && !candidate->ParentWindow && std::string(candidate->Name).find("Structure Dissect") != std::string::npos)
+                    dissect = candidate;
+            }
+            Table::StructDefinition* player = engine.Structures().Find("Player");
+            CHECK(dissect && player && player->Fields.size() == 1);
+            if (!dissect || !player || player->Fields.size() != 1)
+                return;
+            Table::StructField& field = player->Fields.front();
+
+            // One letter per value column of the only row: T as any value, A as an address, M muted, D as a difference, - no text in one of these colours, ? several.
+            const auto colours = [&] {
+                frames.Frames(workspace, 2);
+                const std::pair<ImU32, char> known[] = { { ImGui::GetColorU32(ManifoldTheme::Text), 'T' }, { ImGui::GetColorU32(ManifoldTheme::AddressText), 'A' },
+                    { ImGui::GetColorU32(ManifoldTheme::Muted), 'M' }, { ImGui::GetColorU32(ManifoldTheme::Changed), 'D' } };
+                std::string text;
+                ImGuiTable* table = ImGui::TableFindByID(ImHashStr("##fields", 0, dissect->ID));
+                for (int column = 4; table && column < table->ColumnsCount; ++column)
+                {
+                    const float top = table->OuterRect.Min.y + ImGui::TableGetInstanceData(table, 0)->LastFrozenHeight;
+                    char cell = '-';
+                    for (const ImDrawVert& vertex : table->InnerWindow->DrawList->VtxBuffer)
+                    {
+                        if (vertex.pos.y < top || vertex.pos.x < table->Columns[column].WorkMinX || vertex.pos.x > table->Columns[column].WorkMaxX)
+                            continue;
+                        const auto found = std::find_if(std::begin(known), std::end(known), [&](const auto& item) { return item.first == vertex.col; });
+                        if (found != std::end(known))   // not the mark of the selected row
+                            cell = cell == '-' || cell == found->second ? found->second : '?';
+                    }
+                    text += cell;
+                }
+                return text;
+            };
+            const auto check = [&](const char* what, const std::string& expected, std::size_t from = 0) {
+                const std::string shown = colours();
+                CHECK_MSG(shown.size() > from && shown.substr(from) == expected, std::string(what) + ": drawn as " + shown + ", not " + expected);
+            };
+            const auto put = [&](const auto& a, const auto& b, const auto& c) {
+                std::memcpy(blocks[0], &a, sizeof(a));
+                std::memcpy(blocks[1], &b, sizeof(b));
+                std::memcpy(blocks[2], &c, sizeof(c));
+            };
+            const auto address = [&](int column, std::uint64_t value) {
+                frames.Frame([&] {
+                    ImGui::FocusWindow(dissect);
+                    ImGui::ActivateItemByID(ImHashStr("##address", 0, ImHashData(&column, sizeof(column), dissect->ID)));
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 2);
+                TypeOver(frames, workspace, Hex(value).c_str());
+            };
+
+            put(1, 2, 2);
+            check("one address", "T");
+            field.CustomType = "Not 9";
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_Enter, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            CHECK(ImGui::GetIO().WantTextInput && engine.Lua().Run("assert(reads > 0) reads = 0", "reads before").Ok());
+            frames.Frames(workspace, 3);
+            CHECK_MSG(engine.Lua().Run("assert(reads == 0)", "reads").Ok(), "the only value is read for a comparison while it is edited");
+            frames.Key(workspace, ImGuiKey_Escape);
+            field.CustomType.clear();
+            for (const int column : { 1, 2 })
+            {
+                frames.Press(workspace, InnerWindow("Structure Dissect"), ImGuiKey_A, ImGuiMod_Ctrl);
+                address(column, reinterpret_cast<std::uintptr_t>(blocks[column]));
+            }
+            check("1, 2, 2", "TDD");
+            put(2, 2, 1);
+            check("2, 2, 1", "TTD");
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_Enter, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            CHECK_MSG(ImGui::GetIO().WantTextInput, "Enter did not open the editor of Value 1");
+            check("2, 2, 1 while Value 1 is edited", "TD", 1);
+            frames.Key(workspace, ImGuiKey_Escape);
+            check("2, 2, 1 after the edit", "TTD");
+
+            field.Type = Scan::ValueType::Float;
+            put(1.0f, std::nextafter(1.0f, 2.0f), 1.5f);
+            check("the floats 1, 1.0000001 (shown as 1) and 1.5", "TTD");
+            field.Type = Scan::ValueType::Binary;
+            put(1, 3, 2);
+            check("bit 0 of 1, 3 and 2", "TTD");
+            field.Type = Scan::ValueType::String;
+            put(0, 0, 'a');
+            check("two empty texts and an a", "--D");
+            field.Type = Scan::ValueType::Pointer;
+            put(std::uint64_t(16), std::uint64_t(16), std::uint64_t(32));
+            check("the pointers 10, 10 and 20", "AAD");
+            field.Type = Scan::ValueType::Byte;
+            field.CustomType = "Not 9";
+            put(5, 9, 6);
+            check("5, a value its custom type cannot read and 6", "TTD");
+            put(9, 5, 5);
+            check("a Value 1 its custom type cannot read, 5 and 5", "TTT");
+
+            field.CustomType.clear();
+            address(2, 0x10);
+            check("9, 5 and no memory", "TDM");
+            address(0, 0x10);
+            check("no memory, 5 and no memory", "MTM");
+            engine.NewTable();
         }
 
         // What the Assemble box starts with after a double click on a line in the middle of the listing.
@@ -5865,6 +5989,7 @@ namespace Manifold::Tests
             DissectNextOfAClass();
             DissectOpensAPointerToItsOwnStructure();
             DissectRenameAfterDrop();
+            DissectMarksDifferences();
             AssembleBoxMeansTheSame();
             AssembleBoxOnABreakpoint(target);
             HexViewEditsTheMarkedCell();

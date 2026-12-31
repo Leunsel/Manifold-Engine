@@ -2231,6 +2231,7 @@ namespace Manifold::UI
         Muted(TypeLabel(field));
 
         std::vector<std::uint8_t> bytes;
+        std::string first = "??";
         for (std::size_t column = 0; column < addresses.size(); ++column)
         {
             ImGui::TableNextColumn();
@@ -2240,7 +2241,8 @@ namespace Manifold::UI
                 Muted("??");
                 continue;
             }
-            if (column == 0 && m_editPath == fieldPath && m_editCell == EditCell::Value)
+            const bool editing = column == 0 && m_editPath == fieldPath && m_editCell == EditCell::Value;
+            if (editing)
             {
                 const bool entered = cellEditor("##value");
                 if (entered && ShowsBits(field))
@@ -2266,12 +2268,15 @@ namespace Manifold::UI
                 }
                 if (ImGui::IsKeyPressed(ImGuiKey_Escape))
                     m_editPath.clear();
-                continue;
+                // ∑ Value 1 is read while it is edited too: the other columns are compared with it.
+                if (addresses.size() == 1)
+                    continue;
             }
             bytes.assign(static_cast<std::size_t>(FieldWidth(field, pointerSize)), 0);
             if (!ReadField(row.Block, column, address, bytes.data(), bytes.size()))
             {
-                Muted("??");
+                if (!editing)
+                    Muted("??");
                 continue;
             }
             std::string text = FieldText(field, bytes, address, pointerSize);
@@ -2282,8 +2287,13 @@ namespace Manifold::UI
                 const std::string described = m_engine.Describe(value);
                 text = "P->" + Hex(value) + (described != Hex(value) ? "  " + described : "");
             }
+            if (column == 0)
+                first = text;
+            if (editing)
+                continue;
+            const bool differs = text != first && text != "??" && first != "??";
             PushMono();
-            ImGui::PushStyleColor(ImGuiCol_Text, pointer ? ManifoldTheme::AddressText : ManifoldTheme::Text);
+            ImGui::PushStyleColor(ImGuiCol_Text, differs ? ManifoldTheme::Changed : pointer ? ManifoldTheme::AddressText : ManifoldTheme::Text);
             ImGui::TextUnformatted(text.c_str());
             ImGui::PopStyleColor();
             PopMono();
