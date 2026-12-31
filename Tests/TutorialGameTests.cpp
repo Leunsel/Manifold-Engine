@@ -228,6 +228,8 @@ namespace Manifold::Tests
             explicit Learner(const std::filesystem::path& program) : Hero(program), m_core(std::make_unique<Engine>(m_settings))
             {
                 m_settings.ScanMapped = false;
+                // ∑ A program that has just been built starts slowly, and before it runs it has no list of modules to open.
+                Hero.Game.Say("place");
                 const Status opened = m_core->OpenProcess(MakeProcessId(Hero.Game.Id()));
                 CHECK_MSG(opened.Ok(), opened.Text);
             }
