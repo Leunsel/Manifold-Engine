@@ -110,6 +110,8 @@ namespace Tutorial
                 for (int i = 0; i < steps && LevelOf(at) != 0; ++i)
                     at = Step(at);
                 m_page = at;
+                // ∑ Nothing reads the keys while the window is minimized, and time goes on there.
+                m_window = 0;
             }
 
             void Draw() override;

@@ -1012,6 +1012,70 @@ namespace Manifold::Tests
             CHECK_EQ(hero.Place(), kPlay3 + 32);
         }
 
+        // In its window: a key that is down when the window is minimised does not stay down.
+        void MinimisedWindowDropsKeys(const std::filesystem::path& program, wchar_t* desktop)
+        {
+            Player place(program);
+            place.GoTo(1);
+            const auto moduleOf = [](HANDLE process) {
+                HMODULE module = nullptr;
+                DWORD needed = 0;
+                ::EnumProcessModules(process, &module, sizeof(module), &needed);
+                return reinterpret_cast<std::uint64_t>(module);
+            };
+            const std::uint64_t anchor = place.Anchor() - moduleOf(place.Game.Handle());
+
+            STARTUPINFOW startup{ sizeof(startup) };
+            startup.lpDesktop = desktop;
+            PROCESS_INFORMATION info{};
+            std::wstring command = L"\"" + program.wstring() + L"\"";
+            CHECK(::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &info));
+            HWND window = nullptr;
+            for (int i = 0; i < 200 && !window; ++i)
+            {
+                ::Sleep(50);
+                for (HWND next = nullptr; (next = ::FindWindowExW(nullptr, next, L"ManifoldTutorial", nullptr)) != nullptr;)
+                {
+                    DWORD owner = 0;
+                    ::GetWindowThreadProcessId(next, &owner);
+                    if (owner == info.dwProcessId && ::IsWindowVisible(next))
+                        window = next;
+                }
+            }
+            CHECK_MSG(window != nullptr, "the tutorial shows no window");
+            const auto walked = [&] {
+                std::uint64_t at = 0;
+                float x = 0.0f;
+                SIZE_T moved = 0;
+                for (const std::uint64_t cell : { moduleOf(info.hProcess) + anchor, std::uint64_t{ 0 } })
+                    ::ReadProcessMemory(info.hProcess, reinterpret_cast<const void*>(cell ? cell : at), &at, sizeof(at), &moved);
+                ::ReadProcessMemory(info.hProcess, reinterpret_cast<const void*>(at + kX), &x, sizeof(x), &moved);
+                return x;
+            };
+            ::Sleep(300);
+            const int scale = static_cast<int>(::GetDpiForWindow(window));
+            const LPARAM play = MAKELPARAM(194 * scale / 96, 325 * scale / 96);
+            ::PostMessageW(window, WM_MOUSEMOVE, 0, play);
+            ::PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, play);
+            ::PostMessageW(window, WM_LBUTTONUP, 0, play);
+            ::Sleep(300);
+            CHECK_EQ(walked(), 3.0f);
+            ::PostMessageW(window, WM_KEYDOWN, 'D', 1);
+            ::Sleep(200);
+            CHECK_MSG(walked() > 3.0f, "x " + std::to_string(walked()));
+            ::ShowWindow(window, SW_MINIMIZE);
+            CHECK(::IsIconic(window));
+            ::Sleep(100);
+            const float before = walked();
+            ::Sleep(400);
+            CHECK_MSG(walked() == before, "x went on from " + std::to_string(before) + " to " + std::to_string(walked()) + " in the minimised window");
+            ::PostMessageW(window, WM_CLOSE, 0, 0);
+            CHECK_MSG(::WaitForSingleObject(info.hProcess, 3000) == WAIT_OBJECT_0, "the tutorial does not close");
+            ::TerminateProcess(info.hProcess, 1);
+            ::CloseHandle(info.hThread);
+            ::CloseHandle(info.hProcess);
+        }
+
         int RunGameTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1036,6 +1100,17 @@ namespace Manifold::Tests
             timed("registers", [&] { RegistersDoNotWin(program); });
             timed("damage", [&] { DamageGoesOneStep(program); });
             timed("old addresses", [&] { OldAddressesStayFrozen(program); });
+            // On a desktop of its own, so that no window appears on the one somebody works on.
+            wchar_t name[] = L"Manifold game tutorial tests";
+            const HDESK desktop = ::CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+            CHECK(desktop != nullptr);
+            timed("window", [&] {
+                std::thread([&] {
+                    CHECK(::SetThreadDesktop(desktop));
+                    MinimisedWindowDropsKeys(program, name);
+                }).join();
+            });
+            ::CloseDesktop(desktop);
             return Totals().Failures - before;
         }
     }
