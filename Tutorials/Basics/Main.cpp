@@ -634,7 +634,7 @@ namespace Tutorial
                     const int* const number = Number(m_shown);
                     const bool testing = Testing(m_shown);
                     const float since = testing ? static_cast<float>(kMoveSeconds - m_left) : pressed.What == 'm' ? pressed.Ago : 1.0f;
-                    DrawBlocks({ .Seals = page == OnePointer ? &m_purseSeal : m_fleetSeals, .Count = page == OnePointer ? 1 : 4, .Linked = number != nullptr, .Held = number && *number == kHeld,
+                    DrawBlocks({ .Seals = page == OnePointer ? &m_purseSeal : m_fleetSeals, .Count = page == OnePointer ? 1 : 4, .Linked = number != nullptr, .Held = m_whole && number && *number == kHeld,
                         .Since = since >= 0.0f && since <= 1.0f ? since : 1.0f, .Moves = testing ? static_cast<int>(m_shown % kStages) : 0 });
                     break;
                 }
