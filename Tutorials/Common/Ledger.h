@@ -8,7 +8,7 @@
 
 namespace Tutorial
 {
-    // Task<Code>::Call(...) calls the learner's code and gives every register its old value back.
+    // Task<Code>::Call(...) calls the learner's code and gives every register that a function has to keep its old value back.
     // ∑ The learner may leave anything in a register, and the rules may have kept the place of the ledger, a pointer to who
     //   was hit or a counter there: changed, it would be the next step without the work. The compiler has no word for that.
     template <auto Code>
