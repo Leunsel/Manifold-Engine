@@ -86,8 +86,8 @@ namespace Tutorial
             return static_cast<T*>(block ? block : ::VirtualAlloc(nullptr, sizeof(T), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
         }
 
-        // ∑ A call leaves copies of the numbers on the stack, and a scan would find them beside the real ones for good.
-        //   So Draw and Command only call the real work, which is never inlined, and wipe the stack it used.
+        // ∑ A call leaves copies of the numbers on the stack. In the window the next frame writes over them; without one they would stay, and
+        //   a scan would find them beside the real ones. So Command only calls the real work, which is never inlined, and wipes the stack it used.
         __declspec(noinline) void WipeStack()
         {
             // SecureZeroMemory is not enough here: clang sees that nobody reads the array and drops the call.
@@ -182,20 +182,6 @@ namespace Tutorial
 
             void Draw() override
             {
-                DrawPage();
-                WipeStack();
-            }
-
-            std::string Command(std::string_view line) override
-            {
-                std::string answer = Answer(line);
-                WipeStack();
-                return answer;
-            }
-
-        private:
-            __declspec(noinline) void DrawPage()
-            {
                 ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
                 const std::uint32_t page = std::min<std::uint32_t>(m_shown / kStages, Finished);
                 const Lesson& lesson = kLessons[page];
@@ -213,11 +199,12 @@ namespace Tutorial
                     m_note > NoNote && m_note < NoteCount ? kNotes[m_note] :
                     solved && page != Welcome ? "Done. Go on with Next." :
                                                 "";
-                const float wrap = std::min(ImGui::GetContentRegionAvail().x, unit * 46.0f);
+                const float longest = unit * 46.0f;
+                const float wrap = std::min(ImGui::GetContentRegionAvail().x, longest);
                 const float footer = ImGui::GetFrameHeight() + ImGui::CalcTextSize(*below ? below : " ", nullptr, false, wrap).y + style.ItemSpacing.y * 3.0f;
                 ImGui::PushID(static_cast<int>(page));
                 ImGui::BeginChild("##page", ImVec2(0.0f, std::max(unit * 4.0f, ImGui::GetContentRegionAvail().y - footer)), ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding);
-                const float width = std::min(ImGui::GetContentRegionAvail().x, unit * 46.0f);
+                const float width = std::min(ImGui::GetContentRegionAvail().x, longest);
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
                 ImGui::TextUnformatted(lesson.Text);
                 if (page == Welcome)
@@ -248,6 +235,14 @@ namespace Tutorial
                 }
             }
 
+            std::string Command(std::string_view line) override
+            {
+                std::string answer = Answer(line);
+                WipeStack();
+                return answer;
+            }
+
+        private:
             __declspec(noinline) std::string Answer(std::string_view line)
             {
                 const auto place = m_ledger.Place();
