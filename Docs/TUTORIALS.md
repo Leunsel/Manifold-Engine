@@ -16,10 +16,10 @@ The learner may change everything a task is about: its values, its pointers, its
 1. **No progress in memory.** The place in the tutorial is a number that exists only as a seal (`Ledger`). A step counter, a "solved" flag, a count of passed rounds or the state of a button is never stored. Such a value either follows from the task at the moment of the click, or it is a place of the ledger.
 2. **A button is not a check.** Whether Next is grey is drawn from the state of the task. The click looks at the task again, whatever the button looked like.
 3. **The check watches the work, not the result**, wherever the result alone could be typed in. Code that must change is called several times with fresh random values. A pointer must hold through moves the program makes itself.
-4. **Code outside the task counts.** The seal covers the program's code and constants. A patched jump in a check does not open the next step; it stops the progress until the code is whole again. The learner's code is marked `TASK_CODE` and lies in a section of its own, which may be changed.
+4. **Code outside the task counts.** The seal covers the program's code and constants, and it is looked at when a check begins and when its result is noted. A jump of a check that is patched at one of these moments stops the progress until the code is whole again. The learner's code is marked `TASK_CODE` and lies in a section of its own, which may be changed.
 5. **Nothing punishes.** When the seal does not fit, the task stays on the screen, a line says what is wrong, and undoing the change is enough to go on.
 
-What this does not stop: someone who takes the ledger apart and calls it, or rebuilds the seal. That is more work than the tutorial, and a program can not keep anything from the person who controls its memory.
+What this does not stop: someone who takes the ledger apart and calls it, or rebuilds the seal; a thread that patches a jump of a check only while the check runs; the learner's code when it goes back to another place of the program than the one that called it, or writes to the stack of the check; a program that stands still while all its new blocks are looked through or filled with one number. That is more work than the tutorial, and a program can not keep anything from the person who controls its memory.
 
 ## Without a window
 
