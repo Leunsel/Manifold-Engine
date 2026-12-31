@@ -1327,7 +1327,7 @@ namespace Manifold::UI
         }
     }
 
-    void StructureWindow::RunFieldCommand(Command command, Table::StructDefinition& definition, Table::StructField& field, std::uint64_t address, const std::string& path, int pointerSize)
+    void StructureWindow::RunFieldCommand(Command command, Table::StructDefinition& definition, Table::StructField& field, std::uint64_t address, const std::string& path, int pointerSize, std::size_t column)
     {
         const bool readable = address != 0 && m_engine.HasProcess();
         const int watchSize = std::min(8, FieldWidth(field, pointerSize));
@@ -1338,7 +1338,7 @@ namespace Manifold::UI
             {
                 m_editPath = path;
                 m_editCell = EditCell::Value;
-                m_editColumn = 0;
+                m_editColumn = column;
                 m_editText.clear();
                 std::vector<std::uint8_t> bytes(static_cast<std::size_t>(FieldWidth(field, pointerSize)));
                 if (m_engine.Process()->ReadExact(address, bytes.data(), bytes.size()))
@@ -1374,7 +1374,7 @@ namespace Manifold::UI
         case Command::FieldToAddressList:
             if (m_selected.size() > 1 && m_selected.count(path))
             {
-                AddSelectionToAddressList();
+                AddSelectionToAddressList(column);
             }
             else if (readable)
             {
@@ -1406,7 +1406,7 @@ namespace Manifold::UI
         }
     }
 
-    void StructureWindow::AddSelectionToAddressList()
+    void StructureWindow::AddSelectionToAddressList(std::size_t column)
     {
         if (!m_engine.HasProcess())
             return;
@@ -1417,7 +1417,7 @@ namespace Manifold::UI
             const Block& block = m_blocks[static_cast<std::size_t>(row.Block)];
             if (!m_selected.count(FieldKey(block.Path, field.Offset, row.Twin)))
                 continue;
-            const std::uint64_t address = block.Bases.empty() ? 0 : FieldAddress(block.Bases.front(), field.Offset);
+            const std::uint64_t address = column < block.Bases.size() ? FieldAddress(block.Bases[column], field.Offset) : 0;
             if (!address)
                 continue;
             AddFieldRecord(m_engine, field, m_engine.Symbols().ModuleOffset(address), nullptr, row.Depth);
@@ -2641,28 +2641,23 @@ namespace Manifold::UI
     void StructureWindow::FieldMenu(Table::StructDefinition& definition, Table::StructField& field, const std::vector<std::uint64_t>& addresses, const std::string& path)
     {
         const int pointerSize = m_engine.HasProcess() ? m_engine.Process()->PointerSize() : 8;
-        const std::uint64_t first = addresses.empty() ? 0 : addresses.front();
+        const std::uint64_t address = m_menuColumn < addresses.size() ? addresses[m_menuColumn] : 0;
         const bool multi = m_selected.size() > 1 && m_selected.count(path) > 0;
         const auto item = [&](const char* label, Command command, bool enabled = true)
             {
                 if (CommandItem(label, command, false, enabled))
-                    RunFieldCommand(command, definition, field, first, path, pointerSize);
+                    RunFieldCommand(command, definition, field, address, path, pointerSize, m_menuColumn);
             };
         if (multi)
             ImGui::TextDisabled("%zu fields selected", m_selected.size());
         else
             ImGui::TextDisabled("%s", field.Name.c_str());
         ImGui::Separator();
-        const std::uint64_t clicked = m_menuColumn < addresses.size() ? addresses[m_menuColumn] : 0;
-        if (CommandItem(ICON_FA_EDIT "  Change the Value", Command::ChangeFieldValue, false, clicked != 0 && m_engine.HasProcess()))
-        {
-            RunFieldCommand(Command::ChangeFieldValue, definition, field, clicked, path, pointerSize);
-            m_editColumn = m_menuColumn;
-        }
+        item(ICON_FA_EDIT "  Change the Value", Command::ChangeFieldValue, address != 0 && m_engine.HasProcess());
         item(ICON_FA_I_CURSOR "  Rename", Command::RenameField);
         item(ICON_FA_ARROWS_ALT_V "  Change the Offset", Command::ChangeFieldOffset, !multi);
-        if (ImGui::MenuItem(ICON_FA_COPY "  Copy the Address", nullptr, false, first != 0))
-            ImGui::SetClipboardText(Hex(first).c_str());
+        if (ImGui::MenuItem(ICON_FA_COPY "  Copy the Address", nullptr, false, address != 0))
+            ImGui::SetClipboardText(Hex(address).c_str());
         ImGui::Separator();
         const std::string copyLabel = multi ? ICON_FA_COPY "  Copy " + std::to_string(m_selected.size()) + " Fields" : std::string(ICON_FA_COPY "  Copy Field");
         item(copyLabel.c_str(), Command::CopyFields);
@@ -2683,7 +2678,7 @@ namespace Manifold::UI
         if (ImGui::BeginMenu(ICON_FA_EXCHANGE_ALT "  Type"))
         {
             std::vector<std::uint8_t> sample(64);
-            const bool sampled = first != 0 && m_engine.HasProcess() && m_engine.Process()->Read(first, sample.data(), sample.size()) >= 8;
+            const bool sampled = address != 0 && m_engine.HasProcess() && m_engine.Process()->Read(address, sample.data(), sample.size()) >= 8;
             const auto preview = [&](const Table::StructField& probe) -> std::string
                 {
                     if (!sampled)
@@ -2701,7 +2696,7 @@ namespace Manifold::UI
                     }
                     else
                     {
-                        text = FieldText(probe, std::span<const std::uint8_t>(sample.data(), size), first, pointerSize);
+                        text = FieldText(probe, std::span<const std::uint8_t>(sample.data(), size), address, pointerSize);
                     }
                     if (text.size() > 28)
                         text = text.substr(0, 27) + "\xE2\x80\xA6";
@@ -2837,7 +2832,7 @@ namespace Manifold::UI
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        ImGui::BeginDisabled(first == 0);
+        ImGui::BeginDisabled(address == 0);
         const std::string addLabel = multi ? ICON_FA_PLUS "  Add " + std::to_string(m_selected.size()) + " fields to the address list" : std::string(ICON_FA_PLUS "  Add to the Address List");
         item(addLabel.c_str(), Command::FieldToAddressList);
         item(ICON_FA_MEMORY "  Browse This Memory", Command::BrowseField);
@@ -2850,6 +2845,6 @@ namespace Manifold::UI
         item(ICON_FA_PLUS "  Insert 4 Bytes After", Command::InsertField);
         const std::string deleteLabel = multi ? ICON_FA_TRASH "  Delete " + std::to_string(m_selected.size()) + " fields" : std::string(ICON_FA_TRASH "  Delete Field");
         if (DangerCommandItem(deleteLabel.c_str(), Command::DeleteField))
-            RunFieldCommand(Command::DeleteField, definition, field, first, path, pointerSize);
+            RunFieldCommand(Command::DeleteField, definition, field, address, path, pointerSize);
     }
 }

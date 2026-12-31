@@ -387,7 +387,7 @@ Each runs in its own window with hit counts and the registers of the last hit. `
 - A pointer is any aligned value that points into committed memory, and a string stops before the next pointer.
 - The **Address** column shows where each field lies: the first address plus the offset and, below an expanded pointer, the address it points to plus the offset. View → Address Column hides it; a double-click browses the memory there, and the tooltip lists the address in every compared column.
 - The arrow keys move through the fields like a tree (Right opens a pointer, Left closes it).
-- A double-click on a value, or **Change the Value** in its menu, edits it at the address of its column; Enter edits Value 1.
+- A double-click on a value edits it at the address of its column. The right-click menu of a value works there too: changing it, copying the address, browsing, adding to the address list, finding out what accesses or writes to it. The menu of the other columns and the keys (Enter edits) take Value 1.
 - The line below the fields shows the pointer path of the selected field, `[[base+50]+28]+10`, which a click copies (right-click for the field names or the address).
 - Structures are saved in the table.
 
