@@ -499,7 +499,7 @@ namespace Tutorial
                 if (level == 1)
                 {
                     Paragraphs("Three small levels, and playing well wins none of them. Open this program in Manifold Engine (Process > Open Process) and change the game until you can win.\n\n"
-                        "The whole game world is yours: every value, every pointer and the code that works with them. The tutorial only looks at what happens in the game. A level is won when you really do there what the goal says.\n", ManifoldTheme::Label);
+                        "The whole game world is yours: every value, every pointer and the code that works with them. The tutorial only looks at what happens in the game. A level is won when you really do there what the goal says.\n\n", ManifoldTheme::Label);
                     Layout::Heading(text.Title);
                 }
                 Paragraphs(text.Story, ManifoldTheme::Label);
@@ -529,7 +529,7 @@ namespace Tutorial
             // An open hint takes its room from the picture. How much it needs is known from the last frame.
             static float hint = 0.0f;
             const float line = ImGui::GetFrameHeightWithSpacing();
-            const float height = std::max(ImGui::GetContentRegionAvail().y - line * 3.2f - hint, line * 8.0f);
+            const float height = std::max(ImGui::GetContentRegionAvail().y - line * 3.2f - hint, line * 6.0f);
             const bool click = DrawField(cast ? &*cast : nullptr, scene, height);
             Goal(text.Goal);
             ShowKeys(text);
