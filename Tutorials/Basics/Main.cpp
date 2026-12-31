@@ -37,6 +37,7 @@ namespace Tutorial
         constexpr int kFullBar = 500;
         constexpr int kHeld = 5000;
         constexpr std::size_t kPage = 0x1000;
+        constexpr int kTries = 16;
         constexpr const char* kNames[4] = { "Ada", "Ben", "Cora", "Dirk" };
 
         // What the last click showed, as the line above Next.
@@ -80,15 +81,18 @@ namespace Tutorial
         }
 
         // Memory of its own at an address nobody can guess, also not from the block before, and never given back: a frozen record may write to it at any time.
+        // Nothing when it does not lie where the program asked for it: then somebody else says where the blocks go.
         // shortcut: 4 KB for each block for as long as the program runs, reuse old ones when someone clicks a million times
         template <class T>
         T* NewBlock()
         {
-            const std::uintptr_t at = static_cast<std::uintptr_t>(Random(0x100, 0x7EFF)) << 32 | static_cast<std::uintptr_t>(Random(0, 0xFFFF)) << 16;
-            void* page = ::VirtualAlloc(reinterpret_cast<void*>(at), kPage, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-            if (!page)
-                page = ::VirtualAlloc(nullptr, kPage, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-            return reinterpret_cast<T*>(static_cast<char*>(page) + 8 * Random(0, static_cast<int>((kPage - sizeof(T)) / 8)));
+            for (int i = 0; i < kTries; ++i)
+            {
+                char* const page = reinterpret_cast<char*>(static_cast<std::uintptr_t>(Random(0x100, 0x7EFF)) << 32 | static_cast<std::uintptr_t>(Random(0, 0xFFFF)) << 16);
+                if (::VirtualAlloc(page, kPage, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == page)
+                    return reinterpret_cast<T*>(page + 8 * Random(0, static_cast<int>((kPage - sizeof(T)) / 8)));
+            }
+            return nullptr;
         }
 
         // ∑ A call leaves copies of the numbers on the stack. In the window the next frame writes over them; without one they would stay, and
@@ -119,7 +123,9 @@ namespace Tutorial
         // One fight on its own, with new fighters: nothing, or why it is not won.
         Note Fight()
         {
-            auto& ring = *NewBlock<Fighter[4]>();
+            auto* const ring = NewBlock<Fighter[4]>();
+            if (!ring)
+                return NobodyFell;
             int spots[4] = { 0, 1, 2, 3 };
             for (int i = 3; i > 0; --i)
                 std::swap(spots[i], spots[Random(0, i)]);
@@ -127,7 +133,7 @@ namespace Tutorial
             Fighter* sides[2][2];
             for (int i = 0; i < 4; ++i)
             {
-                Fighter& fighter = ring[spots[i]];
+                Fighter& fighter = (*ring)[spots[i]];
                 ::strcpy_s(fighter.Name, kNames[i]);
                 fighter.Level = Random(1, 20);
                 fighter.Health = static_cast<float>(Random(50, 150));
@@ -437,14 +443,14 @@ namespace Tutorial
 
             bool StartMove(std::uint32_t from, std::uint32_t to)
             {
-                if (!m_ledger.Move(from, to))
+                if (!MoveBlocks(to) || !m_ledger.Move(from, to))
                     return false;
                 m_left = kMoveSeconds;
-                MoveBlocks(to);
                 return true;
             }
 
-            void MoveBlocks(std::uint32_t place)
+            // Without new blocks everything stays as it was.
+            bool MoveBlocks(std::uint32_t place)
             {
                 // ∑ Any number while the test runs: with the program paused, a scan for four digits would find it without the pointer.
                 int wrong = Testing(place) ? Random(1, INT_MAX - 1) : Random(1000, kHeld - 1);
@@ -452,21 +458,29 @@ namespace Tutorial
                 if (place / kStages == OnePointer)
                 {
                     Purse* const purse = NewBlock<Purse>();
+                    if (!purse)
+                        return false;
                     purse->Coins = wrong;
                     m_purseSeal = Seal(purse, place);
                     m_purse = purse;
-                    return;
+                    return true;
                 }
                 Fleet* const fleet = NewBlock<Fleet>();
-                fleet->Lead = NewBlock<Ship>();
-                fleet->Lead->Drive = NewBlock<Engine>();
-                fleet->Lead->Drive->Battery = NewBlock<Cell>();
-                fleet->Lead->Drive->Battery->Charge = wrong;
+                Ship* const ship = NewBlock<Ship>();
+                Engine* const engine = NewBlock<Engine>();
+                Cell* const cell = NewBlock<Cell>();
+                if (!fleet || !ship || !engine || !cell)
+                    return false;
+                fleet->Lead = ship;
+                ship->Drive = engine;
+                engine->Battery = cell;
+                cell->Charge = wrong;
                 m_fleetSeals[0] = Seal(fleet, place);
-                m_fleetSeals[1] = Seal(fleet->Lead, place);
-                m_fleetSeals[2] = Seal(fleet->Lead->Drive, place);
-                m_fleetSeals[3] = Seal(fleet->Lead->Drive->Battery, place);
+                m_fleetSeals[1] = Seal(ship, place);
+                m_fleetSeals[2] = Seal(engine, place);
+                m_fleetSeals[3] = Seal(cell, place);
                 m_fleet = fleet;
+                return true;
             }
 
             bool ChangeHeld(std::uint32_t place)

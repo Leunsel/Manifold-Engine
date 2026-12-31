@@ -926,6 +926,60 @@ namespace Manifold::Tests
             }
         }
 
+        // One import with another function in it: every new block would be the command line, and one plain address right through all moves.
+        void CheckImports(const std::filesystem::path& program, const Finds& finds)
+        {
+            const auto import = [](Walk& walk, std::string_view name) -> std::uint64_t
+                {
+                    const auto head = walk.Get<std::array<std::uint8_t, 0x1000>>(walk.At(0));
+                    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(head.data() + reinterpret_cast<const IMAGE_DOS_HEADER*>(head.data())->e_lfanew);
+                    std::uint64_t at = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+                    for (auto module = walk.Get<IMAGE_IMPORT_DESCRIPTOR>(walk.At(at)); module.Name; module = walk.Get<IMAGE_IMPORT_DESCRIPTOR>(walk.At(at += sizeof(module))))
+                    {
+                        std::uint64_t i = 0;
+                        for (std::uint64_t text = 0; (text = walk.Get<std::uint64_t>(walk.At(module.OriginalFirstThunk + i))) != 0; i += 8)
+                        {
+                            char found[32]{};
+                            if (!(text >> 63) && walk->Read(walk.At(text + 2), found, sizeof(found) - 1) && name == found)
+                                return walk.At(module.FirstThunk + i);
+                        }
+                    }
+                    CHECK_MSG(false, "no import " + std::string(name));
+                    return 0;
+                };
+            for (const int step : { 5, 7 })
+            {
+                Walk walk(program, finds, step);
+                const std::uint64_t place = import(walk, "VirtualAlloc");
+                const auto real = walk.Get<std::uint64_t>(place);
+                walk.Set(place, walk.Get<std::uint64_t>(import(walk, "GetCommandLineW")));
+                walk->Say("move");
+                const std::uint64_t address = walk.Held(step);
+                walk->Say("test");
+                for (int tick = 0; tick < 60; ++tick)
+                {
+                    walk->Write(address, Number(5000).data(), 4);
+                    walk->Say("tick 100");
+                }
+                CHECK_MSG(Before(walk, step), "step " + std::to_string(step) + " was passed with one import changed and a plain address: " + walk->Say("state"));
+                // While the program gets no block, a running test does not go on, and it does so again with the next one.
+                walk.Set(place, real);
+                CHECK_EQ(walk->Say("test"), std::string("ok"));
+                walk.Set(place, walk.Get<std::uint64_t>(import(walk, "GetCommandLineW")));
+                walk.Set<std::int32_t>(walk.Held(step), 5000);
+                for (int tick = 0; tick < 5; ++tick)
+                    walk->Say("tick 1000");
+                CHECK_EQ(walk->Say("place"), std::to_string(step * kStages + 1));
+                walk.Set(place, real);
+                walk.Solve(step);
+                CHECK_EQ(walk->Say("next"), std::string("ok"));
+            }
+            Walk walk(program, finds, 8);
+            walk.Set(import(walk, "VirtualAlloc"), walk.Get<std::uint64_t>(import(walk, "GetCommandLineW")));
+            CHECK_EQ(walk->Say("fight"), std::string("ok"));
+            CHECK_MSG(Before(walk, 8), walk->Say("state"));
+        }
+
         // The learner's code comes back with other numbers in the registers a function has to keep, as a script or a breakpoint can leave them. The code
         // itself does what it always did. No step is passed by that, and the program goes on.
         void CheckRegisters(const std::filesystem::path& program, const Finds& finds)
@@ -1246,6 +1300,7 @@ namespace Manifold::Tests
             timed("fair play", [&] { CheckFairPlay(program, finds); });
             timed("shortcuts", [&] { CheckShortcuts(program, finds); });
             timed("paused", [&] { CheckPaused(program, finds); });
+            timed("imports", [&] { CheckImports(program, finds); });
             timed("registers", [&] { CheckRegisters(program, finds); });
             timed("patches", [&] { CheckPatches(program, finds); });
             timed("odd values", [&] { CheckOddValues(program, finds); });
