@@ -601,6 +601,12 @@ namespace Manifold::Tests
                     flips.push_back({ { offset, Number(number) } });
             }
 
+            // The whole object of a program that is one step further, with its seal and its salt.
+            Flip object{ finds.Health - 0x24, {} };
+            for (std::uint64_t offset = object.Offset; offset < finds.Fighters + 4 * 0x1C; ++offset)
+                object.Bytes.push_back(later.at(offset));
+            flips.push_back({ object });
+
             Walk walk(program, finds, step);
             int ended = 0;
             std::string forward;
@@ -640,7 +646,7 @@ namespace Manifold::Tests
             for (std::size_t i = pointers ? 0 : flips.size(); i < flips.size(); ++i)
                 attempt(flips[i], true);
             CHECK_MSG(forward.empty(), "step " + std::to_string(step) + " went on after writing" + forward);
-            std::printf("  step %d: %zu changed cells and %zu small numbers written, the program ended %d times\n", step, changes, flips.size() - changes, ended);
+            std::printf("  step %d: %zu changed cells and %zu small numbers written, the program ended %d times\n", step, changes, flips.size() - changes - 1, ended);
             walk.Solve(step);
             CHECK_EQ(walk->Say("next"), std::string("ok"));
         }
