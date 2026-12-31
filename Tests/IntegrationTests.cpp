@@ -9,6 +9,7 @@
 #include "Target/PatchScan.h"
 #include "Disasm/AssemblySearch.h"
 #include "Asm/Assembler.h"
+#include "Templates/TemplateGenerator.h"
 
 #include <algorithm>
 #include <chrono>
@@ -202,6 +203,75 @@ namespace Manifold::Tests
                     return true;
             }
             return false;
+        }
+
+        // A script is made from the code as it is without the debugger's int3s, wherever near the place one of them stands: at the
+        // instruction itself, in the rest of what the jump covers, in the signature, or in the lines around it.
+        void CheckTemplatesOverBreakpoints(Engine& engine)
+        {
+            Debug::Debugger& debugger = engine.Debugger();
+            const Target::Process& process = *engine.Process();
+            const std::uint64_t place = engine.Evaluate("TestTarget.CoverNever").value_or(0);   // never run, so an int3 there stays
+            CHECK(place != 0);
+            if (!place)
+                return;
+            Templates::Library library;
+            library.Load(engine.Lua().State());
+            const auto generate = [&](std::optional<std::string> script)
+            {
+                Templates::GenerationRequest request;
+                request.Address = place;
+                request.Script = std::move(script);
+                const Templates::TemplateInfo* info = library.Find("manifold.builtin.code-injection");
+                const Templates::GenerationResult result = info ? Templates::Generate(engine, library, *info, request) : Templates::GenerationResult{};
+                return result.Text.value_or("not generated: " + result.Failure.Message);
+            };
+            const std::string everything = "<< SelectionSize >>|<< OriginalInstruction >>|<< OriginalBytes >>|<< AoBStr >>|<< AoBOffset >>\n"
+                                           "<< OriginalOpcodes >>\n<< InjectionInfo >>\n<< CodeContext >>";
+            const std::string script = generate(std::nullopt);
+            const std::string clean = generate(everything);
+            CHECK_MSG(script.find("originalcode:") != std::string::npos && clean.find("INJECTING HERE") != std::string::npos, script + "\n" + clean);
+
+            int watch = 0;
+            CHECK(debugger.StartWatch(Debug::WatchKind::InstructionAccesses, place, 1, watch).Ok());
+            std::uint8_t raw = 0;
+            CHECK(process.ReadExact(place, &raw, 1) && raw == 0xCC);
+            const std::string watched = generate(std::nullopt);
+            CHECK_MSG(watched == script, "a code injection made while its instruction is watched is\n" + watched + "\ninstead of\n" + script);
+            debugger.RemoveWatch(watch);
+
+            // from the last instruction before the padding on: BackUp counts the lines over the raw bytes
+            const std::uint64_t first = engine.Disassembler().BackUp(process, place, 7, engine.CodeMap());
+            for (const Disasm::Instruction& line : engine.Disassembler().ReadMany(process, first, 24, nullptr, engine.CodeMap()))
+            {
+                if (line.Bytes[0] == 0xCC)
+                    continue;
+                CHECK(debugger.SetBreakpoint(line.Address, Debug::BreakpointType::Execute, 1, false).Ok());
+                CHECK(process.ReadExact(line.Address, &raw, 1) && raw == 0xCC);
+                const std::string now = generate(everything);
+                CHECK_MSG(now == clean, "with a breakpoint at " + Hex(line.Address) + " (" + line.Text() + ") a template for " + Hex(place) + " gets\n" + now + "\ninstead of\n" + clean);
+                CHECK(debugger.RemoveBreakpoint(line.Address).Ok());
+            }
+
+            // Code written over an int3, as a script that is switched on does it, is what stands there now.
+            const std::uint64_t twin = engine.Evaluate("TestTarget.CoverIdle").value_or(0);
+            const std::uint8_t written[16] = { 0xB8, 5, 0, 0, 0, 0xB9, 6, 0, 0, 0, 0xBA, 7, 0, 0, 0, 0xC3 };
+            std::uint8_t keptPlace[16]{};
+            std::uint8_t keptTwin[16]{};
+            CHECK(process.ReadExact(place, keptPlace, 16) && process.ReadExact(twin, keptTwin, 16));
+            CHECK(debugger.StartWatch(Debug::WatchKind::InstructionAccesses, place, 1, watch).Ok() && process.Write(place, written).Ok());
+            const std::string over = generate("<< OriginalBytes >>");
+            CHECK_MSG(over == "B8 05 00 00 00", "a template over code written on a watched instruction gets " + over);
+            debugger.RemoveWatch(watch);
+
+            // The same code at a second place, with a breakpoint behind the bytes that are looked for first.
+            CHECK(process.Write(twin, written).Ok());
+            const std::string signature = generate("<< AoBStr >>");
+            CHECK(debugger.SetBreakpoint(twin + 10, Debug::BreakpointType::Execute, 1, false).Ok());
+            const std::string beside = generate("<< AoBStr >>");
+            CHECK_MSG(beside == signature, "with a breakpoint in a copy of the code the signature is " + beside + " instead of " + signature);
+            CHECK(debugger.RemoveBreakpoint(twin + 10).Ok());
+            CHECK(process.Write(place, keptPlace).Ok() && process.Write(twin, keptTwin).Ok());
         }
 
         void Pause(Engine& engine, int milliseconds)
@@ -1191,6 +1261,7 @@ namespace Manifold::Tests
             CheckStepOut(engine, false);
             CheckTraceOneThread(engine, false);
             CheckWritesKeepBreakpoints(engine);
+            CheckTemplatesOverBreakpoints(engine);
             CheckWatchesOnOneInstruction(engine, false);
             CHECK(process.ReadExact(damage, &afterBreakpoints, 1) && afterBreakpoints == original[0]);
             CheckMono(engine);

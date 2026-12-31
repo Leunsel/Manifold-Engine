@@ -1439,7 +1439,7 @@ namespace Manifold::Debug
     {
         for (const auto& [at, breakpoint] : m_breakpoints)
         {
-            if (breakpoint.Inserted && !breakpoint.Hardware && at >= address && at < address + size)
+            if (breakpoint.Inserted && !breakpoint.Hardware && at >= address && at < address + size && buffer[at - address] == 0xCC)
                 buffer[at - address] = breakpoint.Original;
         }
     }
