@@ -102,6 +102,7 @@ namespace Tutorial
                 return 0;
             case WM_EXITSIZEMOVE:
                 ::KillTimer(window, 1);
+                ImGui::GetIO().ClearInputKeys();  // Windows kept the messages of the keys that came up meanwhile
                 return 0;
             case WM_TIMER:
                 g_picture();
