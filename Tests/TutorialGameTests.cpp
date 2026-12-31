@@ -3,6 +3,7 @@
 #include "App/Engine.h"
 #include "Core/Text.h"
 #include "Debug/Debugger.h"
+#include "../Tutorials/Common/Shell.h"
 
 #include <algorithm>
 #include <array>
@@ -1253,6 +1254,24 @@ namespace Manifold::Tests
             CHECK_MSG(PlaceOf(hero) == "changed", "a changed check and a copy of the program: place " + std::to_string(hero.Place()));
         }
 
+        // Both tutorials at 150 % on a monitor of 1920 x 1080 with a taskbar, wherever Windows puts a new window.
+        void WindowFitsTheMonitor()
+        {
+            for (const RECT& work : { RECT{ 0, 0, 1920, 1008 }, RECT{ -1920, 72, 0, 1080 } })
+            {
+                for (const SIZE& size : { SIZE{ 1000 * 3 / 2, 720 * 3 / 2 }, SIZE{ 760 * 3 / 2, 700 * 3 / 2 }, SIZE{ 800, 600 } })
+                {
+                    for (const POINT& at : { POINT{ work.left + 26, work.top + 26 }, POINT{ work.right - 300, work.bottom - 200 }, POINT{ work.left - 50, work.top - 50 } })
+                    {
+                        const RECT window = Tutorial::FitWindow(at, size.cx, size.cy, work);
+                        const std::string where = std::to_string(window.left) + "," + std::to_string(window.top) + " to " + std::to_string(window.right) + "," + std::to_string(window.bottom);
+                        CHECK_MSG(window.left >= work.left && window.top >= work.top && window.right <= work.right && window.bottom <= work.bottom, "the window reaches out of the monitor: " + where);
+                        CHECK_MSG(window.right - window.left == size.cx && window.bottom - window.top == std::min(size.cy, work.bottom - work.top), "size: " + where);
+                    }
+                }
+            }
+        }
+
         int RunGameTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1286,6 +1305,7 @@ namespace Manifold::Tests
             wchar_t name[] = L"Manifold game tutorial tests";
             const HDESK desktop = ::CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
             CHECK(desktop != nullptr);
+            WindowFitsTheMonitor();
             timed("window", [&] {
                 std::thread([&] {
                     CHECK(::SetThreadDesktop(desktop));
