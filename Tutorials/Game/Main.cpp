@@ -136,12 +136,12 @@ namespace Tutorial
                 const auto place = [](Fighter& fighter, int side, float x, float facing) {
                     fighter = { .X = x, .Health = kFull, .Shells = side == kYou ? kMagazine : 0, .Side = side, .Facing = facing, .Walk = 8.0f, .Jump = kJump, .Gravity = kGravity };
                 };
+                *cast.Field = { .Level = level };
                 place(*cast.You, kYou, level == 2 ? 12.0f : 3.0f, 1.0f);
                 for (int i = 0; i < cast.Count; ++i)
                     place(*cast.Others[i], kThem, level == 2 && i == 0 ? 2.5f : 21.5f, level == 2 && i == 0 ? 1.0f : -1.0f);
                 for (int i = 0; i < kGuards; ++i)
                     cast.Field->Guards[i] = { kPosts[i].Right, i == 0 ? 4.0f : 0.8f };
-                cast.Field->Level = level;
             }
 
             static int CountOf(int level) { return level == 3 ? 0 : level; }
@@ -151,7 +151,7 @@ namespace Tutorial
             std::uint32_t Restart(std::uint32_t at, Note note)
             {
                 const int level = LevelOf(at);
-                if (!m_arena.Clear())
+                if (!m_arena.Open())
                     return at;
                 const Cast cast{ m_arena.Place<World>(), m_arena.Place<Fighter>(), { m_arena.Place<Fighter>(), m_arena.Place<Fighter>() }, CountOf(level) };
                 Arrange(cast, level);

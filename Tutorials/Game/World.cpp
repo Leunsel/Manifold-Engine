@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <random>
 
 #include <windows.h>
@@ -12,7 +11,7 @@ namespace Tutorial
     namespace
     {
         constexpr std::size_t kSlot = 1024;
-        constexpr unsigned kSlots = 256;
+        constexpr unsigned kSlots = 4096;
         constexpr float kFlash = 0.25f;
         constexpr float kFastestFall = 40.0f;
 
@@ -33,20 +32,17 @@ namespace Tutorial
         return at <= kSlot * kSlots - size && at % alignof(World) == 0;
     }
 
-    bool Arena::Clear()
+    bool Arena::Open()
     {
         if (!Whole())
             m_base = static_cast<std::byte*>(::VirtualAlloc(nullptr, kSlot * kSlots, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-        if (!m_base)
-            return false;
-        std::memset(m_base, 0, kSlot * kSlots);
-        return true;
+        return m_base != nullptr;
     }
 
     void* Arena::Next()
     {
-        // ∑ Steps of at most 32 of 256 slots: the four objects of a level meet neither each other nor the four before them.
-        m_slot = (m_slot + 1 + std::random_device()() % 32) % kSlots;
+        // ∑ Steps of at most an eighth of the slots: the four objects of a level meet neither each other nor the four before them.
+        m_slot = (m_slot + 1 + std::random_device()() % (kSlots / 8)) % kSlots;
         return m_base + m_slot * kSlot;
     }
 

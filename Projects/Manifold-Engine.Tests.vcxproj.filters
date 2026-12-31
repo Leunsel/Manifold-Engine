@@ -879,6 +879,9 @@
     <ClCompile Include="..\Tests\ThemeTests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="..\Tests\TutorialGameTests.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="..\Tests\TutorialTests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>

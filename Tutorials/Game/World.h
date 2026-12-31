@@ -110,8 +110,8 @@ namespace Tutorial
     class Arena
     {
     public:
-        // Empties everything; false without memory.
-        bool Clear();
+        // False without memory.
+        bool Open();
         template <class T>
         T* Place()
         {
