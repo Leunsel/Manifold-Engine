@@ -1338,6 +1338,7 @@ namespace Manifold::UI
             {
                 m_editPath = path;
                 m_editCell = EditCell::Value;
+                m_editColumn = 0;
                 m_editText.clear();
                 std::vector<std::uint8_t> bytes(static_cast<std::size_t>(FieldWidth(field, pointerSize)));
                 if (m_engine.Process()->ReadExact(address, bytes.data(), bytes.size()))
@@ -2157,9 +2158,10 @@ namespace Manifold::UI
             ImGui::ScrollToRect(ImGui::GetCurrentWindow(), rect, ImGuiScrollFlags_KeepVisibleEdgeY);
             m_scrollToRow = -1;
         }
+        const int column = ImGui::TableGetHoveredColumn();
+        const std::size_t value = column > 3 ? static_cast<std::size_t>(column - 4) : 0;
         if (clicked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
         {
-            const int column = ImGui::TableGetHoveredColumn();
             if (column == 3)
             {
                 ImGui::OpenPopup("##fieldmenu");
@@ -2173,22 +2175,25 @@ namespace Manifold::UI
             {
                 StartOffsetEdit(fieldPath, field);
             }
-            else
+            else if (column == 2 || (value < addresses.size() && addresses[value] && m_engine.HasProcess()))
             {
                 m_editPath = fieldPath;
                 m_editCell = column == 2 ? EditCell::Name : EditCell::Value;
+                m_editColumn = value;
                 m_editText = m_editCell == EditCell::Name ? field.Name : "";
-                if (m_editCell == EditCell::Value && !addresses.empty() && addresses.front() && m_engine.HasProcess())
+                if (m_editCell == EditCell::Value)
                 {
                     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(FieldWidth(field, pointerSize)));
-                    if (m_engine.Process()->ReadExact(addresses.front(), bytes.data(), bytes.size()))
-                        m_editText = FieldText(field, bytes, addresses.front(), pointerSize);
+                    if (m_engine.Process()->ReadExact(addresses[value], bytes.data(), bytes.size()))
+                        m_editText = FieldText(field, bytes, addresses[value], pointerSize);
                 }
             }
         }
         PopMono();
         if (ImGui::BeginPopupContextItem("##fieldmenu"))
         {
+            if (ImGui::IsWindowAppearing())
+                m_menuColumn = value;
             FieldMenu(definition, field, addresses, fieldPath);
             ImGui::EndPopup();
         }
@@ -2245,12 +2250,15 @@ namespace Manifold::UI
         {
             ImGui::TableNextColumn();
             const std::uint64_t address = addresses[column];
+            const bool editing = column == m_editColumn && m_editPath == fieldPath && m_editCell == EditCell::Value;
             if (!address || !m_engine.HasProcess())
             {
+                // ∑ An edit without its address would go on, with the old text, at whatever address comes next in this column.
+                if (editing)
+                    m_editPath.clear();
                 Muted("??");
                 continue;
             }
-            const bool editing = column == 0 && m_editPath == fieldPath && m_editCell == EditCell::Value;
             if (editing)
             {
                 const bool entered = cellEditor("##value");
@@ -2640,7 +2648,12 @@ namespace Manifold::UI
         else
             ImGui::TextDisabled("%s", field.Name.c_str());
         ImGui::Separator();
-        item(ICON_FA_EDIT "  Change the Value", Command::ChangeFieldValue, first != 0 && m_engine.HasProcess());
+        const std::uint64_t clicked = m_menuColumn < addresses.size() ? addresses[m_menuColumn] : 0;
+        if (CommandItem(ICON_FA_EDIT "  Change the Value", Command::ChangeFieldValue, false, clicked != 0 && m_engine.HasProcess()))
+        {
+            RunFieldCommand(Command::ChangeFieldValue, definition, field, clicked, path, pointerSize);
+            m_editColumn = m_menuColumn;
+        }
         item(ICON_FA_I_CURSOR "  Rename", Command::RenameField);
         item(ICON_FA_ARROWS_ALT_V "  Change the Offset", Command::ChangeFieldOffset, !multi);
         if (ImGui::MenuItem(ICON_FA_COPY "  Copy the Address", nullptr, false, first != 0))

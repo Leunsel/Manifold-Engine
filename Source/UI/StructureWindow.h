@@ -198,6 +198,8 @@ namespace Manifold::UI
         double m_copiedAt = -10.0;
         std::string m_selectionStructure;
         EditCell m_editCell = EditCell::Value;
+        std::size_t m_editColumn = 0;  // the address whose value is edited
+        std::size_t m_menuColumn = 0;  // the address whose value the field menu was opened on
         Table::StructureHistory m_history;
         std::uint64_t m_historyTable = 0;
         std::uint64_t m_editGroup = 0;

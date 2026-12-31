@@ -2965,6 +2965,176 @@ namespace Manifold::Tests
             }
         }
 
+        // With several addresses, a double click on a value edits that one, not the value at the first address.
+        void DissectEditsTheClickedValue()
+        {
+            static std::int32_t values[3] = {};
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.LoadTable(WritePlayer("clicked-value.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"team\"/>"), false).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&values[0]), "Player");
+            frames.Frames(workspace, 5);
+            ImGuiWindow* dissect = nullptr;
+            for (ImGuiWindow* candidate : ImGui::GetCurrentContext()->Windows)
+            {
+                if (candidate->WasActive && !candidate->ParentWindow && std::string(candidate->Name).find("Structure Dissect") != std::string::npos)
+                    dissect = candidate;
+            }
+            CHECK(dissect != nullptr);
+            if (!dissect)
+                return;
+            const auto address = [&](int column, const std::string& text) {
+                frames.Frame([&] {
+                    ImGui::FocusWindow(dissect);
+                    ImGui::ActivateItemByID(ImHashStr("##address", 0, ImHashData(&column, sizeof(column), dissect->ID)));
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 2);
+                TypeOver(frames, workspace, text.c_str());
+            };
+            const auto pointAt = [&](int column) {
+                const ImGuiTable* table = ImGui::TableFindByID(ImHashStr("##fields", 0, dissect->ID));
+                CHECK(table && table->ColumnsCount > 4 + column);
+                if (!table || table->ColumnsCount <= 4 + column)
+                    return;
+                ImGuiIO& io = ImGui::GetIO();
+                const float top = table->OuterRect.Min.y + ImGui::TableGetInstanceData(const_cast<ImGuiTable*>(table), 0)->LastFrozenHeight;
+                io.AddMousePosEvent((table->Columns[4 + column].WorkMinX + table->Columns[4 + column].WorkMaxX) / 2.0f, top + ImGui::GetFontSize() / 2.0f);
+                frames.Frames(workspace, 60);   // not one click with the ones before
+            };
+            const auto doubleClick = [&](int column) {
+                pointAt(column);
+                ImGuiIO& io = ImGui::GetIO();
+                for (const bool down : { true, false, true, false })
+                {
+                    io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                    frames.Frames(workspace, 1);
+                }
+                frames.Frames(workspace, 2);
+            };
+            const auto rightClick = [&](int column) {
+                pointAt(column);
+                for (const bool down : { true, false })
+                {
+                    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, down);
+                    frames.Frames(workspace, 2);
+                }
+            };
+            const auto check = [&](const std::string& what, const std::string& expected) {
+                const std::string now = std::to_string(values[0]) + ", " + std::to_string(values[1]) + ", " + std::to_string(values[2]);
+                CHECK_MSG(now == expected, what + ": the values are " + now + ", not " + expected);
+            };
+            const auto reset = [&] {
+                for (int i = 0; i < 3; ++i)
+                    values[i] = i + 1;
+                frames.Frames(workspace, 2);
+            };
+            for (const int column : { 1, 2 })
+            {
+                frames.Press(workspace, InnerWindow("Structure Dissect"), ImGuiKey_A, ImGuiMod_Ctrl);
+                address(column, Hex(reinterpret_cast<std::uintptr_t>(&values[column])));
+            }
+
+            const char* const written[] = { "77, 2, 3", "1, 77, 3", "1, 2, 77" };
+            for (int column = 0; column < 3; ++column)
+            {
+                const std::string what = "Value " + std::to_string(column + 1) + " double-clicked";
+                reset();
+                doubleClick(column);
+                CHECK_MSG(ImGui::GetIO().WantTextInput, what + ": no editor opened");
+                frames.Key(workspace, ImGuiKey_Enter);
+                check(what + " and left as it is", "1, 2, 3");
+                doubleClick(column);
+                TypeOver(frames, workspace, "77");
+                check(what + " and 77 typed", written[column]);
+
+                reset();
+                rightClick(column);
+                CHECK(frames.Activate(workspace, "##Popup_", ICON_FA_EDIT "  Change the Value"));
+                frames.Frames(workspace, 2);
+                TypeOver(frames, workspace, "77");
+                check("Change the Value in the menu of Value " + std::to_string(column + 1), written[column]);
+            }
+
+            reset();
+            rightClick(1);
+            rightClick(0);   // left of the menu, which is still open
+            CHECK(frames.Activate(workspace, "##Popup_", ICON_FA_EDIT "  Change the Value"));
+            frames.Frames(workspace, 2);
+            TypeOver(frames, workspace, "77");
+            check("Change the Value in the menu of Value 1, opened beside the open one of Value 2", "77, 2, 3");
+
+            reset();
+            pointAt(2);
+            for (const bool down : { true, false })
+            {
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                frames.Frames(workspace, 1);
+            }
+            frames.Key(workspace, ImGuiKey_Menu);
+            CHECK(frames.Activate(workspace, "##Popup_", ICON_FA_EDIT "  Change the Value"));
+            frames.Frames(workspace, 2);
+            TypeOver(frames, workspace, "77");
+            check("Change the Value in the menu opened with the keyboard, the mouse over Value 3", "77, 2, 3");
+
+            // An edit ends when its address is no longer there: it must not go on at the one that takes its place.
+            static std::uint64_t pointer = 0;
+            const auto loseTheEdited = [&](std::int32_t& value) {
+                reset();
+                pointer = reinterpret_cast<std::uintptr_t>(&value);
+                address(1, "[" + Hex(reinterpret_cast<std::uintptr_t>(&pointer)) + "]");
+                doubleClick(1);
+                CHECK_MSG(ImGui::GetIO().WantTextInput, "no editor opened at the address a pointer holds");
+                pointer = 0;
+                for (int i = 0; i < 300 && ImGui::GetIO().WantTextInput; ++i)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    frames.Frames(workspace, 1);
+                }
+                CHECK_MSG(!ImGui::GetIO().WantTextInput, "the editor stayed without its address");
+            };
+            loseTheEdited(values[1]);
+            address(1, Hex(reinterpret_cast<std::uintptr_t>(&values[2])));
+            CHECK_MSG(!ImGui::GetIO().WantTextInput, "after another address was typed for the edited one, its editor came back there");
+
+            loseTheEdited(values[1]);
+            frames.Frame([&] {
+                const int second = 1;
+                ImGui::FocusWindow(dissect);
+                ImGui::ActivateItemByID(ImHashStr(ICON_FA_TIMES, 0, ImHashStr("Remove This Column", 0, ImHashData(&second, sizeof(second), dissect->ID))));
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 3);
+            CHECK_EQ(ImGui::TableFindByID(ImHashStr("##fields", 0, dissect->ID))->ColumnsCount, 6);
+            CHECK_MSG(!ImGui::GetIO().WantTextInput, "after the edited address was removed, its editor came back at the next one");
+
+            loseTheEdited(values[2]);
+            frames.Frame([&] {
+                ImGui::FocusWindow(dissect);
+                ImGui::ActivateItemByID(ImHashStr("File", 0, ImHashStr("##MenuBar", 0, dissect->ID)));
+                workspace.Draw();
+            });
+            frames.Frames(workspace, 2);
+            CHECK(frames.Activate(workspace, "##Menu_", ICON_FA_TIMES "  Remove the Last Address"));
+            CHECK_EQ(ImGui::TableFindByID(ImHashStr("##fields", 0, dissect->ID))->ColumnsCount, 5);
+            frames.Key(workspace, ImGuiKey_Enter, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            CHECK_MSG(ImGui::GetIO().WantTextInput, "after the last address was removed while it was edited, Enter no longer edits Value 1");
+            frames.Key(workspace, ImGuiKey_Enter);
+
+            frames.Press(workspace, InnerWindow("Structure Dissect"), ImGuiKey_A, ImGuiMod_Ctrl);
+            address(1, "no address");
+            doubleClick(1);
+            CHECK_MSG(!ImGui::GetIO().WantTextInput, "a double click on the value at no address opened an editor");
+            frames.Key(workspace, ImGuiKey_Enter, "Structure Dissect");
+            frames.Frames(workspace, 2);
+            CHECK_MSG(ImGui::GetIO().WantTextInput, "after a double click on the value at no address, Enter no longer edits Value 1");
+        }
+
         // What the Assemble box starts with after a double click on a line in the middle of the listing.
         std::string DoubleClickedLine(UiFrames& frames, Workspace& workspace, const ImGuiWindow& area)
         {
@@ -6232,6 +6402,7 @@ namespace Manifold::Tests
             DissectRenameAfterDrop();
             DissectMarksDifferences();
             DissectAddressesStayInTheWindow();
+            DissectEditsTheClickedValue();
             AssembleBoxMeansTheSame();
             AssembleBoxOnABreakpoint(target);
             HexViewEditsTheMarkedCell();
