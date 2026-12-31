@@ -215,8 +215,8 @@ namespace Tutorial
             {
                 World& world = *cast.Field;
                 Fighter& you = *cast.You;
-                // ∑ A shot flies nearly as long as your pause lasts. So a magazine without end and no pause do not bring both opponents
-                //   down in the second between two of their shots: that takes code which looks at who is hit.
+                // ∑ A shot flies nearly as long as your pause lasts. So a magazine without end and no pause alone do not bring both
+                //   opponents down in the second between two of their shots. Who changes one thing more, for example puts both at one place, does.
                 const bool flies = LevelOf(at) == 2 && std::any_of(std::begin(world.Shots), std::end(world.Shots), [](const Shot& shot) { return shot.Side == kYou; });
                 Task<Cool>::Call(you);
                 if (you.Shells <= 0)
