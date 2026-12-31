@@ -768,7 +768,7 @@ namespace Manifold::Tests
             {
                 // Level 1 and 2: "is the one who was hit down?" after the call of the damage. Level 3: "are all lamps lit?" before the door.
                 const bool down = called(i - 5) <= entry && called(i - 5) + 0x80 > entry && code[i] == 0x83 && code[i + 2] == 0x10 && code[i + 3] == 0;
-                const bool lit = code[i] == 0x83 && code[i + 2] == kEnd - 1;
+                const bool lit = code[i] == 0x83 && code[i + 2] == kEnd - 1 && code[i - 1] != 0x66;  // 66: two bytes are compared, a letter in the C runtime
                 const std::size_t at = i + (level < 3 ? 4 : 3);
                 const std::size_t length = jumpAt(at, level < 3 ? 0xF : 0x5);
                 if ((level < 3 ? down : lit) && length != 0)

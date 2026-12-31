@@ -167,6 +167,12 @@ def items(tag, paths):
     return f"  <ItemGroup>\n{lines}  </ItemGroup>\n"
 
 
+def release_code_in_debug(project):
+    project = project.replace("<UseDebugLibraries>true</UseDebugLibraries>", "<UseDebugLibraries>false</UseDebugLibraries>")
+    project = project.replace("<RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>", "<RuntimeLibrary>MultiThreaded</RuntimeLibrary>\n      <Optimization>MaxSpeed</Optimization>")
+    return project.replace("<PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>", "<PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>")
+
+
 def disable_jmc_for(project, path):
     # The direct-syscall stubs are naked functions; Just My Code would inject a
     # call ahead of the first instruction and corrupt the argument registers and
@@ -409,9 +415,7 @@ def main():
     target = target.replace("    <TargetName>TestTarget</TargetName>\n", "    <TargetName>TestTarget</TargetName>\n    <LinkIncremental>false</LinkIncremental>\n")
     target += config_groups(True, "Console", True)
     target = target.replace("_WINDOWS;", "_CONSOLE;")
-    target = target.replace("<UseDebugLibraries>true</UseDebugLibraries>", "<UseDebugLibraries>false</UseDebugLibraries>")
-    target = target.replace("<RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>", "<RuntimeLibrary>MultiThreaded</RuntimeLibrary>\n      <Optimization>MaxSpeed</Optimization>")
-    target = target.replace("<PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>", "<PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>")
+    target = release_code_in_debug(target)
     target += items("ClCompile", target_sources)
     target += tail()
     target = with_x86_twin(target, "TestTarget")
@@ -525,7 +529,10 @@ def main():
         folders = [os.path.join(ROOT, "Tutorials", part) for part in ("Common", folder)]
         tutorial = common_head(name, "Application", name)
         tutorial = tutorial.replace(f"    <TargetName>{name}</TargetName>\n", f"    <TargetName>{name}</TargetName>\n    <GenerateManifest>false</GenerateManifest>\n    <EmbedManifest>false</EmbedManifest>\n")
-        tutorial += config_groups(True, "Windows", True)
+        # The learner changes this code by hand, so it is the same in every build. Just My Code would also put a call ahead of the
+        # naked entry to it, as in disable_jmc_for. Only the libraries are debug ones, and their runtime is left out.
+        tutorial += release_code_in_debug(config_groups(True, "Windows", True)).replace("<AdditionalDependencies>", "<IgnoreSpecificDefaultLibraries>libcmtd.lib</IgnoreSpecificDefaultLibraries>\n      <AdditionalDependencies>")
+        tutorial = tutorial.replace("<UseDebugLibraries>true</UseDebugLibraries>", "<UseDebugLibraries>false</UseDebugLibraries>")
         tutorial = tutorial.replace("%(AdditionalIncludeDirectories)", "$(ProjectDir)..\\Tutorials;%(AdditionalIncludeDirectories)")
         tutorial += items("ClCompile", [p for f in folders for p in collect(f, {".cpp"})])
         tutorial += items("ClInclude", [p for f in folders for p in collect(f, {".h"})])
