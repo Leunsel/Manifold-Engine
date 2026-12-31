@@ -17,6 +17,8 @@ namespace Tutorial
     template <class... Given, void (*Code)(Given...)>
     struct Task<Code>
     {
+        static_assert(sizeof...(Given) <= 4, "a fifth argument lies on the stack, where Call does not look");
+
         __attribute__((naked)) static void Call(Given...)
         {
             __asm__("push %%rbx; push %%rbp; push %%rsi; push %%rdi; push %%r12; push %%r13; push %%r14; push %%r15; sub $200, %%rsp\n"
