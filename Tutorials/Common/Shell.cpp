@@ -1,7 +1,7 @@
+#include "Common/Look.h"
 #include "Common/Shell.h"
 
 #include "Resource.h"
-#include "UI/Theme.h"
 
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
@@ -9,12 +9,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cwchar>
 #include <iostream>
+#include <iterator>
 
 #include <d3d11.h>
 #include <dwmapi.h>
+#include <windowsx.h>
 #include <wrl/client.h>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND window, UINT message, WPARAM wide, LPARAM lng);
@@ -26,19 +29,36 @@ namespace Tutorial
         using Microsoft::WRL::ComPtr;
 
         constexpr DWORD kUseImmersiveDarkMode = 20;
-        constexpr float kFontSize = 17.0f;
+        constexpr DWORD kWindowCornerPreference = 33;
+        constexpr DWORD kBorderColor = 34;
+        constexpr float kSmallestWidth = 480.0f;
+        constexpr float kSmallestHeight = 360.0f;
 
         UINT g_width = 0;
         UINT g_height = 0;
 
-        void Style(float scale)
+        float ScaleOf(HWND window)
         {
-            ImGuiStyle style;
-            ManifoldTheme::Apply(style);
-            style.ScaleAllSizes(scale);
-            style.FontSizeBase = kFontSize;
-            style.FontScaleDpi = scale;
-            ImGui::GetStyle() = style;
+            return static_cast<float>(::GetDpiForWindow(window)) / USER_DEFAULT_SCREEN_DPI;
+        }
+
+        // The window has no frame of the system: its page begins at the upper edge with a title bar of its own. This says where to pull and to move it.
+        LRESULT PartOf(HWND window, POINT at)
+        {
+            RECT client{};
+            ::ScreenToClient(window, &at);
+            ::GetClientRect(window, &client);
+            const float scale = ScaleOf(window);
+            if (!::IsZoomed(window))
+            {
+                const LONG edge = std::lround(5.0f * scale);
+                const int side = at.x < edge ? 0 : at.x >= client.right - edge ? 2 : 1;
+                constexpr LRESULT kParts[3][3] = { { HTTOPLEFT, HTTOP, HTTOPRIGHT }, { HTLEFT, HTNOWHERE, HTRIGHT }, { HTBOTTOMLEFT, HTBOTTOM, HTBOTTOMRIGHT } };
+                const LRESULT part = kParts[at.y < edge ? 0 : at.y >= client.bottom - edge ? 2 : 1][side];
+                if (part != HTNOWHERE)
+                    return part;
+            }
+            return at.y < std::lround(kTitleHeight * scale) && at.x < client.right - std::lround(kTitleButton * 3.0f * scale) ? HTCAPTION : HTCLIENT;
         }
 
         LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wide, LPARAM lng)
@@ -51,19 +71,36 @@ namespace Tutorial
                 g_width = LOWORD(lng);
                 g_height = HIWORD(lng);
                 return 0;
+            case WM_NCCALCSIZE:
+                if (!wide)
+                    break;
+                if (::IsZoomed(window))
+                {
+                    // A maximised window is larger than its monitor by the frame that is not there.
+                    const UINT dpi = ::GetDpiForWindow(window);
+                    const int padding = ::GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    ::InflateRect(&reinterpret_cast<NCCALCSIZE_PARAMS*>(lng)->rgrc[0], -(::GetSystemMetricsForDpi(SM_CXFRAME, dpi) + padding), -(::GetSystemMetricsForDpi(SM_CYFRAME, dpi) + padding));
+                }
+                return 0;
+            case WM_NCHITTEST:
+                return PartOf(window, { GET_X_LPARAM(lng), GET_Y_LPARAM(lng) });
+            case WM_GETMINMAXINFO:
+                reinterpret_cast<MINMAXINFO*>(lng)->ptMinTrackSize = { std::lround(kSmallestWidth * ScaleOf(window)), std::lround(kSmallestHeight * ScaleOf(window)) };
+                return 0;
             case WM_DPICHANGED:
             {
                 const RECT& place = *reinterpret_cast<const RECT*>(lng);
                 ::SetWindowPos(window, nullptr, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOZORDER | SWP_NOACTIVATE);
-                Style(static_cast<float>(LOWORD(wide)) / USER_DEFAULT_SCREEN_DPI);
+                SetStyle(static_cast<float>(LOWORD(wide)) / USER_DEFAULT_SCREEN_DPI);
                 return 0;
             }
             case WM_DESTROY:
                 ::PostQuitMessage(0);
                 return 0;
             default:
-                return ::DefWindowProcW(window, message, wide, lng);
+                break;
             }
+            return ::DefWindowProcW(window, message, wide, lng);
         }
 
         struct Graphics
@@ -100,31 +137,13 @@ namespace Tutorial
             }
         };
 
-        void LoadFont()
-        {
-            char folder[MAX_PATH] = "";
-            const UINT length = ::GetWindowsDirectoryA(folder, MAX_PATH);
-            const std::string path = length > 0 && length < MAX_PATH ? std::string(folder) + "\\Fonts\\segoeui.ttf" : std::string();
-            ImFontAtlas* fonts = ImGui::GetIO().Fonts;
-            if (path.empty() || ::GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES || !fonts->AddFontFromFileTTF(path.c_str()))
-                fonts->AddFontDefault();
-        }
-
-        bool Frame(Graphics& graphics, Program& program, double seconds)
+        bool Frame(Graphics& graphics, Program& program, const wchar_t* title, HWND window, double seconds)
         {
             program.Update(seconds);
             ImGui_ImplDX11_NewFrame();
             ImGui_ImplWin32_NewFrame();
             ImGui::NewFrame();
-            const ImGuiViewport* viewport = ImGui::GetMainViewport();
-            ImGui::SetNextWindowPos(viewport->Pos);
-            ImGui::SetNextWindowSize(viewport->Size);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-            ImGui::Begin("##tutorial", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-            ImGui::PopStyleVar(2);
-            program.Draw();
-            ImGui::End();
+            DrawWindow(program, title, window);
             ImGui::Render();
             const float clear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
             graphics.Context->OMSetRenderTargets(1, graphics.Target.GetAddressOf(), nullptr);
@@ -161,15 +180,20 @@ namespace Tutorial
             if (::GetWindowRect(window, &place) && ::GetMonitorInfoW(::MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor))
             {
                 place = FitWindow({ place.left, place.top }, static_cast<LONG>(static_cast<float>(width) * scale), static_cast<LONG>(static_cast<float>(height) * scale), monitor.rcWork);
-                ::SetWindowPos(window, nullptr, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOZORDER);
+                ::SetWindowPos(window, nullptr, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOZORDER | SWP_FRAMECHANGED);
             }
             const BOOL dark = TRUE;
+            const DWORD round = 2;
+            const COLORREF none = 0xFFFFFFFE;
             ::DwmSetWindowAttribute(window, kUseImmersiveDarkMode, &dark, sizeof(dark));
+            ::DwmSetWindowAttribute(window, kWindowCornerPreference, &round, sizeof(round));
+            ::DwmSetWindowAttribute(window, kBorderColor, &none, sizeof(none));
             Graphics graphics;
             if (!graphics.Open(window))
                 return fail(L"Direct3D 11 could not be started.");
-            LoadFont();
-            Style(scale);
+            if (!LoadFonts())
+                return fail(L"The fonts could not be loaded.");
+            SetStyle(scale);
             ImGui_ImplWin32_Init(window);
             ImGui_ImplDX11_Init(graphics.Device.Get(), graphics.Context.Get());
             ::ShowWindow(window, SW_SHOWDEFAULT);
@@ -178,11 +202,13 @@ namespace Tutorial
             UINT fitHeight = g_height;
             auto last = std::chrono::steady_clock::now();
             bool running = true;
+            int quiet = 0;  // pictures since the last message
             while (running)
             {
                 MSG message{};
                 while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
                 {
+                    quiet = 0;
                     running = running && message.message != WM_QUIT;
                     ::TranslateMessage(&message);
                     ::DispatchMessageW(&message);
@@ -208,8 +234,10 @@ namespace Tutorial
                         return fail(L"The picture could not be fitted to the window.");
                 }
                 // shortcut: a lost graphics device ends the tutorial, recreate it when someone meets that
-                if (!Frame(graphics, program, seconds))
+                if (!Frame(graphics, program, title + std::size(L"Manifold"), window, seconds))
                     return fail(L"The graphics device was lost. Please start the tutorial again.");
+                if (!program.Plays() && ++quiet > 30)
+                    ::Sleep(15);
             }
             ImGui_ImplDX11_Shutdown();
             ImGui_ImplWin32_Shutdown();

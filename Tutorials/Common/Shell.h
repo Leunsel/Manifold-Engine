@@ -14,6 +14,8 @@ namespace Tutorial
         virtual void Update(double seconds) = 0;
         // Draws into an ImGui window that fills the client area.
         virtual void Draw() = 0;
+        // True while something is played. A page to read is drawn half as often while nobody touches it.
+        virtual bool Plays() const { return false; }
         // --headless: what a click or a key does, by name, and the answer as one line.
         virtual std::string Command(std::string_view line) = 0;
 
