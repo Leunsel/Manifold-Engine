@@ -19,7 +19,7 @@ $stage = Join-Path $Destination $name
 $symbols = Join-Path $Destination "$name-symbols"
 
 # The same program files as Tools\Install.ps1, without the folders a user's install keeps (configs, tables, logs ...).
-$programs = 'Manifold-Engine.exe', 'ManifoldAgent.dll', 'ManifoldAgent32.dll', 'ManifoldClr.exe', 'ManifoldClr32.exe'
+$programs = 'Manifold-Engine.exe', 'ManifoldAgent.dll', 'ManifoldAgent32.dll', 'ManifoldClr.exe', 'ManifoldClr32.exe', 'Manifold-Tutorial.exe', 'Manifold-Tutorial-Game.exe'
 foreach ($file in $programs)
 {
     if (-not (Test-Path (Join-Path $build $file))) { throw "$build\$file does not exist. Build Release|x64 first." }

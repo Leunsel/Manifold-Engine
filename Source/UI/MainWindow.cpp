@@ -660,6 +660,13 @@ namespace Manifold::UI
         {
             Item(ICON_FA_TERMINAL "  Command Palette", Command::CommandPalette);
             Item(ICON_FA_KEYBOARD "  Keyboard Shortcuts", Command::OpenShortcuts);
+            if (!m_release)
+            {
+                if (ImGui::MenuItem(ICON_FA_GRADUATION_CAP "  Tutorial"))
+                    workspace.StartTutorial(L"Manifold-Tutorial.exe");
+                if (ImGui::MenuItem(ICON_FA_GAMEPAD "  Game Tutorial"))
+                    workspace.StartTutorial(L"Manifold-Tutorial-Game.exe");
+            }
             if (!m_release && ImGui::MenuItem(ICON_FA_LIST_OL "  Error Codes"))
                 workspace.OpenLog();
             if (engine.Options().ProfilerEnabled)

@@ -36,6 +36,7 @@ Manifold Engine reads and writes Cheat Engine tables (`.CT`): records, groups, p
 - [Logs and error codes](#logs-and-error-codes)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Command palette](#command-palette)
+- [Tutorials](#tutorials)
 - [Updates](#updates)
 - [Use](#use)
 
@@ -959,6 +960,10 @@ A crash writes a minidump and a short report into `crashes`.
 - **Narrowing.** `>` only commands, windows and settings; `@` only records; `#` only tables. Without a query the list shows what was used last, then the commands; records only appear while typing (a table can have thousands).
 - **Running.** Enter runs the chosen line: a command, a window, a settings page, a table. On a record Enter switches it (a script on or off, a value frozen or not), Alt+Enter selects it in the address list instead; a group is shown in the list. The arrow keys and Page Up/Down choose, the mouse wheel scrolls, a click runs, Escape or a click outside closes.
 - **Recent.** What was run from the palette comes first next time and is lifted among equal matches (`[Recent] PaletteRecent` in the settings file).
+
+## Tutorials
+
+Help → Tutorial and Help → Game Tutorial start two programs to practise on. The first one teaches one technique per step: scanning for known, unknown and fractional values, finding the code that writes a value, pointers, code injection and code shared by friend and foe. The second one is a small game with three levels that cannot be won fairly. Both check the work itself: a button that is switched on from outside does not open the next step. [TUTORIALS.md](TUTORIALS.md) describes how.
 
 ## Updates
 

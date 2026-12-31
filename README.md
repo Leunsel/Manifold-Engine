@@ -46,7 +46,7 @@ You need 64-bit Windows and a graphics card with Direct3D 11.
 3. Open a game with `Ctrl+P`.
 4. Scan for a value, or open a table with `Ctrl+O`.
 
-`F1` lists all keyboard shortcuts.
+`F1` lists all keyboard shortcuts. New to this? Help → Tutorial explains the tools step by step, Help → Game Tutorial lets you use them on a small game.
 
 > [!NOTE]
 > If a game cannot be opened, try Help → Restart as Administrator. Protected processes and anti-cheat systems are not supported.
@@ -66,7 +66,7 @@ The program lands in `Build\x64\Release`. [Docs/DEVELOPMENT.md](Docs/DEVELOPMENT
 - **Using it**: [Features](Docs/FEATURES.md) · [Shortcuts](Docs/SHORTCUTS.md) · [Error codes](Docs/ERRORS.md)
 - **Scripting**: [Auto Assembler](Docs/AUTO-ASSEMBLER.md) · [Templates](Docs/TEMPLATES.md) · [Lua API](Docs/LUA-API.md) · [manifold API](Docs/MANIFOLD-API.md) · [Autorun modules](Docs/AUTORUN.md) · [Examples](Examples)
 - **Coming from Cheat Engine**: [functions that are missing or do nothing](Docs/CE-COMPAT.md)
-- **Development**: [Building and tests](Docs/DEVELOPMENT.md) · [Architecture](Docs/ARCHITECTURE.md) · [UI layout](Docs/UI-LAYOUT.md) · [Autorun design](Docs/AUTORUN-DESIGN.md) · [Reports](Reports) · [Milestones](Milestones)
+- **Development**: [Building and tests](Docs/DEVELOPMENT.md) · [Architecture](Docs/ARCHITECTURE.md) · [Tutorials](Docs/TUTORIALS.md) · [UI layout](Docs/UI-LAYOUT.md) · [Autorun design](Docs/AUTORUN-DESIGN.md) · [Reports](Reports) · [Milestones](Milestones)
 
 ## Credits
 

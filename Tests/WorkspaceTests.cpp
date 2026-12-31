@@ -587,6 +587,20 @@ namespace Manifold::Tests
             CHECK_MSG(refused.ElevatedRestarts == 1 && !declined.QuitConfirmed(), "after a refused restart the quit counts as confirmed, so closing would not ask again");
         }
 
+        // A tutorial that is not beside the program says so in a notice (no box of the system, which would stop this run).
+        void MissingTutorialIsReported()
+        {
+            Settings settings;
+            Engine engine(settings);
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.StartTutorial(L"No-Such-Tutorial.exe");
+            std::string said;
+            for (const Notice& notice : engine.Notifications().Visible(engine.Now(), 3600.0))
+                said += notice.Text;
+            CHECK_MSG(said.find("No-Such-Tutorial.exe could not be started") != std::string::npos, "the notice says: " + said);
+        }
+
         // U4: a manual check that finds a newer version while the update dialog is already open must leave it open and taking
         // input (a second Show on an open dialog).
         void UpdateDialogShownTwice()
@@ -5643,6 +5657,7 @@ namespace Manifold::Tests
             AddToTableAfterNewTable();
             ScratchMemoryOfAnotherProcess(target);
             RestartElevatedAsksFirst();
+            MissingTutorialIsReported();
             UpdateDialogShownTwice();
             ValueUndoAfterTableReplaced();
             ValueUndoRestoresTheMemory();

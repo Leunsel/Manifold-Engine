@@ -207,6 +207,7 @@ namespace Manifold::UI
         void OpenFormEditor(const std::filesystem::path& path = {});
         void OpenModules();
         void OpenFlowGraph(std::uint64_t address = 0);
+        void StartTutorial(const wchar_t* program);
         void OpenOpcodeConverter(std::uint64_t address = 0, std::span<const std::uint8_t> bytes = {});
         bool Animating() const;
         bool OnlySpinnersAnimating() const;

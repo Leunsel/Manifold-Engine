@@ -982,6 +982,19 @@ namespace Manifold::UI
             m_main->RevealRecord(recordId);
     }
 
+    void Workspace::StartTutorial(const wchar_t* program)
+    {
+        const std::filesystem::path path = Paths::ProgramFolder() / program;
+        const std::wstring folder = path.parent_path().wstring();
+        SHELLEXECUTEINFOW start{ sizeof(start) };
+        start.fMask = SEE_MASK_FLAG_NO_UI;
+        start.lpFile = path.c_str();
+        start.lpDirectory = folder.c_str();
+        start.nShow = SW_SHOWNORMAL;
+        if (!::ShellExecuteExW(&start))
+            m_engine.Notify(LogLevel::Error, WideToUtf8(path.filename().wstring()) + " could not be started. It belongs in the folder of Manifold Engine.");
+    }
+
     void Workspace::OpenOpcodeConverter(std::uint64_t address, std::span<const std::uint8_t> bytes)
     {
         if (!m_opcodes)
