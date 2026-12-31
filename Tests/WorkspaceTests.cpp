@@ -107,10 +107,12 @@ namespace Manifold::Tests
                 ImGuiPlatformMonitor monitor;
                 monitor.MainSize = monitor.WorkSize = ImVec2(1920.0f, 1200.0f);
                 platform.Monitors.push_back(monitor);
+                ImGui::GetMainViewport()->PlatformHandle = this;  // ImGui asks for one; the backend of the program sets it and takes it back
             }
 
             ~UiFrames()
             {
+                ImGui::GetMainViewport()->PlatformHandle = nullptr;
                 for (ImTextureData* texture : ImGui::GetPlatformIO().Textures)
                 {
                     if (texture->RefCount == 1)
