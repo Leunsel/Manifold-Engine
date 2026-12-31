@@ -104,7 +104,7 @@ namespace Manifold::UI
         static bool IsWindowCommand(Command command);
         void RunCommand(Command command);
         void FieldShortcuts(int pointerSize);
-        void RunFieldCommand(Command command, Table::StructDefinition& definition, Table::StructField& field, std::uint64_t address, const std::string& path, int pointerSize);
+        void RunFieldCommand(Command command, Table::StructDefinition& definition, Table::StructField& field, std::uint64_t address, const std::string& path, int pointerSize, std::size_t column = 0);
         void BuildRows(Table::StructDefinition& definition, std::vector<std::uint64_t> bases, const std::string& path, int depth, int parentBlock = -1, int parentField = -1,
             const Table::StructDefinition* parentDefinition = nullptr);
         std::string RowKey(const Row& row) const;
@@ -119,7 +119,7 @@ namespace Manifold::UI
         bool ReadField(int block, std::size_t column, std::uint64_t address, std::uint8_t* out, std::size_t size) const;
         void DrawRow(int index, int pointerSize);
         void FieldMenu(Table::StructDefinition& definition, Table::StructField& field, const std::vector<std::uint64_t>& addresses, const std::string& path);
-        void AddSelectionToAddressList();
+        void AddSelectionToAddressList(std::size_t column);
         void DeleteSelection();
         // Records the change as one undo step when it changed any field.
         template <typename Change>

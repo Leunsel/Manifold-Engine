@@ -2965,15 +2965,19 @@ namespace Manifold::Tests
             }
         }
 
-        // With several addresses, a double click on a value edits that one, not the value at the first address.
+        // With several addresses, a double click on a value edits that one, and its menu is about it, not about the value at the first address.
         void DissectEditsTheClickedValue()
         {
-            static std::int32_t values[3] = {};
+            static std::int32_t values[4] = {};
             Settings settings;
+            settings.TypeSubmenus = false;
             Engine engine(settings);
             CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
-            CHECK(engine.LoadTable(WritePlayer("clicked-value.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"team\"/>"), false).Ok());
+            CHECK(engine.LoadTable(WritePlayer("clicked-value.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"team\"/>"
+                "<Element Offset=\"4\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"next\"/>"), false).Ok());
             UiFrames frames;
+            static std::string clipboard;
+            ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) { clipboard = text ? text : ""; };
             FakeShell shell;
             Workspace workspace(engine, shell);
             workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&values[0]), "Player");
@@ -3039,6 +3043,21 @@ namespace Manifold::Tests
                 address(column, Hex(reinterpret_cast<std::uintptr_t>(&values[column])));
             }
 
+            // Where the records are that a command of the menu of this value added to the address list.
+            const auto added = [&](int column, const char* command) {
+                std::size_t before = 0;
+                engine.Table().ForEach([&](Table::MemoryRecord&) { ++before; });
+                rightClick(column);
+                CHECK(frames.Activate(workspace, "##Popup_", command));
+                std::string text;
+                engine.Table().ForEach([&](Table::MemoryRecord& record) {
+                    if (before > 0)
+                        --before;
+                    else
+                        text += Hex(engine.Evaluate(record.Address).value_or(0)) + " ";
+                });
+                return text;
+            };
             const char* const written[] = { "77, 2, 3", "1, 77, 3", "1, 2, 77" };
             for (int column = 0; column < 3; ++column)
             {
@@ -3058,6 +3077,43 @@ namespace Manifold::Tests
                 frames.Frames(workspace, 2);
                 TypeOver(frames, workspace, "77");
                 check("Change the Value in the menu of Value " + std::to_string(column + 1), written[column]);
+
+                reset();
+                const std::string in = " in the menu of Value " + std::to_string(column + 1);
+                const std::uint64_t own = reinterpret_cast<std::uintptr_t>(&values[column]);
+                rightClick(column);
+                CHECK(frames.Activate(workspace, "##Popup_", ICON_FA_COPY "  Copy the Address"));
+                CHECK_MSG(clipboard == Hex(own), "Copy the Address" + in + ", which is at " + Hex(own) + ", copied " + clipboard);
+                const std::string one = added(column, ICON_FA_PLUS "  Add to the Address List");
+                CHECK_MSG(one == Hex(own) + " ", "Add to the Address List" + in + ", which is at " + Hex(own) + ", added " + one);
+                frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+                ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+                frames.Key(workspace, ImGuiKey_DownArrow, "Structure Dissect");
+                ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+                const std::string two = added(column, ICON_FA_PLUS "  Add 2 fields to the address list");
+                CHECK_MSG(two == Hex(own) + " " + Hex(own + 4) + " ", "Add 2 fields" + in + ", which is at " + Hex(own) + ", added " + two);
+
+                rightClick(column);
+                CHECK(frames.Activate(workspace, "##Popup_", ICON_FA_EXCHANGE_ALT "  Type"));
+                std::string types;
+                frames.Frame([&] {
+                    ImGui::LogToBuffer();
+                    workspace.Draw();
+                    types = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                    ImGui::LogFinish();
+                });
+                types = types.substr(std::min(types.find("2 Bytes"), types.size()), 40);
+                CHECK_MSG(types.starts_with("2 Bytes ( " + std::to_string(column + 1) + " )"), "the types" + in + ", which is " + std::to_string(column + 1) + ", are shown for another value: " + types);
+
+                engine.SelectedHexAddress = 0;
+                rightClick(column);
+                CHECK(frames.Activate(workspace, "##Popup_", ICON_FA_MEMORY "  Browse This Memory"));
+                frames.Frames(workspace, 2);
+                CHECK_MSG(engine.SelectedHexAddress == own, "Browse This Memory" + in + ", which is at " + Hex(own) + ", went to " + Hex(engine.SelectedHexAddress));
+                frames.Frame([&] {
+                    ImGui::FocusWindow(dissect);
+                    workspace.Draw();
+                });
             }
 
             reset();
