@@ -279,7 +279,7 @@ namespace Manifold::Layout
             height = std::max(room.y + height, least.y);
         else if (height > 0.0f)
             height = std::max(height, least.y);
-        ImGuiChildFlags flags = ImGuiChildFlags_AlwaysUseWindowPadding;
+        ImGuiChildFlags flags = ImGuiChildFlags_AlwaysUseWindowPadding | options.Child;
         if (options.Border)
             flags |= ImGuiChildFlags_Borders;
         if (height == 0.0f)

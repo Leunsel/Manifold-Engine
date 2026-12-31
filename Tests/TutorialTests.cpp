@@ -29,7 +29,7 @@ namespace Manifold::Tests
     {
         constexpr int kStages = 16;
         constexpr int kSteps = 8;
-        constexpr int kHitButton = 230;  // where Take a hit is in the first step, in pixels at 100 %
+        constexpr int kHitButton = 328;  // where Take a hit is in the first step, in pixels at 100 %
 
         // Changed code or constants outside the learner's section stop the progress, and nothing is lost once they are back.
         void CheckLedger(const std::filesystem::path& program)

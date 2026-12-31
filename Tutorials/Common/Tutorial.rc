@@ -4,6 +4,8 @@
 
 #pragma code_page(65001)
 
+IDR_FONT_FA_SOLID RCDATA "..\\..\\Dependencies\\Fonts\\fa-solid-900.ttf"
+
 IDI_APPICON ICON "..\\..\\Source\\Resources\\icon.ico"
 
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "..\\..\\Source\\Resources\\App.manifest"

@@ -1,7 +1,11 @@
+#include "Common/Crew.h"
 #include "Common/Ledger.h"
+#include "Common/Look.h"
 #include "Common/Shell.h"
 #include "Game/Field.h"
 #include "Game/World.h"
+#include "Generated/IconsFontAwesome5.h"
+#include "Layout/Layout.h"
 #include "UI/Theme.h"
 
 #include "imgui.h"
@@ -12,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <windows.h>
 
@@ -115,6 +120,7 @@ namespace Tutorial
             }
 
             void Draw() override;
+            bool Plays() const override { return LevelOf(m_page) != 0; }
             std::string Command(std::string_view line) override;
 
         private:
@@ -355,37 +361,44 @@ namespace Tutorial
             float m_noteTime = 0.0f;
         };
 
+        // Keys as on a keyboard, and what they do.
+        struct Key
+        {
+            const char* Caps[2];
+            const char* Does;
+        };
+
         struct LevelText
         {
             const char* Title;
             const char* Story;
             const char* Goal;
-            const char* Keys;
+            Key Keys[3];
             const char* Hint[5];
         };
 
         constexpr LevelText kTexts[] = {
             { "Level 1: Out of Shells",
-                "Your cannon has a magazine of 5 shells. Every hit takes 15 from the shield of the target, and the shield starts at 100. While you load new shells, the target repairs its shield.",
+                "You are Nibble, a small chip with a cannon. Its magazine has 5 shells. Every hit takes 15 from the shield of the target, and the shield starts at 100. While you load new shells, the target repairs its shield and smiles.",
                 "Shoot until nothing is left of the shield.",
-                "Space or a click into the picture shoots. A and D or the arrow keys walk, W or Up jumps. R starts the level again.",
+                { { { "Space" }, "or a click into the picture shoots" }, { { "A", "D" }, "or the arrow keys walk" }, { { "W" }, "or Up jumps" } },
                 { "The number of your shells is a value of 4 bytes. Type it into the value field of Manifold Engine and press First Scan. Shoot once, type the new number and press Next Scan. Go on until one address is left.",
                     "Double-click the address to put it into the address list. The box in front of it freezes the value, and the magazine does not get empty any more.",
                     "The code is another way: right-click the address, choose Find Out What Writes to This Address and shoot. Right-click the instruction in the new window, choose Show in the Disassembler, right-click it there and choose Replace with Code That Does Nothing.",
                     "The shield is a value too." } },
             { "Level 2: Two Against One",
-                "You stand between two opponents, and their shots always find you. A hit takes 2 from your health. As soon as one of them has less than half of its health left, both get angry: from then on a single hit takes all the health you have. They do not shoot before you do. Only one of your shots can be in the air.",
+                "You stand between two bugs, and their shots always find you. A hit takes 2 from your health. As soon as one of them has less than half of its health left, both get angry: from then on a single hit takes all the health you have. They do not shoot before you do. Only one of your shots can be in the air.",
                 "Shoot both of them down while you live.",
-                "Space or a click into the picture shoots, to the side you look at. A and D or the arrow keys turn you and walk, W or Up jumps. R starts the level again.",
+                { { { "Space" }, "or a click into the picture shoots to the side you look at" }, { { "A", "D" }, "or the arrow keys turn you and walk" }, { { "W" }, "or Up jumps" } },
                 { "To freeze your health is not enough here. An angry hit takes all of it at once, and you are down before the old value is written back.",
                     "Scan for your health before you shoot, and scan again after every hit; Process > Pause Process gives you time for that. Then right-click the address and choose Find Out What Writes to This Address. One instruction takes the health away, and it is the same one for you and for them. When it does nothing, your shots do no harm either.",
                     "So the code has to look at who is hit. Everyone has the same structure in memory, and one number in it says who is who: 1 for you, 2 for them. Find Out What Addresses This Instruction Accesses lists everyone who was hit; Tools > Structure Dissect shows two of these addresses side by side.",
                     "Right-click the instruction in the disassembler and choose Create Script > Code injection. In the script, compare that number and jump over the instruction when it is you.",
                     "After a defeat everyone lies at a new address. The code stays where it is." } },
             { "Level 3: The Locked Door",
-                "The door opens when all six lamps are lit. A lamp lights up when you stand on its platform, and it stays lit. The guards end your try when they touch you. Platform 6 is too high for a jump, and on the only step below it stands a guard who leaves no room for you.",
+                "The door opens when all six lamps are lit. A lamp lights up when you stand on its platform, and it stays lit. The guards are prickly and end your try when they touch you. Platform 6 is too high for a jump, and on the only step below it stands a guard who leaves no room for you.",
                 "Light all six lamps and walk to the open door.",
-                "A and D or the arrow keys walk. Space, W or Up jumps. R brings you back to the start.",
+                { { { "A", "D" }, "or the arrow keys walk" }, { { "Space", "W" }, "or Up jumps" } },
                 { "The picture shows your place: x to the right and y upwards. Both are values of the type Float. Scan for x, walk a little and scan for the new number. y comes 4 bytes after x.",
                     "Write another place into them: x 32 and y 13 are in the air above platform 6.",
                     "Tools > Structure Dissect at the address of x shows what else belongs to you. Some of these numbers never change: how fast you walk, how strong you jump and how heavy you are.",
@@ -397,45 +410,45 @@ namespace Tutorial
         {
             switch (note)
             {
-            case kShotDown: return "You were shot down. Everyone starts again, at new addresses.";
-            case kCaught: return "A guard caught you. You start again, the lamps stay lit.";
+            case kShotDown: return "Ouch! You were shot down. Everyone starts again, at new addresses.";
+            case kCaught: return "Prickly! A guard caught you. You start again, the lamps stay lit.";
             case kTooStrange: return "Nobody can play with these values. You start again.";
             default: return nullptr;
             }
         }
 
-        void Wrapped(const ImVec4& color, const char* text)
-        {
-            ImGui::PushStyleColor(ImGuiCol_Text, color);
-            ImGui::TextWrapped("%s", text);
-            ImGui::PopStyleColor();
-        }
+        namespace Layout = Manifold::Layout;
 
-        void Title(const char* text)
+        void ShowKeys(const LevelText& text)
         {
-            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.5f);
-            Wrapped(ManifoldTheme::Text, text);
-            ImGui::PopFont();
-        }
-
-        void Labelled(const char* label, const char* text)
-        {
-            const float left = ImGui::GetCursorPosX() + ImGui::GetFontSize() * 3.2f;
-            ImGui::TextColored(ManifoldTheme::Accent, "%s", label);
-            ImGui::SameLine(left);
-            Wrapped(ManifoldTheme::Text, text);
+            Layout::Row row("##keys", std::vector<Layout::Size>(text.Keys[2].Does ? 3 : 2, Layout::Size::Fit()), { .Gap = Layout::Space::Xl, .Wrap = true });
+            for (const Key& key : text.Keys)
+            {
+                if (!key.Does)
+                    break;
+                row.Cell([&] {
+                    for (const char* cap : key.Caps)
+                    {
+                        if (!cap)
+                            break;
+                        Layout::KeyCap(cap);
+                        ImGui::SameLine(0.0f, Layout::Pt(4.0f));
+                    }
+                    Layout::Label(key.Does);
+                });
+            }
         }
 
         void ShowHint(int level)
         {
             ImGui::PushID(level);
-            if (ImGui::CollapsingHeader("Hint"))
+            if (HintHeader())
             {
                 ImGui::Indent();
                 for (const char* line : kTexts[level - 1].Hint)
                 {
                     if (line)
-                        Wrapped(ManifoldTheme::Label, line);
+                        Paragraphs(line, ManifoldTheme::Label);
                 }
                 ImGui::Unindent();
             }
@@ -444,7 +457,7 @@ namespace Tutorial
 
         void Game::ShowPreview(int level, bool won)
         {
-            const float room = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - ImGui::GetCursorScreenPos().y - ImGui::GetFontSize();
+            const float room = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - ImGui::GetCursorScreenPos().y - ImGui::GetFontSize() * 0.5f;
             if (room < ImGui::GetFontSize() * 9.0f)
                 return;
             World world{};
@@ -453,64 +466,79 @@ namespace Tutorial
             Arrange(cast, level);
             if (won)
                 crew[0].X = kDoor;
-            DrawField(&cast, { level, won ? kAllLamps : 0 }, room);
+            DrawField(&cast, { .Level = level, .Done = won ? kAllLamps : 0, .Won = won }, room);
+        }
+
+        void ShowChanged(Footer& footer)
+        {
+            footer.Icon = ICON_FA_EXCLAMATION_TRIANGLE;
+            footer.Status = "The tutorial's own code or records were changed. Undo your change to go on, or start the tutorial again.";
+            footer.Color = ManifoldTheme::Warning;
         }
 
         void Game::ShowText()
         {
             const int level = TextOf(m_page);
-            const float width = std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 44.0f);
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - width) / 2.0f);
-            ImGui::BeginChild("##text", ImVec2(width, 0.0f), ImGuiChildFlags_NavFlattened);
-            ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, ImGui::GetFontSize() * 0.7f);
-            if (level == 1)
-            {
-                Title("A Game to Cheat In");
-                ImGui::TextWrapped("%s", "Three small levels, and playing well wins none of them. Open this program in Manifold Engine (Process > Open Process) and change the game until you can win.");
-                ImGui::TextWrapped("%s", "The whole game world is yours: every value, every pointer and the code that works with them. The tutorial only looks at what happens in the game. A level is won when you really do there what the goal says.");
-            }
-            else if (level < 4)
-                Wrapped(ManifoldTheme::Success, ("Level " + std::to_string(level - 1) + " is won.").c_str());
+            Footer footer{ level < 4 ? ICON_FA_PLAY "  Play" : nullptr, Layout::ButtonKind::Accent, m_whole, "", "", {} };
+            if (!m_whole)
+                ShowChanged(footer);
+            BeginPage(62.0f);
+            Header(level == 4 ? ICON_FA_TROPHY : ICON_FA_GAMEPAD, level == 4 ? "All Three Levels Are Won" : level == 1 ? "A Game to Cheat In" : kTexts[level - 1].Title, nullptr, level, 3);
+            BeginBody(footer);
+            if (level == 2 || level == 3)
+                Banner(level == 2 ? "Level 1 is won!" : "Level 2 is won!", true);
             if (level == 4)
             {
-                Title("All Three Levels Are Won");
-                ImGui::TextWrapped("%s", "You found values and froze them, changed what the code does, told friend from foe in a structure and moved yourself through a world that was built to stop you. Other programs are bigger, but the work is the same.");
-                ImGui::TextWrapped("%s", "Every level has more than one way through. Start the tutorial again and try another one: win level 1 with the code instead of a frozen value, or level 3 without writing your place.");
-                ImGui::TextWrapped("%s", "A script in the address list keeps a change you want to use again. File > Save writes it to a table.");
+                Paragraphs("You found values and froze them, changed what the code does, told friend from foe in a structure and moved yourself through a world that was built to stop you. Other programs are bigger, but the work is the same.\n\n"
+                    "Every level has more than one way through. Start the tutorial again and try another one: win level 1 with the code instead of a frozen value, or level 3 without writing your place.\n\n"
+                    "A script in the address list keeps a change you want to use again. File > Save writes it to a table.", ManifoldTheme::Label);
             }
             else
             {
                 const LevelText& text = kTexts[level - 1];
-                Title(text.Title);
-                ImGui::TextWrapped("%s", text.Story);
-                Labelled("Goal", text.Goal);
-                Labelled("Keys", text.Keys);
+                if (level == 1)
+                {
+                    Paragraphs("Three small levels, and playing well wins none of them. Open this program in Manifold Engine (Process > Open Process) and change the game until you can win.\n\n"
+                        "The whole game world is yours: every value, every pointer and the code that works with them. The tutorial only looks at what happens in the game. A level is won when you really do there what the goal says.\n\n", ManifoldTheme::Label);
+                    Layout::Heading(text.Title);
+                }
+                Paragraphs(text.Story, ManifoldTheme::Label);
+                Layout::Spacing(Layout::Space::Xs);
+                Goal(text.Goal);
+                ShowKeys(text);
                 ShowHint(level);
-                ImGui::PushStyleColor(ImGuiCol_Button, ManifoldTheme::WithAlpha(ManifoldTheme::Accent, 0.30f));
-                if (ImGui::Button("Play", ImVec2(ImGui::GetFontSize() * 8.0f, 0.0f)))
-                    Next();
-                ImGui::PopStyleColor();
             }
             ShowPreview(std::min(level, 3), level == 4);
-            ImGui::PopStyleVar();
-            ImGui::EndChild();
+            EndBody();
+            if (EndPage(footer))
+                Next();
         }
 
         void Game::ShowLevel()
         {
             const int level = LevelOf(m_page);
             const LevelText& text = kTexts[level - 1];
-            Title(text.Title);
+            Footer footer{ ICON_FA_REDO "  Start Again (R)", Layout::ButtonKind::Normal, true, "", "", {} };
+            if (!m_whole)
+                ShowChanged(footer);
+            BeginPage(1000.0f);
+            Header(ICON_FA_GAMEPAD, text.Title, nullptr, level, 3);
+            BeginBody(footer);
             const auto cast = Look(level);
-            const Scene scene{ level, DoneOf(m_page), cast && Angry(m_page, *cast), m_noteTime > 0.0f ? NoteText(m_note) : nullptr };
-            const float line = ImGui::GetTextLineHeightWithSpacing();
-            const float height = std::max(ImGui::GetContentRegionAvail().y - line * 6.5f, line * 9.0f);
+            const Scene scene{ level, DoneOf(m_page), cast && Angry(m_page, *cast), m_noteTime > 0.0f ? NoteText(m_note) : nullptr, 4.0f - m_noteTime, false };
+            // An open hint takes its room from the picture. How much it needs is known from the last frame.
+            static float hint = 0.0f;
+            const float line = ImGui::GetFrameHeightWithSpacing();
+            const float height = std::max(ImGui::GetContentRegionAvail().y - line * 3.2f - hint, line * 6.0f);
             const bool click = DrawField(cast ? &*cast : nullptr, scene, height);
-            Labelled("Goal", text.Goal);
-            Labelled("Keys", text.Keys);
-            if (ImGui::Button("Start Again (R)") || ImGui::IsKeyPressed(ImGuiKey_R, false))
-                Again();
+            Goal(text.Goal);
+            ShowKeys(text);
+            const float before = ImGui::GetCursorPosY();
             ShowHint(level);
+            hint = std::max(ImGui::GetCursorPosY() - before - line, 0.0f);
+            EndBody();
+            if (EndPage(footer) || ImGui::IsKeyPressed(ImGuiKey_R, false))
+                Again();
 
             const auto down = [](ImGuiKey a, ImGuiKey b) { return ImGui::IsKeyDown(a) || ImGui::IsKeyDown(b); };
             const int keys = (down(ImGuiKey_A, ImGuiKey_LeftArrow) ? kLeft : 0) | (down(ImGuiKey_D, ImGuiKey_RightArrow) ? kRight : 0) | (down(ImGuiKey_W, ImGuiKey_UpArrow) ? kLeap : 0) |
@@ -527,10 +555,6 @@ namespace Tutorial
             ImGuiConfigFlags& flags = ImGui::GetIO().ConfigFlags;
             flags = plays ? flags & ~ImGuiConfigFlags_NavEnableKeyboard : flags | ImGuiConfigFlags_NavEnableKeyboard;
             m_window = 0;
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4());
-            ImGui::BeginChild("##page", ImVec2(), ImGuiChildFlags_NavFlattened);
-            if (!m_whole)
-                Wrapped(ManifoldTheme::Warning, "The tutorial's own code or records were changed. Undo your change to go on, or start the tutorial again.");
             if (plays)
                 ShowLevel();
             else
@@ -538,8 +562,6 @@ namespace Tutorial
                 m_released = false;
                 ShowText();
             }
-            ImGui::EndChild();
-            ImGui::PopStyleColor();
         }
 
         // What the picture shows, as one line.
@@ -568,15 +590,15 @@ namespace Tutorial
 
         std::string Game::Command(std::string_view line)
         {
-            struct Key
+            struct Press
             {
                 std::string_view Name;
                 int Bit;
             };
-            constexpr Key kKeys[] = { { "left", kLeft }, { "right", kRight }, { "jump", kLeap }, { "shoot", kShoot } };
+            constexpr Press kKeys[] = { { "left", kLeft }, { "right", kRight }, { "jump", kLeap }, { "shoot", kShoot } };
             constexpr std::string_view kHold = "hold ";
             constexpr std::string_view kRelease = "release ";
-            for (const Key& key : kKeys)
+            for (const Press& key : kKeys)
             {
                 if (line == key.Name)
                     m_once |= key.Bit;

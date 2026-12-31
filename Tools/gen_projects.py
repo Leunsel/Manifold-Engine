@@ -391,10 +391,12 @@ def main():
                     if not any(("Source\\" + d + "\\") in p.replace("/", "\\") for d in TEST_EXCLUDED_DIRS)
                     and os.path.basename(p) not in TEST_EXCLUDED_FILES]
     test_sources += [p for p in collect(os.path.join(ROOT, "Tests"), {".cpp"}) if "Target" not in p and "Syscalls" not in p]
+    # The pictures of the tutorials, for a test with odd values.
+    test_sources += ["Tutorials/Common/Crew.cpp", "Tutorials/Basics/Stage.cpp", "Tutorials/Game/Field.cpp"]
     test_headers = collect(os.path.join(ROOT, "Tests"), {".h"})
     tests = common_head("Manifold-Engine.Tests", "Application", "Tests")
     tests += config_groups(True, "Console", True)
-    tests = tests.replace("%(AdditionalIncludeDirectories)", "$(ProjectDir)..\\Tests;%(AdditionalIncludeDirectories)")
+    tests = tests.replace("%(AdditionalIncludeDirectories)", "$(ProjectDir)..\\Tests;$(ProjectDir)..\\Tutorials;%(AdditionalIncludeDirectories)")
     tests = tests.replace("_WINDOWS;", "_CONSOLE;MANIFOLD_TESTS;")
     tests += items("ClCompile", test_sources)
     tests += items("ClInclude", test_headers)
@@ -534,7 +536,9 @@ def main():
         # naked entry to it, as in disable_jmc_for. Only the libraries are debug ones, and their runtime is left out.
         tutorial = release_code_in_debug(tutorial).replace("<AdditionalDependencies>", "<IgnoreSpecificDefaultLibraries>libcmtd.lib</IgnoreSpecificDefaultLibraries>\n      <AdditionalDependencies>")
         tutorial = tutorial.replace("%(AdditionalIncludeDirectories)", "$(ProjectDir)..\\Tutorials;%(AdditionalIncludeDirectories)")
-        tutorial += items("ClCompile", [p for f in folders for p in collect(f, {".cpp"})])
+        # The engine's fonts and layout, with what they need.
+        look = collect(os.path.join(ROOT, "Source", "Layout"), {".cpp"}) + ["Source/UI/Fonts.cpp", "Source/Core/Errors.cpp", "Source/Core/Text.cpp"]
+        tutorial += items("ClCompile", [p for f in folders for p in collect(f, {".cpp"})] + look)
         tutorial += items("ClInclude", [p for f in folders for p in collect(f, {".h"})])
         tutorial += items("ResourceCompile", ["Tutorials/Common/Tutorial.rc"])
         tutorial += reference("Dependencies")

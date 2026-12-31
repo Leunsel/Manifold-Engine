@@ -55,6 +55,18 @@
     <Filter Include="Tests\Target">
       <UniqueIdentifier>{E2284010-CF13-5AF1-97F4-F9BADA74312F}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Tutorials">
+      <UniqueIdentifier>{974BCAF3-19FD-5E14-A583-E73E9E3D1EB7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Tutorials\Basics">
+      <UniqueIdentifier>{30B6242C-04E8-53C2-B8FE-13C890229491}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Tutorials\Common">
+      <UniqueIdentifier>{CE902DAA-8BAF-51CE-9802-B6833178D827}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Tutorials\Game">
+      <UniqueIdentifier>{5CAEF13A-14C0-592C-BCF8-37DEBA985E81}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\Source\App\ActivationRunner.cpp">
@@ -905,6 +917,15 @@
     </ClCompile>
     <ClCompile Include="..\Tests\Wow64Tests.cpp">
       <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Tutorials\Common\Crew.cpp">
+      <Filter>Tutorials\Common</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Tutorials\Basics\Stage.cpp">
+      <Filter>Tutorials\Basics</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Tutorials\Game\Field.cpp">
+      <Filter>Tutorials\Game</Filter>
     </ClCompile>
     <ClInclude Include="..\Tests\TestKit.h">
       <Filter>Tests</Filter>

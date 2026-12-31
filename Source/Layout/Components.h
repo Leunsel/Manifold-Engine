@@ -87,6 +87,7 @@ namespace Manifold::Layout
         ImGuiWindowFlags Flags = 0;
         bool Border = true;
         ImVec4 Background = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);   // alpha 0: the theme's card colour
+        ImGuiChildFlags Child = 0;    // NavFlattened: the keyboard walks through its content like through what is around it
     };
 
     // ∑ A card: a child window with the rules' padding and rounding that

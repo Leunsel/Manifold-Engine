@@ -3,7 +3,11 @@
 #include "App/Engine.h"
 #include "Core/Text.h"
 #include "Debug/Debugger.h"
-#include "../Tutorials/Common/Shell.h"
+#include "Basics/Stage.h"
+#include "Common/Shell.h"
+#include "Game/Field.h"
+
+#include "imgui.h"
 
 #include <algorithm>
 #include <array>
@@ -1028,6 +1032,72 @@ namespace Manifold::Tests
             CHECK_EQ(hero.Place(), kPlay3 + 32);
         }
 
+        // The pictures take whatever a learner writes into the memory they show: they come back, and they do not grow without end.
+        void PicturesTakeOddValues()
+        {
+            ImGuiContext* const context = ImGui::CreateContext();
+            ImGuiIO& io = ImGui::GetIO();
+            io.IniFilename = nullptr;
+            io.DisplaySize = ImVec2(1000.0f, 720.0f);
+            io.Fonts->AddFontDefault();
+            io.Fonts->Build();
+            const auto corners = [&](const std::function<void()>& draw) {
+                ImGui::NewFrame();
+                ImGui::SetNextWindowSize(io.DisplaySize);
+                ImGui::Begin("picture", nullptr, ImGuiWindowFlags_NoDecoration);
+                draw();
+                ImGui::End();
+                ImGui::Render();
+                return ImGui::GetDrawData()->TotalVtxCount;
+            };
+            constexpr std::uint32_t kOdd[] = { 0x7FC00000, 0x7F800000, 0xFF800000, 0x7F7FFFFF, 0xFF7FFFFF, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0x00000001, 0x42000000, 0x00000000 };
+            for (int level = 1; level <= 3; ++level)
+            {
+                struct
+                {
+                    Tutorial::Fighter People[3];
+                    Tutorial::World Field;
+                } memory{};
+                Tutorial::World& world = memory.Field;
+                for (int i = 0; i < 3; ++i)
+                    memory.People[i] = { 4.0f + 8.0f * static_cast<float>(i), 0.0f, 0.0f, 0.0f, 100, 5, i ? 2 : 1, 1.0f, 0.0f, 8.0f, 13.0f, 32.0f, 0.0f };
+                world = { &memory.People[0], { &memory.People[1], &memory.People[2] }, level, 0, { { 20.0f, 1.0f }, { 23.0f, 1.0f } }, { { 6.0f, 1.0f, 20.0f, 1 }, { 9.0f, 1.0f, 20.0f, 2 } } };
+                const Tutorial::Cast cast{ &world, world.You, { world.Others[0], world.Others[1] }, level < 3 ? level : 0 };
+                const auto picture = [&] { return corners([&] { Tutorial::DrawField(&cast, { level, 0x7F, true, "note", 0.2f, true }, 600.0f); }); };
+                const int usual = picture();
+                CHECK(usual > 1000);
+                const auto check = [&](std::size_t from, std::size_t size) {
+                    for (const std::uint32_t odd : kOdd)
+                    {
+                        const auto before = memory;
+                        for (std::size_t at = from; at < from + size; at += sizeof(odd))
+                            std::memcpy(reinterpret_cast<std::byte*>(&memory) + at, &odd, sizeof(odd));
+                        const int count = picture();
+                        CHECK_MSG(count < usual * 3, "level " + std::to_string(level) + ", " + std::to_string(odd) + " at " + std::to_string(from) + ": " + std::to_string(count) + " corners, usual are " + std::to_string(usual));
+                        memory = before;
+                    }
+                };
+                const std::size_t field = reinterpret_cast<std::byte*>(&world.Alarm) - reinterpret_cast<std::byte*>(&memory);
+                for (std::size_t at = 0; at < sizeof(memory.People); at += 4)
+                    check(at, 4);
+                for (std::size_t at = field; at < sizeof(memory); at += 4)
+                    check(at, 4);
+                check(0, sizeof(memory.People));
+                check(field, sizeof(memory) - field);
+            }
+            const int usual = corners([] { Tutorial::DrawFour({ 100.0f, 100.0f, 100.0f, 100.0f }, false, false, { '\0', 1000.0f }); });
+            for (const std::uint32_t odd : kOdd)
+            {
+                float value = 0.0f;
+                std::memcpy(&value, &odd, sizeof(value));
+                const std::uint64_t seals[4] = { odd, odd * 0x100000001u, odd, ~std::uint64_t{ odd } };
+                const int most = std::max({ corners([&] { Tutorial::DrawThrower(value, value, false, { 'h', 0.1f }); }), corners([&] { Tutorial::DrawMachine(static_cast<int>(odd), false, { 'c', 0.1f }); }),
+                    corners([&] { Tutorial::DrawBlocks({ seals, 4, true, true, 0.2f, 3 }); }), corners([&] { Tutorial::DrawFour({ value, value, value, value }, false, true, { 'f', 0.1f }); }) });
+                CHECK_MSG(most < usual * 3, std::to_string(odd) + ": " + std::to_string(most) + " corners, usual are " + std::to_string(usual));
+            }
+            ImGui::DestroyContext(context);
+        }
+
         // In its window: a slow picture takes no time away from the game, and a key that is down when the window is minimised does not stay down.
         void CheckGameWindow(const std::filesystem::path& program, wchar_t* desktop)
         {
@@ -1070,7 +1140,9 @@ namespace Manifold::Tests
             };
             ::Sleep(300);
             const int scale = static_cast<int>(::GetDpiForWindow(window));
-            const LPARAM play = MAKELPARAM(194 * scale / 96, 325 * scale / 96);
+            RECT client{};
+            ::GetClientRect(window, &client);
+            const LPARAM play = MAKELPARAM(60 * scale / 96, client.bottom - 20 * scale / 96);
             ::PostMessageW(window, WM_MOUSEMOVE, 0, play);
             ::PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, play);
             ::PostMessageW(window, WM_LBUTTONUP, 0, play);
@@ -1345,6 +1417,7 @@ namespace Manifold::Tests
             timed("damage", [&] { DamageGoesOneStep(program); });
             timed("header", [&] { HeaderOfTheProgramDoesNotHelp(program); });
             timed("old addresses", [&] { OldAddressesStayFrozen(program); });
+            timed("pictures", [&] { PicturesTakeOddValues(); });
             // On a desktop of its own, so that no window appears on the one somebody works on.
             wchar_t name[] = L"Manifold game tutorial tests";
             const HDESK desktop = ::CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
