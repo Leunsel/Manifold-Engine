@@ -1000,13 +1000,14 @@ namespace Manifold::Tests
 
         // The program stands still after every move, and one scan between two addresses finds the new numbers without the pointer: nothing but the blocks of the
         // program lies there, as the addresses of a few moves show, and as 8 Bytes the pointers in them are too big. Then all of them become 5000, or one
-        // after the other does until the screen says 5000, and the wrong ones get their old number back.
+        // after the other does until the screen says 5000, and the wrong ones get their old number back, with or without time that goes by.
         void CheckScanned(const std::filesystem::path& program, const Finds& finds)
         {
             for (const int step : { 5, 7 })
             {
-                for (const bool all : { true, false })
+                for (const char* const way : { "all numbers changed", "one number tried after the other", "one number tried after the other without a tick" })
                 {
+                    const bool all = way == "all numbers changed"sv;
                     Walk walk(program, finds, step);
                     Settings settings;
                     Engine engine(settings);
@@ -1037,7 +1038,8 @@ namespace Manifold::Tests
                             walk.Set<std::int32_t>(address, 5000);
                             if (all)
                                 continue;
-                            walk->Say("tick 10");
+                            if (!std::string_view(way).ends_with("tick"))
+                                walk->Say("tick 10");
                             if (walk->Say("state").find(": 5000") != std::string::npos)
                                 break;
                             walk.Set<std::int32_t>(address, number);
@@ -1046,7 +1048,7 @@ namespace Manifold::Tests
                     }
                     CHECK(there);
                     CHECK_MSG(walk->Say("state").find("not yours") != std::string::npos, walk->Say("state"));
-                    CHECK_MSG(Before(walk, step), "step " + std::to_string(step) + " was passed without the pointer, one scan for every move and " + (all ? "all numbers changed: " : "one number tried after the other: ") + walk->Say("state"));
+                    CHECK_MSG(Before(walk, step), "step " + std::to_string(step) + " was passed without the pointer, one scan for every move and " + way + ": " + walk->Say("state"));
                     walk.Solve(step);
                     CHECK_EQ(walk->Say("next"), std::string("ok"));
                 }
@@ -1442,6 +1444,34 @@ namespace Manifold::Tests
             ::CloseHandle(info.hProcess);
         }
 
+        // Anything in the array of the others while the test runs: the test ends, the program does not.
+        void CheckOddOthers(const std::filesystem::path& program, const Finds& finds)
+        {
+            for (const int step : { 5, 7 })
+            {
+                Walk walk(program, finds, step);
+                const std::uint64_t others = walk.At(finds.Fleet) + 0x28;
+                int ended = 0;
+                for (int entry = 0; entry < 7; ++entry)
+                {
+                    for (int field = 0; field < 3; ++field)
+                    {
+                        for (const std::uint64_t value : { 0ull, 1ull, ~0ull, 0x8000000000000000ull, 0x7FFFFFFFFFF8ull, 0x10000000001ull })
+                        {
+                            CHECK_EQ(walk->Say("test"), std::string("ok"));
+                            const auto number = walk.Get<std::uint64_t>(others + static_cast<std::uint64_t>(entry) * 24);
+                            CHECK(walk.Get<std::int32_t>(number) != 0);
+                            walk.Set(others + static_cast<std::uint64_t>(entry) * 24 + static_cast<std::uint64_t>(field) * 8, value);
+                            walk->Say("tick 10");
+                            ended += walk->Say("place") == Start(step) && walk->Say("state").find("not yours") != std::string::npos;
+                            CHECK(walk->Running());
+                        }
+                    }
+                }
+                CHECK_EQ(ended, 7 * 3 * 6);
+            }
+        }
+
         int RunTutorialTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1466,6 +1496,7 @@ namespace Manifold::Tests
             timed("shortcuts", [&] { CheckShortcuts(program, finds); });
             timed("paused", [&] { CheckPaused(program, finds); });
             timed("scanned", [&] { CheckScanned(program, finds); });
+            timed("odd others", [&] { CheckOddOthers(program, finds); });
             timed("imports", [&] { CheckImports(program, finds); });
             timed("registers", [&] { CheckRegisters(program, finds); });
             timed("patches", [&] { CheckPatches(program, finds); });

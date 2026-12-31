@@ -63,7 +63,7 @@ namespace Tutorial
             "Your number stayed, but the code still writes any other number it gets. Take the instruction itself out.",
             "When the next move came, the number was not 5000. Start the test again.",
             "The pointer does not lead to the block of the program. Press Move to set it again.",
-            "A number that is not yours was changed. During the test more of them lie in memory, and only the pointer shows which one is yours. Start the test again.",
+            "A number that is not yours was changed. During the test, other numbers lie in memory too, and only the pointer shows which one is yours. Start the test again.",
             "The code did not add 2 at every hit.",
             "The health is right, but the hits are not counted any more. Leave that instruction in your code.",
             "Lost: one of your side fell.",
@@ -267,6 +267,8 @@ namespace Tutorial
         private:
             __declspec(noinline) std::string Answer(std::string_view line)
             {
+                // ∑ A command is a frame too, or its answer would tell of numbers that nobody looked at.
+                Update(0.0);
                 const auto place = m_ledger.Place();
                 if (line == "place")
                     return place ? std::to_string(*place) : "changed";
@@ -457,7 +459,7 @@ namespace Tutorial
             }
 
             // ∑ With the program paused, a scan finds the few numbers of the new blocks without the pointer. So while the test runs, others lie among them that look
-            //   the same and have to stay as they are. They are looked at in every frame: at the end of a move, each could have been tried and put back.
+            //   the same and have to stay as they are. They are looked at in every frame, not only at the end of a move, or one after the other could be tried and put back.
             struct Other
             {
                 const int* Number;
@@ -551,7 +553,7 @@ namespace Tutorial
                     const int* const number = Number(place);
                     // ∑ Not the wrong number itself while the test runs: with the program paused, it could be searched for.
                     if (Testing(place))
-                        return std::format("{}: {}    Move {} of {}", name, number && *number == kHeld ? "5000" : "not 5000", place % kStages, kMoves);
+                        return std::format("{}: {}    Move {} of {}", name, m_whole && number && *number == kHeld ? "5000" : "not 5000", place % kStages, kMoves);
                     return number ? std::format("{}: {}", name, *number) : std::format("{}: ?", name);
                 }
                 case SharedCode:
