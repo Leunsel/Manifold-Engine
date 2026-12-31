@@ -34,7 +34,7 @@ namespace Tutorial
             nullptr },
 
         { "Exact value",
-            "Your health is a whole number in the memory of this program. You can see it, so you can search for it. Many places hold the same number at first. When the health changes, search again: only the places that changed with it stay.",
+            "Your health is a whole number in the memory of this program. You can see it, so you can search for it. Many places hold the same number at first. When the health changes, search again. Only the places that changed with it stay.",
             "Set the health to exactly 1000.",
             "1. In Manifold Engine, type your health into Value. The scan type is Exact value, the value type 4 Bytes. Press First Scan.\n"
             "2. Press Take a hit here. Type the new health into Value and press Next Scan.\n"
@@ -61,7 +61,7 @@ namespace Tutorial
         { "Find the code",
             "This time the number itself does not matter. The code that writes it does. A debugger can watch an address and show every instruction that writes to it.\n\n"
             "The check calls the code several times with new numbers and looks right after each call. Freezing the number is too slow for that.",
-            "Make Change value leave the number as it is.",
+            "Make the button \"Change value\" leave the number as it is.",
             "1. Find the address of the number (4 Bytes) and put it into the address list.\n"
             "2. Right-click it there and choose Find Out What Writes to This Address (F6).\n"
             "3. Press Change value here. The new window shows an instruction like mov [rcx+10],edx.\n"
@@ -70,8 +70,8 @@ namespace Tutorial
             "6. Press Change value again. It still counts the clicks, but the number stays." },
 
         { "Pointer",
-            "Your coins lie in a block of memory. Move puts them into a new block, and the address you found is worth nothing. The program must find its coins too: a pointer holds the address of the block. This pointer always stays at the same place in the program.\n\n"
-            "Start the test moves the coins five times, one second apart, and each time with a wrong number. When the next move comes, there must be 5000 coins again.",
+            "Your coins lie in a block of memory. The button \"Move\" puts them into a new block, and then the address you found is worth nothing. The program must find its coins too: a pointer holds the address of the block. This pointer always stays at the same place in the program.\n\n"
+            "The button \"Start the test\" moves the coins five times, one second apart, and each time with a wrong number. Before the next move comes, there must be 5000 coins again.",
             "Keep the coins at 5000 through all five moves.",
             "1. Find the address of the coins and put it into the address list. Right-click it and choose Find Static Pointers to This Address.\n"
             "2. Double-click the result that begins with Manifold-Tutorial.exe. It comes into the address list as a pointer.\n"
@@ -100,12 +100,12 @@ namespace Tutorial
 
         { "Shared code",
             "Two are on your side, two on the other. One piece of code takes the health from all four. Switch it off, and nobody falls. Your code must look at who is hit.\n\n"
-            "Fight runs five fights with new fighters at new addresses. The other side strikes nine times out of ten. Without help you always lose.",
+            "The button \"Fight\" runs five fights with new fighters at new addresses. The other side strikes nine times out of ten. Without help you always lose.",
             "Win all five fights: your two must live, the other two must fall.",
             "1. Find the health of one fighter (Float) and the instruction that writes it. It is movss [rcx+14],xmm0, so the health is 14 (hex) behind the start of the fighter.\n"
-            "2. In that window, right-click the instruction and choose Find Out What Addresses This Instruction Accesses. Hit all four fighters here: you get four addresses.\n"
+            "2. In that window, right-click the instruction and choose Find Out What Addresses This Instruction Accesses. Hit all four fighters here: you get four addresses. Then press Stop in the new window, or its breakpoint gets into your script.\n"
             "3. Open Structure Dissect (Ctrl+Alt+D). Type one of these addresses minus 14, press Ctrl+N and then Create. Add the other three, also minus 14, with the plus button (Add an Address to Compare). Look for a number that is the same for your two, but not for the others.\n"
-            "4. Make a Code injection script for the instruction, as in step 6. Below your code here, compare this number and skip the damage for your side:\n"
+            "4. Make a Code injection script for the instruction, as in step 6. Below the line \"your code here\", compare this number and skip the damage for your side:\n"
             "    cmp dword ptr [rcx+18],1\n"
             "    je exit" },
 

@@ -145,9 +145,11 @@ namespace Manifold::Tests
             } while (std::chrono::steady_clock::now() < until);
         }
 
-        // What a watch window lists while the learner presses the buttons.
+        // What a watch window lists while the learner presses the buttons. It stays open, as it does for a learner, until the next one is needed.
         std::vector<Debug::WatchEntry> Watch(Engine& engine, TutorialProcess& tutorial, Debug::WatchKind kind, std::uint64_t address, int size, const std::vector<std::string>& commands)
         {
+            for (const int open : engine.Debugger().WatchIds())
+                engine.Debugger().RemoveWatch(open);
             int id = 0;
             const Status attached = engine.EnsureDebugger();
             const Status started = attached ? engine.Debugger().StartWatch(kind, address, size, id) : attached;
@@ -160,7 +162,6 @@ namespace Manifold::Tests
                 Pause(engine, 20);
                 engine.Debugger().CopyWatch(id, watch);
             }
-            engine.Debugger().RemoveWatch(id);
             CHECK(!watch.Entries.empty());
             return watch.Entries;
         }
@@ -382,6 +383,8 @@ namespace Manifold::Tests
             std::vector<std::uint64_t> hit;
             for (const Debug::WatchEntry& entry : Watch(engine, tutorial, Debug::WatchKind::InstructionAccesses, damage, 1, { "hit 1", "hit 2", "hit 3", "hit 4" }))
                 hit.push_back(entry.Accessed);
+            for (const int id : engine.Debugger().WatchIds()) // as the hint says: the script would be made from the breakpoint of this watch
+                engine.Debugger().StopWatch(id);
             std::sort(hit.begin(), hit.end());
             CHECK_MSG(hit.size() == 4 && hit.front() == ada, std::to_string(hit.size()) + " addresses");
             CHECK_EQ(engine.Evaluate(engine.Describe(ada) + "-14").value_or(0), ada - 0x14); // as it is typed into Structure Dissect
@@ -516,6 +519,8 @@ namespace Manifold::Tests
 
         Memory Writable(Walk& walk)
         {
+            // An answer is here before the program is done with writing it. Until then its output is locked and half reset, which no step changes.
+            ::Sleep(30);
             Memory memory;
             for (const TutorialProcess::Section& section : walk->Sections())
             {
