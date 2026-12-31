@@ -148,6 +148,8 @@ namespace Manifold::Tests
             void GoTo(int level)
             {
                 CHECK_EQ(Game.Say("next"), std::string("ok"));
+                // ∑ Now: after many restarts an old world can lie where the memory of the world begins, and the pointer to that is found first.
+                Anchor();
                 if (level == 1)
                     return;
                 WinFirst();
@@ -163,7 +165,7 @@ namespace Manifold::Tests
                 CHECK(Set(Fighter(1) + kHealth, 10));
                 Game.Say("shoot");
                 Tick(1500);
-                CHECK_EQ(Place(), kText2);
+                CHECK_MSG(Place() == kText2, Game.Say("state"));
             }
 
             void WinSecond()
