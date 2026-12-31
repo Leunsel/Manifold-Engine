@@ -1,8 +1,13 @@
 #include "Basics/Lessons.h"
+#include "Basics/Stage.h"
 #include "Basics/Task.h"
+#include "Common/Crew.h"
 #include "Common/Ledger.h"
+#include "Common/Look.h"
 #include "Common/Shell.h"
 
+#include "Generated/IconsFontAwesome5.h"
+#include "Layout/Layout.h"
 #include "UI/Theme.h"
 
 #include "imgui.h"
@@ -18,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <windows.h>
 
@@ -39,6 +45,31 @@ namespace Tutorial
         constexpr std::size_t kPage = 0x1000;
         constexpr int kTries = 16;
         constexpr const char* kNames[4] = { "Ada", "Ben", "Cora", "Dirk" };
+
+        namespace Layout = Manifold::Layout;
+
+        // The buttons of a step and what they do.
+        struct Action
+        {
+            const char* Label;
+            const char* What;
+        };
+
+        constexpr Action kActions[PageCount][3] = {
+            {},
+            { { "Take a hit", "hit" } },
+            { { "Take a hit", "hit" } },
+            { { "Take a hit", "hit" }, { "Shoot", "shoot" } },
+            { { "Change value", "change" } },
+            { { "Change value", "change" }, { "Move", "move" }, { "Start the test", "test" } },
+            { { "Take a hit", "hit" } },
+            { { "Change value", "change" }, { "Move", "move" }, { "Start the test", "test" } },
+            { { "Fight", "fight" } },
+            {},
+        };
+
+        constexpr const char* kIcons[PageCount] = { ICON_FA_GRADUATION_CAP, ICON_FA_SEARCH, ICON_FA_QUESTION_CIRCLE, ICON_FA_PERCENT, ICON_FA_CODE, ICON_FA_LOCATION_ARROW, ICON_FA_SYRINGE, ICON_FA_SITEMAP, ICON_FA_USERS,
+            ICON_FA_TROPHY };
 
         // What the last click showed, as the line above Next.
         enum Note
@@ -197,55 +228,52 @@ namespace Tutorial
             {
                 ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
                 const std::uint32_t page = std::min<std::uint32_t>(m_shown / kStages, Finished);
+                const bool step = page != Welcome && page != Finished;
                 const Lesson& lesson = kLessons[page];
-                const ImGuiStyle& style = ImGui::GetStyle();
-                const float unit = ImGui::GetFontSize();
-                if (page != Welcome && page != Finished)
-                    ImGui::TextColored(ManifoldTheme::Muted, "Step %u of %d", page, Finished - 1);
-                ImGui::PushFont(nullptr, style.FontSizeBase * 1.5f);
-                ImGui::TextUnformatted(lesson.Title);
-                ImGui::PopFont();
-                ImGui::Separator();
-
                 const bool solved = m_whole && Solved(m_shown);
-                const char* below = !m_whole ? "The tutorial's own code or records were changed (a breakpoint in its code counts too). Undo your change to go on, or start the tutorial again." :
-                    m_note > NoNote && m_note < NoteCount ? kNotes[m_note] :
-                    solved && page != Welcome ? "Done. Go on with Next." :
-                                                "";
-                const float longest = unit * 46.0f;
-                const float wrap = std::min(ImGui::GetContentRegionAvail().x, longest);
-                const float footer = ImGui::GetFrameHeight() + ImGui::CalcTextSize(*below ? below : " ", nullptr, false, wrap).y + style.ItemSpacing.y * 3.0f;
-                ImGui::PushID(static_cast<int>(page));
-                ImGui::BeginChild("##page", ImVec2(0.0f, std::max(unit * 4.0f, ImGui::GetContentRegionAvail().y - footer)), ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding);
-                const float width = std::min(ImGui::GetContentRegionAvail().x, longest);
-                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
-                ImGui::TextUnformatted(lesson.Text);
-                if (page == Welcome)
-                    ImGui::TextColored(ManifoldTheme::Accent, "Manifold-Tutorial.exe, process ID %lu", ::GetCurrentProcessId());
-                ImGui::Spacing();
-                if (page != Welcome && page != Finished)
-                    ImGui::TextColored(ManifoldTheme::Accent, "Goal");
-                ImGui::TextUnformatted(lesson.Goal);
-                if (page != Welcome && page != Finished)
-                    DrawTask(page, width);
-                ImGui::Spacing();
-                if (lesson.Hint && ImGui::CollapsingHeader("Hint"))
-                    ImGui::TextUnformatted(lesson.Hint);
-                ImGui::PopTextWrapPos();
-                ImGui::EndChild();
-                ImGui::PopID();
-
-                ImGui::Separator();
-                ImGui::PushTextWrapPos(wrap);
-                ImGui::TextColored(!m_whole ? ManifoldTheme::Error : m_note != NoNote ? ManifoldTheme::Warning : ManifoldTheme::Success, "%s", below);
-                ImGui::PopTextWrapPos();
-                if (page != Finished)
+                Footer footer{ page == Finished ? nullptr : page == Welcome ? ICON_FA_PLAY "  Start" : "Next  " ICON_FA_ARROW_RIGHT, Layout::ButtonKind::Accent, solved, ICON_FA_CHECK_CIRCLE, "", ManifoldTheme::Success };
+                if (!m_whole)
                 {
-                    ImGui::BeginDisabled(!solved);
-                    if (ImGui::Button(page == Welcome ? "Start" : "Next", ImVec2(unit * 6.0f, 0.0f)))
-                        Do(page == Welcome ? "start" : "next");
-                    ImGui::EndDisabled();
+                    footer.Icon = ICON_FA_EXCLAMATION_CIRCLE;
+                    footer.Status = "The tutorial's own code or records were changed (a breakpoint in its code counts too). Undo your change to go on, or start the tutorial again.";
+                    footer.Color = ManifoldTheme::Error;
                 }
+                else if (m_note > NoNote && m_note < NoteCount)
+                {
+                    footer.Icon = ICON_FA_EXCLAMATION_TRIANGLE;
+                    footer.Status = kNotes[m_note];
+                    footer.Color = ManifoldTheme::Warning;
+                }
+                else if (solved && step)
+                    footer.Status = "Done. Go on with Next.";
+
+                BeginPage(56.0f);
+                Header(kIcons[page], lesson.Title, step ? "Step" : nullptr, static_cast<int>(page), Finished - 1);
+                ImGui::PushID(static_cast<int>(page));
+                BeginBody(footer);
+                if (!step)
+                    Banner(nullptr, page == Finished);
+                Paragraphs(lesson.Text, ManifoldTheme::Label);
+                if (page == Welcome)
+                    ImGui::TextColored(ManifoldTheme::Accent, ICON_FA_MICROCHIP "  Manifold-Tutorial.exe, process ID %lu", ::GetCurrentProcessId());
+                Layout::Spacing(Layout::Space::Xs);
+                if (step)
+                {
+                    Goal(lesson.Goal);
+                    DrawTask(page, solved);
+                }
+                else
+                    Paragraphs(lesson.Goal, ManifoldTheme::Label);
+                if (lesson.Hint && HintHeader())
+                {
+                    ImGui::Indent();
+                    Paragraphs(lesson.Hint, ManifoldTheme::Label);
+                    ImGui::Unindent();
+                }
+                EndBody();
+                ImGui::PopID();
+                if (EndPage(footer))
+                    Do(page == Welcome ? "start" : "next");
             }
 
             std::string Command(std::string_view line) override
@@ -523,76 +551,98 @@ namespace Tutorial
                 }
             }
 
-            void DrawTask(std::uint32_t page, float width)
+            // What a button does, and when it was pressed, for the picture over it.
+            void Press(const char* what)
             {
-                const auto button = [this](const char* label, std::string_view what)
-                    {
-                        if (ImGui::GetCursorPosX() > ImGui::GetStyle().WindowPadding.x * 2.0f && ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f)
-                            ImGui::NewLine();
-                        if (ImGui::Button(label))
-                            Do(what);
-                        ImGui::SameLine();
-                    };
-                ImGui::Spacing();
-                ImGui::BeginChild("##task", ImVec2(width, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened);
-                ImGui::BeginDisabled(!m_whole);
-                if (page == UnknownStart)
-                    ImGui::ProgressBar(static_cast<float>(std::clamp(m_hidden, 0, kFullBar)) / kFullBar, ImVec2(-FLT_MIN, 0.0f), "");
-                if (page != SharedCode)
-                    ImGui::TextWrapped("%s", Shown(m_shown).c_str());
-                switch (page)
-                {
-                case Fractions:
-                    button("Take a hit", "hit");
-                    button("Shoot", "shoot");
-                    break;
-                case FindCode:
-                    button("Change value", "change");
-                    break;
-                case OnePointer:
-                case FourPointers:
-                    ImGui::BeginDisabled(Testing(m_shown));
-                    button("Change value", "change");
-                    button("Move", "move");
-                    ImGui::EndDisabled();
-                    ImGui::BeginDisabled(m_shown % kStages == kSolved);
-                    button("Start the test", "test");
-                    ImGui::EndDisabled();
-                    break;
-                case SharedCode:
-                    DrawFighters();
-                    button("Fight", "fight");
-                    break;
-                default:
-                    button("Take a hit", "hit");
-                    break;
-                }
-                ImGui::NewLine();
-                ImGui::EndDisabled();
-                ImGui::EndChild();
+                m_pressed = what[0] == 'h' && what[3] != '\0' ? what[4] : what[0];
+                m_pressedAt = ImGui::GetTime();
+                Do(what);
             }
 
-            void DrawFighters()
+            void DrawTask(std::uint32_t page, bool solved)
             {
-                if (!ImGui::BeginTable("##fighters", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH))
-                    return;
+                const Layout::Card card("##task", { .Child = ImGuiChildFlags_NavFlattened });
+                ImGui::BeginDisabled(!m_whole);
+                const Pressed pressed{ m_pressed, static_cast<float>(std::min(ImGui::GetTime() - m_pressedAt, 1000.0)) };
+                switch (page)
+                {
+                case ExactValue:
+                    DrawThrower(static_cast<float>(m_health) / 100.0f, -1.0f, solved, pressed);
+                    break;
+                case UnknownStart:
+                    DrawThrower(static_cast<float>(m_hidden) / kFullBar, -1.0f, solved, pressed);
+                    break;
+                case Fractions:
+                    DrawThrower(m_energy / 100.0f, std::max(static_cast<float>(m_ammunition) / 100.0f, 0.0f), solved, pressed);
+                    break;
+                case Injection:
+                    DrawThrower(static_cast<float>(m_runner.Value) / 100.0f, -1.0f, solved, pressed);
+                    break;
+                case FindCode:
+                    DrawMachine(m_number.Value, solved, pressed);
+                    break;
+                case SharedCode:
+                    DrawFighters(solved, pressed);
+                    break;
+                default:
+                {
+                    const int* const number = Number(m_shown);
+                    const bool testing = Testing(m_shown);
+                    const float since = testing ? static_cast<float>(kMoveSeconds - m_left) : pressed.What == 'm' ? pressed.Ago : 1.0f;
+                    DrawBlocks({ .Seals = page == OnePointer ? &m_purseSeal : m_fleetSeals, .Count = page == OnePointer ? 1 : 4, .Linked = number != nullptr, .Held = number && *number == kHeld,
+                        .Since = since >= 0.0f && since <= 1.0f ? since : 1.0f, .Moves = testing ? static_cast<int>(m_shown % kStages) : 0 });
+                    break;
+                }
+                }
+                std::vector<Layout::Size> cells;
+                for (const Action& action : kActions[page])
+                {
+                    if (action.Label)
+                        cells.push_back(Layout::Size::Fit());
+                }
+                const std::size_t buttons = cells.size();
+                cells.push_back(Layout::Size::Fit());
+                Layout::Row row("##do", std::move(cells), { .Wrap = true, .Justify = page == SharedCode ? Layout::Align::Center : Layout::Align::Start });
+                for (std::size_t i = 0; i < buttons; ++i)
+                {
+                    const Action& action = kActions[page][i];
+                    ImGui::BeginDisabled(std::string_view(action.What) == "test" ? m_shown % kStages == kSolved : Testing(m_shown));
+                    row.Cell([&] {
+                        if (Layout::Button(action.Label))
+                            Press(action.What);
+                    });
+                    ImGui::EndDisabled();
+                }
+                row.Cell([&] {
+                    if (page != SharedCode)
+                        Layout::Text(Shown(m_shown), { .Color = ManifoldTheme::Text, .Font = Layout::Current().Bold });
+                });
+                row.End();
+                ImGui::EndDisabled();
+            }
+
+            void DrawFighters(bool solved, const Pressed& pressed)
+            {
+                DrawFour({ m_fighters[0].Health, m_fighters[1].Health, m_fighters[2].Health, m_fighters[3].Health }, solved, m_note == FriendFell, pressed);
+                Layout::Row row("##four", std::vector<Layout::Size>(4, Layout::Size::Fill()));
                 for (int i = 0; i < 4; ++i)
                 {
-                    ImGui::PushID(i);
-                    ImGui::TableNextColumn();
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted(kNames[i]);
-                    ImGui::TableNextColumn();
-                    ImGui::TextColored(i < 2 ? ManifoldTheme::Success : ManifoldTheme::Warning, i < 2 ? "your side" : "other side");
-                    ImGui::TableNextColumn();
-                    ImGui::Text("Health: %.6g", m_fighters[i].Health);
-                    ImGui::TableNextColumn();
-                    const char command[] = { 'h', 'i', 't', ' ', static_cast<char>('1' + i), '\0' };
-                    if (ImGui::Button("Hit"))
-                        Do(command);
-                    ImGui::PopID();
+                    row.Cell([&] {
+                        // Under the middle of the figure above.
+                        const std::vector<Layout::Size> pair(2, Layout::Size::Fit());
+                        Layout::Row who("##who", pair, { .Justify = Layout::Align::Center, .FrameLine = false });
+                        who.Cell([&] { Layout::Heading(kNames[i]); });
+                        who.Cell([&] { Layout::Colored(i < 2 ? "your side" : "other side", i < 2 ? ManifoldTheme::Success : ManifoldTheme::Warning); });
+                        who.End();
+                        const char command[] = { 'h', 'i', 't', ' ', static_cast<char>('1' + i), '\0' };
+                        Layout::Row how("##how", pair, { .Justify = Layout::Align::Center });
+                        how.Cell([&] {
+                            if (Layout::Button("Hit"))
+                                Press(command);
+                        });
+                        how.Cell([&] { Layout::Text(std::format("Health: {:.6g}", m_fighters[i].Health)); });
+                    });
                 }
-                ImGui::EndTable();
             }
 
             Ledger m_ledger{ PageCount * kStages };
@@ -600,6 +650,8 @@ namespace Tutorial
             std::uint32_t m_shown = 0;
             bool m_whole = true;
             int m_note = NoNote;
+            char m_pressed = '\0';
+            double m_pressedAt = -1000.0;
 
             int m_health = 100;
             int m_hidden = Random(300, kFullBar);

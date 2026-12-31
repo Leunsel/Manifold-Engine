@@ -108,6 +108,7 @@
     <ClCompile Include="..\Tutorials\Common\Look.cpp" />
     <ClCompile Include="..\Tutorials\Common\Shell.cpp" />
     <ClCompile Include="..\Tutorials\Basics\Main.cpp" />
+    <ClCompile Include="..\Tutorials\Basics\Stage.cpp" />
     <ClCompile Include="..\Tutorials\Basics\Task.cpp" />
     <ClCompile Include="..\Source\Layout\Audit.cpp" />
     <ClCompile Include="..\Source\Layout\Components.cpp" />
@@ -126,6 +127,7 @@
     <ClInclude Include="..\Tutorials\Common\Look.h" />
     <ClInclude Include="..\Tutorials\Common\Shell.h" />
     <ClInclude Include="..\Tutorials\Basics\Lessons.h" />
+    <ClInclude Include="..\Tutorials\Basics\Stage.h" />
     <ClInclude Include="..\Tutorials\Basics\Task.h" />
   </ItemGroup>
   <ItemGroup>

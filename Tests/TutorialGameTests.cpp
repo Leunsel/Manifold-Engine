@@ -3,6 +3,7 @@
 #include "App/Engine.h"
 #include "Core/Text.h"
 #include "Debug/Debugger.h"
+#include "Basics/Stage.h"
 #include "Common/Shell.h"
 #include "Game/Field.h"
 
@@ -1083,6 +1084,16 @@ namespace Manifold::Tests
                     check(at, 4);
                 check(0, sizeof(memory.People));
                 check(field, sizeof(memory) - field);
+            }
+            const int usual = corners([] { Tutorial::DrawFour({ 100.0f, 100.0f, 100.0f, 100.0f }, false, false, { '\0', 1000.0f }); });
+            for (const std::uint32_t odd : kOdd)
+            {
+                float value = 0.0f;
+                std::memcpy(&value, &odd, sizeof(value));
+                const std::uint64_t seals[4] = { odd, odd * 0x100000001u, odd, ~std::uint64_t{ odd } };
+                const int most = std::max({ corners([&] { Tutorial::DrawThrower(value, value, false, { 'h', 0.1f }); }), corners([&] { Tutorial::DrawMachine(static_cast<int>(odd), false, { 'c', 0.1f }); }),
+                    corners([&] { Tutorial::DrawBlocks({ seals, 4, true, true, 0.2f, 3 }); }), corners([&] { Tutorial::DrawFour({ value, value, value, value }, false, true, { 'f', 0.1f }); }) });
+                CHECK_MSG(most < usual * 3, std::to_string(odd) + ": " + std::to_string(most) + " corners, usual are " + std::to_string(usual));
             }
             ImGui::DestroyContext(context);
         }
