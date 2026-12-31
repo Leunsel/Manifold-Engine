@@ -586,7 +586,7 @@ namespace Manifold::Tests
                           for (; !m_stop; ::Sleep(20))
                           {
                               const HANDLE process = m_process;
-                              if (process && ::GetTickCount64() - m_since > 2000 && m_process.exchange(nullptr))
+                              if (process && ::GetTickCount64() > m_since + 2000 && m_process.exchange(nullptr))  // m_since may be newer than the time read before it
                                   ::TerminateProcess(process, 1);
                           }
                       })
