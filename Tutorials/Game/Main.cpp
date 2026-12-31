@@ -382,7 +382,7 @@ namespace Tutorial
                 "Light all six lamps and walk to the open door.",
                 "A and D or the arrow keys walk. Space, W or Up jumps. R brings you back to the start.",
                 { "The picture shows your place: x to the right and y upwards. Both are values of the type Float. Scan for x, walk a little and scan for the new number. y comes 4 bytes after x.",
-                    "Write another place into them: x 30 and y 13 are in the air above platform 6.",
+                    "Write another place into them: x 32 and y 13 are in the air above platform 6.",
                     "Tools > Structure Dissect at the address of x shows what else belongs to you. Some of these numbers never change: how fast you walk, how strong you jump and how heavy you are.",
                     "Or look at the guards: find out what writes to your health when one of them touches you.",
                     "The speedhack, below the scan options, makes the guard on the ground slow. It does not make you jump higher." } }

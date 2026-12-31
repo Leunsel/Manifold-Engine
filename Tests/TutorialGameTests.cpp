@@ -983,6 +983,33 @@ namespace Manifold::Tests
             CHECK_MSG(wrong.empty(), "register=number:place" + wrong);
         }
 
+        // "Write another place into them", one after the other as in the address list, whatever the guard on the ground does meanwhile.
+        void HintOfTheLastPlatformWorks(const std::filesystem::path& program)
+        {
+            constexpr float kHintX = 32.0f;
+            constexpr float kHintY = 13.0f;
+            constexpr std::string_view kHint = "x 32 and y 13 are in the air above platform 6";
+            Player hero(program);
+            hero.GoTo(3);
+            CHECK(hero.Game.Find(".rdata", kHint.data(), kHint.size()) != 0);
+            int caught = 0;
+            for (int guard = 0; guard < 16; ++guard)
+            {
+                hero.Tick(500);
+                const std::uint64_t you = hero.Fighter(0);
+                CHECK(hero.Set(you + kX, kHintX));
+                hero.Tick(10000);
+                caught += hero.Fighter(0) != you;
+                hero.Game.Say("restart");
+            }
+            CHECK_MSG(caught == 0, "10 seconds between x and y: a guard came in " + std::to_string(caught) + " of 16 tries");
+            CHECK(hero.Set(hero.Fighter(0) + kX, kHintX));
+            hero.Tick(1000);
+            CHECK(hero.Set(hero.Fighter(0) + kY, kHintY));
+            hero.Tick(1500);
+            CHECK_EQ(hero.Place(), kPlay3 + 32);
+        }
+
         int RunGameTests(const std::filesystem::path& target)
         {
             const int before = Totals().Failures;
@@ -1003,6 +1030,7 @@ namespace Manifold::Tests
                 timed("patches", [&] { PatchesDoNotWin(program, level); });
                 timed("strange values", [&] { StrangeValues(program, level); });
             }
+            timed("hint of level 3", [&] { HintOfTheLastPlatformWorks(program); });
             timed("registers", [&] { RegistersDoNotWin(program); });
             timed("damage", [&] { DamageGoesOneStep(program); });
             timed("old addresses", [&] { OldAddressesStayFrozen(program); });
