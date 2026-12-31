@@ -8,7 +8,9 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -34,6 +36,7 @@ namespace Tutorial
         constexpr int kMostBlows = 2000;
         constexpr int kFullBar = 500;
         constexpr int kHeld = 5000;
+        constexpr std::size_t kPage = 0x1000;
         constexpr const char* kNames[4] = { "Ada", "Ben", "Cora", "Dirk" };
 
         // What the last click showed, as the line above Next.
@@ -76,18 +79,21 @@ namespace Tutorial
             return number < now ? number : number + 1;
         }
 
-        // Memory of its own at an address nobody can guess, never given back: a frozen record may write to it at any time.
+        // Memory of its own at an address nobody can guess, also not from the block before, and never given back: a frozen record may write to it at any time.
         // shortcut: 4 KB for each block for as long as the program runs, reuse old ones when someone clicks a million times
         template <class T>
         T* NewBlock()
         {
             const std::uintptr_t at = static_cast<std::uintptr_t>(Random(0x100, 0x7EFF)) << 32 | static_cast<std::uintptr_t>(Random(0, 0xFFFF)) << 16;
-            void* block = ::VirtualAlloc(reinterpret_cast<void*>(at), sizeof(T), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-            return static_cast<T*>(block ? block : ::VirtualAlloc(nullptr, sizeof(T), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+            void* page = ::VirtualAlloc(reinterpret_cast<void*>(at), kPage, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            if (!page)
+                page = ::VirtualAlloc(nullptr, kPage, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            return reinterpret_cast<T*>(static_cast<char*>(page) + 8 * Random(0, static_cast<int>((kPage - sizeof(T)) / 8)));
         }
 
         // ∑ A call leaves copies of the numbers on the stack. In the window the next frame writes over them; without one they would stay, and
         //   a scan would find them beside the real ones. So Command only calls the real work, which is never inlined, and wipes the stack it used.
+        //   The constructor wipes it for the addresses of the first blocks, to which a pointer scan would find a hundred ways.
         __declspec(noinline) void WipeStack()
         {
             // SecureZeroMemory is not enough here: clang sees that nobody reads the array and drops the call.
@@ -168,6 +174,7 @@ namespace Tutorial
                 }
                 MoveBlocks(OnePointer * kStages);
                 MoveBlocks(FourPointers * kStages);
+                WipeStack();
             }
 
             void Update(double seconds) override
@@ -439,7 +446,9 @@ namespace Tutorial
 
             void MoveBlocks(std::uint32_t place)
             {
-                const int wrong = Random(1000, kHeld - 1);
+                // ∑ Any number while the test runs: with the program paused, a scan for four digits would find it without the pointer.
+                int wrong = Testing(place) ? Random(1, INT_MAX - 1) : Random(1000, kHeld - 1);
+                wrong += wrong >= kHeld;
                 if (place / kStages == OnePointer)
                 {
                     Purse* const purse = NewBlock<Purse>();

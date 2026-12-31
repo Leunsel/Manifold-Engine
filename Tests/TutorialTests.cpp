@@ -348,6 +348,7 @@ namespace Manifold::Tests
             Scan::PointerResults paths;
             const Status scanned = Scan::ScanPointers(source, { .Target = charge, .MaxLevel = 4 }, paths);
             CHECK_MSG(scanned.Ok(), scanned.Text);
+            CHECK_MSG(paths.Count() == 1, std::to_string(paths.Count()) + " paths to the charge");
             CHECK_EQ(tutorial.Say("move"), std::string("ok"));
             const std::uint64_t moved = FindShown(engine, tutorial, "Charge:", Scan::ValueType::FourBytes, "change");
             Scan::PointerResults rescanned;
@@ -892,6 +893,39 @@ namespace Manifold::Tests
             CHECK_EQ(walk->Say("next"), std::string("ok"));
         }
 
+        // The program stands still between two moves, and the number is looked for in its blocks without the pointer: where it was in a block before, or
+        // as the number of four digits that it is on the screen.
+        void CheckPaused(const std::filesystem::path& program, const Finds& finds)
+        {
+            for (const int step : { 5, 7 })
+            {
+                for (const bool byPlace : { true, false })
+                {
+                    Walk walk(program, finds, step);
+                    const std::uint64_t before = walk.Held(step) & 0xFFF;
+                    CHECK_EQ(walk->Say("test"), std::string("ok"));
+                    for (int round = 0; round < 5; ++round)
+                    {
+                        MEMORY_BASIC_INFORMATION region{};
+                        for (std::uint64_t at = 0; ::VirtualQueryEx(walk->Handle(), reinterpret_cast<const void*>(at), &region, sizeof(region)); at += region.RegionSize)
+                        {
+                            at = reinterpret_cast<std::uint64_t>(region.BaseAddress);
+                            if (region.State != MEM_COMMIT || region.Type != MEM_PRIVATE || region.Protect != PAGE_READWRITE || region.RegionSize != 0x1000 || region.AllocationBase != region.BaseAddress)
+                                continue;
+                            const auto numbers = walk.Get<std::array<std::int32_t, 0x400>>(at);
+                            for (std::size_t i = 1; i < numbers.size(); ++i)
+                            {
+                                if (byPlace ? i * 4 == before : numbers[i] >= 1000 && numbers[i] < 5000 && numbers[i - 1] == 0) // not the upper half of a pointer
+                                    walk.Set<std::int32_t>(at + i * 4, 5000);
+                            }
+                        }
+                        walk->Say("tick 1000");
+                    }
+                    CHECK_MSG(Before(walk, step), "step " + std::to_string(step) + " was passed without the pointer, the number found by its " + (byPlace ? "place in the block: " : "four digits: ") + walk->Say("state"));
+                }
+            }
+        }
+
         // The learner's code comes back with other numbers in the registers a function has to keep, as a script or a breakpoint can leave them. The code
         // itself does what it always did. No step is passed by that, and the program goes on.
         void CheckRegisters(const std::filesystem::path& program, const Finds& finds)
@@ -1211,6 +1245,7 @@ namespace Manifold::Tests
                 });
             timed("fair play", [&] { CheckFairPlay(program, finds); });
             timed("shortcuts", [&] { CheckShortcuts(program, finds); });
+            timed("paused", [&] { CheckPaused(program, finds); });
             timed("registers", [&] { CheckRegisters(program, finds); });
             timed("patches", [&] { CheckPatches(program, finds); });
             timed("odd values", [&] { CheckOddValues(program, finds); });
