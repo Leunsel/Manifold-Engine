@@ -529,10 +529,10 @@ def main():
         folders = [os.path.join(ROOT, "Tutorials", part) for part in ("Common", folder)]
         tutorial = common_head(name, "Application", name)
         tutorial = tutorial.replace(f"    <TargetName>{name}</TargetName>\n", f"    <TargetName>{name}</TargetName>\n    <GenerateManifest>false</GenerateManifest>\n    <EmbedManifest>false</EmbedManifest>\n")
+        tutorial += config_groups(True, "Windows", True)
         # The learner changes this code by hand, so it is the same in every build. Just My Code would also put a call ahead of the
         # naked entry to it, as in disable_jmc_for. Only the libraries are debug ones, and their runtime is left out.
-        tutorial += release_code_in_debug(config_groups(True, "Windows", True)).replace("<AdditionalDependencies>", "<IgnoreSpecificDefaultLibraries>libcmtd.lib</IgnoreSpecificDefaultLibraries>\n      <AdditionalDependencies>")
-        tutorial = tutorial.replace("<UseDebugLibraries>true</UseDebugLibraries>", "<UseDebugLibraries>false</UseDebugLibraries>")
+        tutorial = release_code_in_debug(tutorial).replace("<AdditionalDependencies>", "<IgnoreSpecificDefaultLibraries>libcmtd.lib</IgnoreSpecificDefaultLibraries>\n      <AdditionalDependencies>")
         tutorial = tutorial.replace("%(AdditionalIncludeDirectories)", "$(ProjectDir)..\\Tutorials;%(AdditionalIncludeDirectories)")
         tutorial += items("ClCompile", [p for f in folders for p in collect(f, {".cpp"})])
         tutorial += items("ClInclude", [p for f in folders for p in collect(f, {".h"})])
