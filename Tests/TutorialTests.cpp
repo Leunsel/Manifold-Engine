@@ -244,6 +244,7 @@ namespace Manifold::Tests
         Finds SolveWithEngine(const std::filesystem::path& program)
         {
             TutorialProcess tutorial(program);
+            CHECK_EQ(tutorial.Say("start"), std::string("ok"));  // the first answer: from here on the program is loaded
             Settings settings;
             Engine engine(settings);
             const Status opened = engine.OpenProcess(MakeProcessId(tutorial.Id()));
@@ -260,7 +261,6 @@ namespace Manifold::Tests
                     const Status written = engine.WriteRecord(record, value);
                     CHECK_MSG(written.Ok(), written.Text);
                 };
-            CHECK_EQ(tutorial.Say("start"), std::string("ok"));
 
             const std::uint64_t health = FindShown(engine, tutorial, "Health:", Scan::ValueType::FourBytes, "hit");
             write(health, Scan::ValueType::FourBytes, "1000");
