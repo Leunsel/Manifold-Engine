@@ -4459,6 +4459,169 @@ namespace Manifold::Tests
             CHECK_MSG(address && text.find(Hex(address)) != std::string::npos, "a method drawn while the debugger held the game has no address after the game runs again");
         }
 
+        // The same for a game that the user has paused, without a debugger.
+        void MethodsOfAPausedGameAreAskedAgain(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::MonoBridge& bridge = game.App.Mono();
+            (bridge.*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(1000));
+            CHECK(bridge.ClassDetails("Game.Hero").has_value());
+            CHECK(game.App.SetPaused(true).Ok());
+            game.Window->ShowClass("Game.Hero");
+            for (int i = 0; i < 5; ++i)
+                game.Shot();
+            CHECK(game.App.SetPaused(false).Ok());
+            ::Sleep(100);
+            std::string text;
+            for (int i = 0; i < 5; ++i)
+                text = game.Shot();
+            const std::uint64_t address = bridge.AddressOf("Game.Hero:TakeDamage").value_or(0);
+            CHECK_MSG(address && text.find(Hex(address)) != std::string::npos, "a method drawn while the user had paused the game has no address after the game runs again");
+        }
+
+        // A class picked in the Mono window while the debugger holds the game, whose members are not read yet: they are read once it runs.
+        void ClassPickedInAHeldGameIsReadLater(const std::filesystem::path& target)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            Target::MonoBridge& bridge = game.App.Mono();
+            (bridge.*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(1000));
+            const Target::Process& process = *game.App.Process();
+            bridge.SetPauseCheck([] { return true; });
+            CHECK(process.Suspend());
+            game.Window->ShowClass("Game.Hero");
+            const auto start = std::chrono::steady_clock::now();
+            game.Shot();
+            const long long took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+            CHECK_MSG(took < 900, "a class picked in the Mono window waits " + std::to_string(took) + " ms for the held game, which is its time limit");
+            CHECK(process.Resume());
+            bridge.SetPauseCheck({});
+            ::Sleep(100);
+            std::string text;
+            for (int i = 0; i < 5; ++i)
+                text = game.Shot();
+            CHECK_MSG(text.find("TakeDamage") != std::string::npos, "a class picked while the debugger held the game shows no methods after the game runs again");
+        }
+
+        // Between a step and its stop the game seems to run. The class shown is not asked for its members then, nor for the code of its methods: the call would meet the stop.
+        void StepsDoNotAskForTheClassShown(const std::filesystem::path& target, bool read)
+        {
+            for (const bool inProcess : { false, true })
+            {
+                const std::string label = std::string(inProcess ? "in-process debugger, " : "Windows debugger, ") + (read ? "a class read before the break: " : "a class picked at the break: ");
+                UnityGame game(target, L"--mono-api");
+                if (!game.Window)
+                    return;
+                (game.App.Mono().*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(1000));
+                game.Config.UseInProcessDebugger = inProcess;
+                Debug::Debugger& debugger = game.App.Debugger();
+                const auto broken = [&]
+                    {
+                        for (int i = 0; i < 300 && !debugger.Broken(); ++i)
+                            ::Sleep(10);
+                        return debugger.Broken();
+                    };
+                if (read)
+                    CHECK(game.App.Mono().ClassDetails("Game.Hero").has_value());
+                CHECK_MSG(game.App.EnsureDebugger().Ok() && debugger.BreakNow().Ok() && broken(), label + "no break");
+                game.Window->ShowClass("Game.Hero");
+                game.Shot();
+                double longest = 0;
+                int steps = 0;
+                for (; steps < 200 && longest < 500 && broken(); ++steps)
+                {
+                    debugger.Resume(Debug::ResumeMode::StepInto);
+                    const auto from = std::chrono::steady_clock::now();
+                    game.Shot();
+                    longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+                }
+                CHECK_MSG(longest < 500, label + Format("with a limit of 1000 ms for a call, step %d holds the window for %.0f ms", steps, longest));
+                CHECK_MSG(steps > 10, label + Format("only %d steps", steps));
+                debugger.Detach();
+            }
+        }
+
+        struct ClassShapeTag {};
+        constexpr auto Private(ClassShapeTag);
+        template struct Reach<ClassShapeTag, &Target::UnityExplorer::m_classShape>;
+
+        // An object opened while the game is held is read once it runs, without another click. It is the first the explorer is asked for:
+        // what it learns once about the runtime waits for the game too.
+        void ObjectOpenedInAHeldGameIsReadLater(const std::filesystem::path& target, bool byUser)
+        {
+            UnityGame game(target, L"--mono-api");
+            if (!game.Window)
+                return;
+            std::string hero;
+            CHECK(game.App.Lua().RunWithResult("return tostring(manifold.mono.value('Game.Hero:s_main'))", "hero", hero).Ok());
+            game.Draw();
+            if (!byUser)
+                game.App.Mono().SetPauseCheck([] { return true; });
+            CHECK(byUser ? game.App.SetPaused(true).Ok() : game.App.Process()->Suspend());
+            const std::string holder = byUser ? "the user had paused the game" : "the debugger held the game";
+            const auto start = std::chrono::steady_clock::now();
+            game.Shot([&] { (*game.Window.*Private(OpenObjectTag{}))(ParseDecimal(hero).value_or(0), true, true); });
+            for (int i = 0; i < 10; ++i)
+                game.Shot();
+            const long long took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+            CHECK_MSG(took < 3000, "eleven frames took " + std::to_string(took) + " ms after an object was opened while " + holder);
+            CHECK(byUser ? game.App.SetPaused(false).Ok() : game.App.Process()->Resume());
+            if (!byUser)
+                game.App.Mono().SetPauseCheck({});
+            game.Draw();
+            CHECK_MSG(game.Draw().find("health") != std::string::npos,
+                "an object opened while " + holder + " shows no fields after the game runs again");
+            game.Settle();
+            CHECK_MSG((game.Unity().*Private(ClassShapeTag{})).Ready, "the explorer, first used while " + holder + ", never learns how the runtime keeps its classes");
+        }
+
+        // An object opened at a break is not read between a step and its stop.
+        void StepsDoNotReadTheObjectShown(const std::filesystem::path& target)
+        {
+            for (const bool inProcess : { false, true })
+            {
+                const std::string label = std::string(inProcess ? "in-process debugger, " : "Windows debugger, ") + "an object opened at the break: ";
+                UnityGame game(target, L"--mono-api");
+                if (!game.Window)
+                    return;
+                std::string hero;
+                CHECK(game.App.Lua().RunWithResult("return tostring(manifold.mono.value('Game.Hero:s_main'))", "hero", hero).Ok());
+                game.Unity().ReadScenes();
+                game.Settle();
+                (game.App.Mono().*Private(CallTag{})).SetTimeout(std::chrono::milliseconds(1000));
+                game.Config.UseInProcessDebugger = inProcess;
+                Debug::Debugger& debugger = game.App.Debugger();
+                const auto broken = [&]
+                    {
+                        for (int i = 0; i < 300 && !debugger.Broken(); ++i)
+                            ::Sleep(10);
+                        return debugger.Broken();
+                    };
+                CHECK_MSG(game.App.EnsureDebugger().Ok() && debugger.BreakNow().Ok() && broken(), label + "no break");
+                game.Shot([&] { (*game.Window.*Private(OpenObjectTag{}))(ParseDecimal(hero).value_or(0), true, true); });
+                game.Settle();
+                game.Shot();
+                double longest = 0;
+                double job = 0;
+                int steps = 0;
+                for (; steps < 200 && longest < 500 && job < 500 && broken(); ++steps)
+                {
+                    debugger.Resume(Debug::ResumeMode::StepInto);
+                    const auto from = std::chrono::steady_clock::now();
+                    game.Shot();
+                    longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+                    game.Settle();
+                    job = std::max(job, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+                }
+                CHECK_MSG(longest < 500 && job < 500, label + Format("with a limit of 1000 ms for a call, step %d holds the window for %.0f ms and the explorer for %.0f ms", steps, longest, job));
+                CHECK_MSG(steps > 10, label + Format("only %d steps", steps));
+                debugger.Detach();
+            }
+        }
+
         // An edit takes away the message that stands there when the user makes it, not one that comes while it waits.
         void EditKeepsTheMessageBeforeIt(const std::filesystem::path& target)
         {
@@ -5718,7 +5881,14 @@ namespace Manifold::Tests
             SceneListWaitsAfterAFailure(target);
             UnreadableListsTakeNoMemory(target);
             SteppingDoesNotHoldTheWindow(target);
+            ClassPickedInAHeldGameIsReadLater(target);
             MethodsOfAHeldGameAreAskedAgain(target);
+            MethodsOfAPausedGameAreAskedAgain(target);
+            StepsDoNotAskForTheClassShown(target, false);
+            StepsDoNotAskForTheClassShown(target, true);
+            StepsDoNotReadTheObjectShown(target);
+            ObjectOpenedInAHeldGameIsReadLater(target, false);
+            ObjectOpenedInAHeldGameIsReadLater(target, true);
             EditKeepsTheMessageBeforeIt(target);
             EndedSearchLeavesTheNewOneWaiting(target);
             LateTypeIsReadAgain(target);

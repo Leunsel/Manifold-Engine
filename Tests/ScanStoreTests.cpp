@@ -190,7 +190,7 @@ namespace Manifold::Tests
             {
                 const std::uint64_t base = reinterpret_cast<std::uint64_t>(buffer);
                 const Outcome disk = ScanUnder(*process, base, size, MemoryBudget::kDiskOnly);
-                const Outcome split = ScanUnder(*process, base, size, 48);  // the first results fit, the next ones spill
+                const Outcome split = ScanUnder(*process, base, size, 16);  // one block fits, the rest spills however the workers share the 24 MB
                 const Outcome memory = ScanUnder(*process, base, size, MemoryBudget::kAuto);
                 CHECK(disk.Ok && split.Ok && memory.Ok);
                 CHECK_MSG(disk.Counts.size() == 5 && disk.Counts[0] == size / 4 && disk.Counts[1] == size / 4 && disk.Counts[3] == size / 32 && disk.Counts[4] == size / 4,
@@ -198,7 +198,7 @@ namespace Manifold::Tests
                 CHECK(disk.Counts == split.Counts && disk.Counts == memory.Counts);
                 CHECK(disk.Hash == split.Hash && disk.Hash == memory.Hash);
                 CHECK(disk.Storage.MemoryBytes == 0 && disk.Storage.DiskBytes > 0);
-                CHECK_MSG(split.Storage.MemoryBytes > 0 && split.Storage.MemoryBytes <= 48 * kMb && split.Storage.DiskBytes > 0,
+                CHECK_MSG(split.Storage.MemoryBytes > 0 && split.Storage.MemoryBytes <= 16 * kMb && split.Storage.DiskBytes > 0,
                     Format("%llu in RAM, %llu on disk", split.Storage.MemoryBytes, split.Storage.DiskBytes));
                 CHECK_MSG(memory.Storage.DiskBytes == 0 && memory.Storage.MemoryBytes > 0, Format("%llu on disk", memory.Storage.DiskBytes));
             }

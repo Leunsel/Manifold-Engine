@@ -211,6 +211,9 @@ namespace Manifold::Target
         // the worker thread is frozen too), address lookups answer from the cache
         // only instead of waiting for a remote call that cannot finish.
         void SetPauseCheck(std::function<bool()> paused) { m_paused = std::move(paused); }
+        // ∑ The user's pause stops the threads the game has at that moment. A worker started later runs and answers.
+        void SetWorkerPaused(bool paused) { m_workerPaused = paused; }
+        bool WorkerPaused() const { return m_workerPaused; }
         // Whether that is so now and the runtime cannot answer. The .NET helper reads from outside the game and still can.
         bool Held() const { return m_runtime.load() != ManagedRuntime::Clr && m_paused && m_paused(); }
 
@@ -302,6 +305,7 @@ namespace Manifold::Target
 
         std::shared_ptr<Process> m_process;
         std::function<bool()> m_paused;
+        std::atomic<bool> m_workerPaused{ false };
         mutable CheckedMutex m_lock;
         RemoteCall m_call;
         std::uint64_t m_failedCalls = 0;

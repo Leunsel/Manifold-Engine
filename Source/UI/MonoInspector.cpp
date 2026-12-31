@@ -276,6 +276,9 @@ namespace Manifold::UI
             unity.Refresh(id, true);
             tab.RefreshedAt = ImGui::GetTime();
         }
+        // An object opened while the game was held has only the name of its class.
+        if (!inspection->Loading && inspection->Klass && inspection->Layout && !inspection->Layout->Klass && !m_engine.Debugger().Stepping() && !m_engine.Mono().Held())
+            unity.Refresh(id, true);
         // Fixed slots, so nothing in this row comes and goes while Auto runs:
         // the time of the last refresh stays up during the next one (and is
         // updated twice a second, not ten times), and the spinner shows only

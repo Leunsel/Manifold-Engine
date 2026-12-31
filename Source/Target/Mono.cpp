@@ -208,6 +208,7 @@ namespace Manifold::Target
                     m_process.reset();
                     return started;
                 }
+                m_workerPaused = false;
             }
             // The first candidate whose runtime answers with a domain wins; a
             // runtime that is not set up yet leaves the next one its turn.
@@ -357,6 +358,11 @@ namespace Manifold::Target
     {
         if (classIndex < 0 || classIndex >= static_cast<int>(m_classes.size()) || !m_backend)
             return;
+        if (!m_classes[static_cast<std::size_t>(classIndex)].MembersLoaded && Held())
+        {
+            ++m_failedCalls;
+            return;
+        }
         m_backend->EnsureMembers(classIndex);
     }
 
@@ -699,7 +705,7 @@ namespace Manifold::Target
             return std::nullopt;
         const int index = FindClass(name.substr(0, colon));
         const bool held = Held();
-        if (index < 0 || (held && !m_classes[static_cast<std::size_t>(index)].MembersLoaded))
+        if (index < 0)
             return std::nullopt;
         EnsureMembers(index);
         const std::string_view methodName = name.substr(colon + 1);
