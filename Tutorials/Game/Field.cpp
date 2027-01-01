@@ -450,25 +450,63 @@ namespace Tutorial
             }
         }
 
+        // The wire that leads from lamp to lamp and into the door. A lamp feeds the piece that leaves it.
+        void LampWire(const Pen& pen, unsigned lit)
+        {
+            const auto hook = [](int lamp) {
+                return lamp > kLamps ? ImVec2(kDoor - 1.2f, 2.8f) : ImVec2((kStones[lamp].Left + kStones[lamp].Right) / 2.0f, kStones[lamp].Top - 0.75f);
+            };
+            for (int i = 1; i <= kLamps; ++i)
+            {
+                const bool on = (lit >> (i - 1) & 1) != 0;
+                const ImVec2 from = hook(i);
+                const ImVec2 to = hook(i + 1);
+                // One lamp above the other: the wire hangs to the side.
+                const bool above = from.x == to.x;
+                const ImVec2 sag((from.x + to.x) / 2.0f + (above ? 3.0f : 0.0f), std::min(from.y, to.y) + (above ? 1.0f : -1.1f));
+                pen.Bow(from.x, from.y, sag.x, sag.y, to.x, to.y, 0.05f, on ? Mix(kInk, kLight, 0.45f) : kStoneColor);
+                const int bulbs = static_cast<int>((std::fabs(to.x - from.x) + std::fabs(to.y - from.y)) / 1.9f);
+                for (int bulb = 1; bulb < bulbs; ++bulb)
+                {
+                    const float way = static_cast<float>(bulb) / static_cast<float>(bulbs);
+                    const float rest = 1.0f - way;
+                    const float x = rest * rest * from.x + 2.0f * rest * way * sag.x + way * way * to.x;
+                    const float y = rest * rest * from.y + 2.0f * rest * way * sag.y + way * way * to.y - 0.08f;
+                    pen.Disc(x, y, on ? 0.1f + 0.05f * Swing(0.35f, 1.0f - way) : 0.08f, on ? kLight : Mix(kStoneColor, ManifoldTheme::Muted, 0.4f));
+                }
+            }
+        }
+
         void Platforms(const Pen& pen, unsigned lit)
         {
-            const ImVec4 earth(0.16f, 0.17f, 0.22f, 1.0f);
+            constexpr ImVec4 kSlab(0.235f, 0.225f, 0.315f, 1.0f);
+            const ImVec4 under = Mix(kSlab, kInk, 0.5f);
+            LampWire(pen, lit);
             for (int i = 1; i < kStoneCount; ++i)
             {
                 const Stone& stone = kStones[i];
                 const bool lamp = i <= kLamps;
                 const bool on = lamp && (lit >> (i - 1) & 1) != 0;
                 const float middle = (stone.Left + stone.Right) / 2.0f;
-                // An island with grass on it, and the guard's step of bare stone.
-                pen.Box(stone.Left + 0.5f, stone.Top - 0.72f, stone.Right - 0.5f, stone.Top - 0.2f, Mix(earth, kInk, 0.35f), 0.26f);
-                pen.Box(stone.Left, stone.Top - 0.46f, stone.Right, stone.Top, lamp ? earth : kStoneColor, 0.2f);
-                pen.Box(stone.Left, stone.Top - 0.18f, stone.Right, stone.Top, !lamp ? Mix(kStoneColor, ManifoldTheme::Text, 0.25f) : Mix(earth, ManifoldTheme::Accent, on ? 0.75f : 0.4f), 0.09f);
+                // A floor of the ruin with grass on it, and the guard's step of bare stone.
+                for (const float side : { -1.0f, 1.0f })
+                {
+                    const float end = middle + side * (stone.Right - middle - 0.35f);
+                    pen.Tip(end, stone.Top - 0.4f, end - side * 0.9f, stone.Top - 0.4f, end - side * 0.9f, stone.Top - 1.1f, under);
+                }
+                pen.Box(stone.Left + 0.3f, stone.Top - 0.62f, stone.Right - 0.3f, stone.Top - 0.3f, under, 0.1f);
+                pen.Box(stone.Left, stone.Top - 0.46f, stone.Right, stone.Top, kSlab, 0.12f);
+                for (float x = stone.Left + 1.0f; x < stone.Right - 0.5f; x += 1.0f)
+                    pen.Box(x - 0.03f, stone.Top - 0.46f, x + 0.03f, stone.Top - 0.16f, under);
+                const ImVec4 grass = Mix(kSlab, ManifoldTheme::Accent, on ? 0.9f : 0.5f);
+                pen.Box(stone.Left, stone.Top - 0.18f, stone.Right, stone.Top, lamp ? grass : Mix(kSlab, ManifoldTheme::Text, 0.45f), 0.09f);
                 if (!lamp)
                     continue;
-                for (int blade = 0; blade < 5; ++blade)
+                for (int blade = 0; blade < 7; ++blade)
                 {
-                    const float x = stone.Left + 0.3f + 3.3f * Scatter(i * 7 + blade);
-                    pen.Tip(x - 0.07f, stone.Top - 0.02f, x + 0.03f, stone.Top + 0.16f, x + 0.07f, stone.Top - 0.02f, Mix(earth, ManifoldTheme::Accent, on ? 0.75f : 0.4f));
+                    const float x = stone.Left + 0.3f + (stone.Right - stone.Left - 0.6f) * Scatter(i * 7 + blade);
+                    const bool hangs = blade > 3;
+                    pen.Tip(x - 0.09f, stone.Top - 0.1f, x + 0.03f, hangs ? stone.Top - 0.3f - 0.2f * Scatter(blade) : stone.Top + 0.16f, x + 0.09f, stone.Top - 0.1f, grass);
                 }
                 const float y = stone.Top - 1.3f;
                 pen.Line(middle, stone.Top - 0.6f, middle, y + 0.5f, 0.06f, ManifoldTheme::Muted);
@@ -494,78 +532,146 @@ namespace Tutorial
 
         void Door(const Pen& pen, unsigned lit, int lamps)
         {
+            constexpr ImVec4 kWood(0.40f, 0.26f, 0.18f, 1.0f);
+            constexpr ImVec4 kGrain(0.27f, 0.17f, 0.13f, 1.0f);
+            constexpr ImVec4 kFrame(0.29f, 0.30f, 0.38f, 1.0f);
             const int count = std::popcount(lit & ((1u << lamps) - 1));
             const bool open = count == lamps;
-            const auto arch = [&pen](float half, float top, const ImVec4& color) {
-                pen.Box(kDoor - half, 0.0f, kDoor + half, top - half, color);
-                pen.Disc(kDoor, top - half, half, color);
-            };
+            const auto arch = [&pen](float half, float top, const ImVec4& color) { pen.Box(kDoor - half, 0.0f, kDoor + half, top, color, half, ImDrawFlags_RoundCornersTop); };
             if (open)
-                pen.Disc(kDoor, 1.6f, 2.6f, WithAlpha(kLight, 0.10f));
-            arch(kDoorHalf + 0.34f, 3.5f, kStoneColor);
+            {
+                for (const float glow : { 4.2f, 3.1f, 2.2f })
+                    pen.Disc(kDoor, 1.6f, glow, WithAlpha(kLight, 0.06f));
+                // The light falls out on the ground.
+                pen.List->AddQuadFilled(pen.At(kDoor - kDoorHalf, 0.0f), pen.At(kDoor + kDoorHalf, 0.0f), pen.At(kDoor + kDoorHalf + 0.9f, -0.9f), pen.At(kDoor - kDoorHalf - 1.9f, -0.9f), ImGui::GetColorU32(WithAlpha(kLight, 0.3f)));
+            }
+            arch(kDoorHalf + 0.34f, 3.5f, kFrame);
+            // The joints between the stones, and the one in the middle that holds them all.
+            for (int i = 0; i < 6; ++i)
+            {
+                const float angle = kPi * (0.94f - 0.88f * (static_cast<float>(i) + 0.5f) / 5.0f);
+                if (i < 5)
+                    pen.Line(kDoor + 1.02f * std::cos(angle), 2.16f + 1.02f * std::sin(angle), kDoor + 1.33f * std::cos(angle), 2.16f + 1.33f * std::sin(angle), 0.05f, kInk);
+                const float side = i % 2 == 0 ? -1.0f : 1.0f;
+                const float y = 0.5f + 0.6f * static_cast<float>(i / 2);
+                pen.Line(kDoor + side * 1.02f, y, kDoor + side * 1.33f, y, 0.05f, kInk);
+            }
+            pen.Tip(kDoor - 0.26f, 3.55f, kDoor + 0.26f, 3.55f, kDoor, 2.86f, Mix(kFrame, open ? ManifoldTheme::Accent : ManifoldTheme::Text, open ? 0.9f : 0.2f));
             arch(kDoorHalf, 3.0f, open ? kLight : kInk);
             if (open)
             {
-                arch(kDoorHalf * 0.7f, 2.6f, Mix(kLight, ManifoldTheme::Text, 0.6f));
-                pen.List->AddQuadFilled(pen.At(kDoor - kDoorHalf, 0.0f), pen.At(kDoor + kDoorHalf, 0.0f), pen.At(kDoor + kDoorHalf - 0.7f, -0.7f), pen.At(kDoor - kDoorHalf - 1.1f, -0.7f), ImGui::GetColorU32(WithAlpha(kLight, 0.25f)));
-                // The leaf stands open at the side.
-                pen.Box(kDoor + kDoorHalf - 0.12f, 0.0f, kDoor + kDoorHalf + 0.22f, 2.3f, ImVec4(0.45f, 0.30f, 0.20f, 1.0f), 0.08f);
+                arch(kDoorHalf * 0.72f, 2.7f, Mix(kLight, ManifoldTheme::Text, 0.7f));
+                // Stairs go on up inside.
+                for (int i = 0; i < 4; ++i)
+                {
+                    const float half = 0.92f - 0.16f * static_cast<float>(i);
+                    const float y = 0.24f * static_cast<float>(i);
+                    pen.Box(kDoor - half, y, kDoor + half, y + 0.1f, WithAlpha(kWood, 0.55f - 0.12f * static_cast<float>(i)));
+                }
+                for (const float side : { -1.0f, 1.0f })
+                {
+                    pen.Box(kDoor + side * 1.1f - 0.24f, 0.0f, kDoor + side * 1.1f + 0.24f, 2.5f, kWood, 0.06f);
+                    for (const float y : { 0.5f, 1.8f })
+                        pen.Line(kDoor + side * 0.86f, y, kDoor + side * 1.34f, y, 0.1f, kGrain);
+                }
+                for (int i = 0; i < 7; ++i)
+                {
+                    const float age = Phase(0.16f, Scatter(i + 60));
+                    pen.Star(kDoor + 2.6f * (Scatter(i + 70) - 0.5f) * (0.5f + age), 0.3f + 3.0f * age, 0.16f, WithAlpha(kLight, 0.9f * std::sin(age * kPi)));
+                }
             }
             else
             {
-                arch(kDoorHalf - 0.08f, 2.92f, ImVec4(0.36f, 0.24f, 0.17f, 1.0f));
-                for (const float x : { -0.35f, 0.3f })
-                    pen.Line(kDoor + x, 0.0f, kDoor + x, 2.55f, 0.05f, ImVec4(0.27f, 0.18f, 0.13f, 1.0f));
-                pen.Text(kDoor, 1.0f, pen.Unit.y * 0.85f, kLight, ICON_FA_LOCK);
+                arch(kDoorHalf - 0.08f, 2.92f, kWood);
+                for (const float x : { -0.46f, 0.0f, 0.46f })
+                    pen.Line(kDoor + x, 0.0f, kDoor + x, 2.5f, 0.05f, kGrain);
+                for (const float y : { 0.42f, 2.0f })
+                    pen.Box(kDoor - 0.92f, y, kDoor + 0.92f, y + 0.2f, kGrain, 0.05f);
+                pen.Text(kDoor, 0.86f, pen.Unit.y * 0.95f, kLight, ICON_FA_LOCK);
             }
             // One light in the arch for every lamp.
             for (int i = 0; i < lamps; ++i)
             {
                 const float angle = kPi * (0.94f - 0.88f * static_cast<float>(i) / static_cast<float>(lamps - 1));
+                const float x = kDoor + 1.17f * std::cos(angle);
+                const float y = 2.16f + 1.17f * std::sin(angle);
                 const bool on = (lit >> i & 1) != 0;
-                pen.Disc(kDoor + 1.17f * std::cos(angle), 2.16f + 1.17f * std::sin(angle), 0.11f, on ? kLight : kInk);
+                if (on)
+                    pen.Disc(x, y, 0.28f, WithAlpha(kLight, 0.25f));
+                pen.Disc(x, y, on ? 0.15f : 0.11f, on ? kLight : kInk);
             }
             char text[16];
             std::snprintf(text, sizeof(text), "%d of %d", count, lamps);
             pen.Text(kDoor, 3.65f, TextHeight(pen), open ? kLight : ManifoldTheme::Text, open ? "open" : text);
         }
 
-        // Prickly all around and in a bad mood: it fills the place that must not be touched.
+        // Prickles from one foot over the back to the other. At 1 they reach the edge of the place that must not be touched.
+        void Prickles(const Pen& pen, float half, float top, float reach, int count, const ImVec4& color)
+        {
+            const float around = 2.0f * (half + top);
+            const float heart = top * 0.45f;
+            const auto at = [&](float along, float share) {
+                const float way = std::clamp(along / static_cast<float>(count), 0.0f, 1.0f) * around;
+                const ImVec2 edge = way < top ? ImVec2(-half, way) : way < top + 2.0f * half ? ImVec2(way - top - half, top) : ImVec2(half, around - way);
+                return ImVec2(edge.x * share, heart + (edge.y - heart) * share);
+            };
+            for (int i = 0; i < count; ++i)
+            {
+                const float along = static_cast<float>(i);
+                const ImVec2 foot = at(along - 0.1f, 0.6f);
+                const ImVec2 tip = at(along + 0.3f + 0.4f * Swing(0.5f, along * 0.21f), reach);
+                const ImVec2 other = at(along + 1.1f, 0.6f);
+                pen.Tip(foot.x, foot.y, tip.x, tip.y, other.x, other.y, color);
+            }
+        }
+
+        // In a bad mood, and prickly all around: it fills the place that must not be touched. One marches, the other sits on all of his step.
         void Watchman(const Pen& pen, const Guard& guard, const Post& post)
         {
             if (!Visible(guard.X, post.Floor))
                 return;
+            const bool sits = post.Half > 1.2f;
             const float half = post.Half;
+            const float top = post.Height;
             const float step = std::sin(guard.X * 5.0f);
             const Pen body = pen.From(guard.X, post.Floor, guard.Speed < 0.0f ? -1.0f : 1.0f);
-            const ImVec4 coat = ManifoldTheme::Breakpoint;
-            const ImVec4 prickle = Mix(coat, kInk, 0.35f);
-            const float top = post.Height;
-            const int spikes = static_cast<int>(half * 6.0f);
-            const float wide = 2.0f * half / static_cast<float>(spikes);
-            for (int i = 0; i < spikes; ++i)
-            {
-                const float x = -half + wide * static_cast<float>(i);
-                const float lean = 0.12f * Swing(0.7f, static_cast<float>(i) * 0.13f) - 0.06f;
-                body.Tip(x - 0.04f, top - 0.6f, x + wide / 2.0f + lean, top, x + wide + 0.04f, top - 0.6f, i % 2 == 0 ? prickle : Mix(prickle, coat, 0.5f));
-            }
+            const ImVec4 coat = sits ? Mix(ManifoldTheme::Breakpoint, ImVec4(0.55f, 0.15f, 0.50f, 1.0f), 0.3f) : ManifoldTheme::Breakpoint;
+            const ImVec4 dark = Mix(coat, kInk, 0.5f);
+            Prickles(body, half, top, 1.0f, sits ? 21 : 15, dark);
+            Prickles(body, half, top, 0.86f, sits ? 16 : 11, Mix(coat, kInk, 0.22f));
             for (const float side : { -1.0f, 1.0f })
             {
-                for (const float y : { 0.35f, 0.65f, 0.95f })
-                    body.Tip(side * (half - 0.35f), y - 0.17f, side * half, y, side * (half - 0.35f), y + 0.17f, prickle);
-                body.Box(side * half * 0.45f - 0.2f, 0.06f * std::max(side * step, 0.0f), side * half * 0.45f + 0.26f, 0.06f * std::max(side * step, 0.0f) + 0.2f, prickle, 0.1f);
+                if (sits)
+                {
+                    // His feet hang over the edge.
+                    const float swing = 0.1f * (Swing(0.45f, side * 0.2f) - 0.5f);
+                    body.Box(side * 0.55f - 0.2f + swing, -0.32f, side * 0.55f + 0.24f + swing, 0.16f, dark, 0.16f);
+                    continue;
+                }
+                const float lift = 0.14f * std::max(side * step, 0.0f);
+                body.Box(side * 0.36f - 0.2f, lift, side * 0.36f + 0.28f, lift + 0.26f, Mix(coat, kInk, 0.3f), 0.12f);
             }
-            body.Box(-half + 0.16f, 0.1f, half - 0.16f, top - 0.26f, coat, 0.42f);
-            body.Box(-half + 0.5f, top - 0.42f, half - 0.7f, top - 0.36f, WithAlpha(ManifoldTheme::Text, 0.3f), 0.03f);
-            for (const float x : { -0.16f, 0.36f })
+            const float breath = sits ? 0.05f * Swing(0.22f) : 0.05f * std::fabs(step);
+            body.Box(-half + 0.26f, sits ? 0.1f : 0.18f, half - 0.26f, top - 0.3f + breath, coat, sits ? 0.6f : 0.52f);
+            const ImVec4 pale = Mix(coat, ManifoldTheme::Text, 0.25f);
+            body.Disc(sits ? 0.0f : 0.12f, 0.42f, half * 0.55f, pale, 0.27f);
+            // The eyes: wide open on the march, half shut up there. He has seen it all.
+            const float apart = sits ? 0.36f : 0.25f;
+            const float middle = sits ? 0.0f : 0.14f;
+            const float y = top * 0.58f;
+            const float look = sits ? 0.16f * (Swing(0.09f) - 0.5f) : 0.07f;
+            for (const float side : { -1.0f, 1.0f })
             {
-                body.Disc(x, 0.68f, 0.21f, ManifoldTheme::Text);
-                body.Disc(x + 0.07f, 0.65f, 0.1f, kInk);
+                const float x = middle + side * apart;
+                body.Disc(x, y, 0.23f, ManifoldTheme::Text);
+                body.Disc(x + look, y - 0.04f, 0.11f, kInk);
+                if (sits)
+                    body.Box(x - 0.26f, y - 0.01f, x + 0.26f, y + 0.27f, coat, 0.06f);
+                const float brow = sits ? 0.06f : 0.16f + 0.03f * Swing(1.1f);
+                body.Line(x + side * 0.26f, y + brow + 0.14f, x - side * 0.2f, y + brow - 0.04f, 0.12f, kInk);
             }
-            // The brows make the bad mood.
-            body.Line(-0.42f, 0.96f, 0.04f, 0.8f, 0.12f, kInk);
-            body.Line(0.62f, 0.96f, 0.16f, 0.8f, 0.12f, kInk);
-            body.Bow(-0.04f, 0.32f, 0.1f, 0.44f, 0.26f, 0.32f, 0.07f, kInk);
+            body.Bow(middle - 0.2f, 0.34f, middle, 0.5f, middle + 0.2f, 0.34f, 0.08f, kInk);
+            body.Tip(middle + 0.04f, 0.4f, middle + 0.18f, 0.37f, middle + 0.13f, 0.54f, ManifoldTheme::Text);
         }
 
         // The dark that opens around you when everyone starts again. You are always in the light, and it never gets quite black: an angry shot brings it every second.

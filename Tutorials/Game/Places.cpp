@@ -201,12 +201,112 @@ namespace Tutorial
         {
         }
 
+        // A tower that broke off at the top. It has no light edge anywhere: only what you can stand on has one.
+        void RuinWall(const Pen& pen, float left, float right, float top, const ImVec4& stone, int seed)
+        {
+            const int parts = static_cast<int>((right - left) / 0.75f);
+            const float wide = (right - left) / static_cast<float>(parts);
+            pen.Box(left, 0.0f, right, top - 1.8f, stone);
+            for (int i = 0; i < parts; ++i)
+                pen.Box(left + wide * static_cast<float>(i), top - 1.9f, left + wide * static_cast<float>(i + 1), top - 0.45f * std::floor(4.0f * Scatter(seed + i)), stone);
+            const ImVec4 worn = Mix(stone, ManifoldTheme::Text, 0.05f);
+            for (int i = 0; i < 9; ++i)
+            {
+                const float x = left + 0.3f + (right - left - 1.3f) * Scatter(seed + i + 20);
+                const float y = 3.2f + 0.45f * std::floor((top - 5.6f) * Scatter(seed + i + 40) / 0.45f);
+                pen.Box(x, y, x + 0.7f, y + 0.3f, worn);
+            }
+        }
+
+        void RuinIvy(const Pen& pen, float x, float y, float length, const ImVec4& color)
+        {
+            const float sway = 0.35f * (Swing(0.11f, x * 0.07f) - 0.5f);
+            const int leaves = static_cast<int>(length / 0.33f);
+            for (int i = 0; i < leaves; ++i)
+            {
+                const float along = static_cast<float>(i) / static_cast<float>(leaves);
+                const float side = i % 2 == 0 ? 1.0f : -1.0f;
+                const float stem = x + sway * along * along * length * 0.4f;
+                const float size = (0.34f - 0.13f * along) * pen.Unit.y;
+                pen.List->AddEllipseFilled(pen.At(stem + side * 0.17f, y - length * along), ImVec2(size, size * 0.55f), ImGui::GetColorU32(color), side * 0.9f, 6);
+            }
+        }
+
+        // A window of someone who lives here. With the light on he looks where you go.
+        void RuinRoom(const Pen& pen, float x, float y, bool light, bool cheers, float you, const ImVec4& stone)
+        {
+            constexpr float kHalf = 0.62f;
+            constexpr float kTall = 1.9f;
+            constexpr ImVec4 kWarm(1.0f, 0.74f, 0.38f, 1.0f);
+            pen.Box(x - kHalf - 0.16f, y - 0.16f, x + kHalf + 0.16f, y + kTall + 0.16f, Mix(stone, ManifoldTheme::Text, 0.09f), kHalf + 0.16f, ImDrawFlags_RoundCornersTop);
+            const ImVec4 dark = Mix(stone, ImVec4(0.0f, 0.0f, 0.0f, 1.0f), 0.55f);
+            pen.Box(x - kHalf, y, x + kHalf, y + kTall, light ? Mix(stone, kWarm, 0.85f) : dark, kHalf, ImDrawFlags_RoundCornersTop);
+            if (!light)
+                return;
+            const float look = std::clamp((you - x) * 0.15f, -1.0f, 1.0f);
+            const float up = y + (cheers ? 0.35f * Swing(0.9f, x * 0.13f) : 0.06f * Swing(0.3f, x * 0.1f));
+            pen.Box(x - 0.36f, y, x + 0.36f, up + 0.75f, dark, 0.34f, ImDrawFlags_RoundCornersTop);
+            for (const float side : { -1.0f, 1.0f })
+            {
+                pen.Line(x + side * 0.14f, up + 0.7f, x + side * 0.3f + 0.08f * look, up + 1.08f, 0.07f, dark);
+                pen.Disc(x + side * 0.15f + 0.1f * look, up + 0.44f, 0.09f, ManifoldTheme::Text);
+            }
+        }
+
         // Level 2, the way up to the locked door.
         void Ruins(const Pen& pen, const View& view)
         {
-            constexpr Air kAir{ ImVec4(0.060f, 0.045f, 0.105f, 1.0f), ImVec4(0.215f, 0.125f, 0.205f, 1.0f) };
-            Sky(pen, view.Width, view.Top, kAir, view.Shift);
-            Hills(pen, view.Width, view.Top, kAir, view.Shift);
+            constexpr Air kAir{ ImVec4(0.065f, 0.050f, 0.125f, 1.0f), ImVec4(0.245f, 0.140f, 0.235f, 1.0f) };
+            constexpr ImVec4 kStone(0.085f, 0.068f, 0.130f, 1.0f);
+            constexpr float kMoonSide = 23.0f;
+            // ∑ The moon stands where the bridge to the last platform is missing, behind the one who sits on what is left of it.
+            Sky(pen, view.Width, view.Top, kAir, view.Shift, ImVec2(kMoonSide / view.Width, 0.60f), 0.17f);
+            // Far away: hills, and the arches the bridge goes on with.
+            const ImVec4 far = Mix(kAir.Low, ManifoldTheme::Text, 0.03f);
+            const float drift = view.Shift * 0.35f;
+            for (const float x : { 3.0f, 26.0f, 39.0f })
+                pen.Disc(x + drift, 0.0f, 9.0f, far, 3.0f + 0.05f * x);
+            for (int i = 0; i < 5; ++i)
+            {
+                const float x = 20.6f + 3.4f * static_cast<float>(i) + drift;
+                pen.Box(x - 0.3f, 0.0f, x + 0.3f, 6.2f, far);
+                pen.Bow(x + 0.1f, 4.0f, x + 1.7f, 7.8f, x + 3.3f, 4.0f, 0.5f, far);
+            }
+            pen.Box(20.0f + drift, 6.0f, view.Width, 6.6f, far);
+
+            // What is left of the castle: three broken towers, a pier of the bridge, the last tower and the gatehouse.
+            RuinWall(pen, 11.0f, 14.0f, 8.6f, kStone, 9);
+            RuinWall(pen, -0.2f, 5.6f, 11.2f, kStone, 3);
+            RuinWall(pen, 6.7f, 11.8f, 13.4f, kStone, 14);
+            RuinWall(pen, 13.6f, 20.4f, 15.2f, kStone, 25);
+            pen.Box(22.3f, 0.0f, 23.7f, 9.6f, kStone);
+            for (const float side : { -1.0f, 1.0f })
+                pen.Tip(kMoonSide + side * 0.6f, 7.4f, kMoonSide + side * 0.6f, 9.6f, kMoonSide + side * 1.4f, 9.6f, kStone);
+            pen.Box(32.0f, 0.0f, 35.0f, 4.6f, kStone);
+            pen.Box(28.7f, 0.0f, 32.3f, 16.9f, kStone);
+            constexpr ImVec4 kSlate(0.150f, 0.135f, 0.235f, 1.0f);
+            const float wave = 0.16f * (Swing(0.3f) - 0.5f);
+            pen.Line(30.5f, 18.4f, 30.5f, 19.7f, 0.07f, kSlate);
+            pen.Tip(30.5f, 19.65f, 30.5f, 19.0f, 31.9f, 19.3f + wave, Mix(kStone, ManifoldTheme::Accent, 0.6f));
+            pen.Tip(28.1f, 16.7f, 32.9f, 16.7f, 30.5f, 18.9f, kSlate);
+            pen.Tip(28.1f, 16.7f, 29.6f, 16.7f, 30.5f, 18.9f, Mix(kSlate, ManifoldTheme::Text, 0.12f));
+            pen.Box(34.4f, 0.0f, view.Width, 6.2f, kStone);
+            for (int i = 0; i < 4; ++i)
+                pen.Box(34.4f + 1.6f * static_cast<float>(i), 6.1f, 35.3f + 1.6f * static_cast<float>(i), 7.0f, kStone);
+
+            constexpr struct
+            {
+                float X;
+                float Y;
+            } kRooms[kLamps] = { { 12.7f, 4.9f }, { 2.9f, 7.0f }, { 9.1f, 8.8f }, { 19.3f, 4.4f }, { 16.2f, 10.7f }, { 30.5f, 14.4f } };
+            const float you = view.Width * (0.5f - view.Shift / 2.0f);
+            constexpr unsigned kAll = (1u << kLamps) - 1;
+            for (int i = 0; i < kLamps; ++i)
+                RuinRoom(pen, kRooms[i].X, kRooms[i].Y, (view.Game.Done >> i & 1) != 0, (view.Game.Done & kAll) == kAll, you, kStone);
+
+            const ImVec4 leaf = Mix(kStone, ManifoldTheme::Accent, 0.22f);
+            for (const ImVec2& at : { ImVec2(0.6f, 9.8f), ImVec2(5.3f, 9.2f), ImVec2(7.2f, 11.8f), ImVec2(13.9f, 13.0f), ImVec2(20.0f, 12.6f), ImVec2(22.5f, 6.9f), ImVec2(29.1f, 8.7f), ImVec2(35.0f, 6.0f) })
+                RuinIvy(pen, at.x, at.y, 1.6f + 1.8f * Scatter(static_cast<int>(at.x)), leaf);
             Ground(pen, view.Width, view.Depth);
             Fireflies(pen, view.Width, view.Top);
         }
