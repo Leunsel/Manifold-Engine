@@ -306,6 +306,32 @@ namespace Manifold::Tests
             }
         }
 
+        // The dialog about a template that made no script is wide enough for its title.
+        void TemplateFailureWidth()
+        {
+            Settings settings;
+            settings.TemplateAskAddress = false;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            UI::TemplateRunner runner(workspace);
+            CHECK(runner.Choose("manifold.builtin.aob-injection", 0));
+            float title = 0.0f;
+            for (int i = 0; i < 5; ++i)
+            {
+                frames.Frame([&] {
+                    runner.Draw();
+                    if (const ImGuiWindow* dialog = ImGui::FindWindowByName("###templatefailure"))
+                        title = ImGui::CalcTextSize(dialog->Name, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                });
+            }
+            const ImGuiWindow* dialog = ImGui::FindWindowByName("###templatefailure");
+            CHECK_MSG(dialog && dialog->Active, "the dialog did not open");
+            if (dialog)
+                CHECK_MSG(dialog->Size.x >= title, Format("the dialog is %.0f px wide, its title takes %.0f px", dialog->Size.x, title));
+        }
+
         std::filesystem::path TestFolder()
         {
             const std::filesystem::path folder = Paths::DataFolder() / L"workspace";
@@ -6921,6 +6947,7 @@ namespace Manifold::Tests
             ClosedWindowsLeaveNoneBehind(target); // first: the notice windows of an earlier test would count here
             Smoke();
             ScanSplitterWidth();
+            TemplateFailureWidth();
             DeleteConfirmAfterDrop();
             EditorAfterTableReplaced();
             AddToTableAfterNewTable();
