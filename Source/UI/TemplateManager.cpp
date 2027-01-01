@@ -919,7 +919,7 @@ namespace Manifold::UI
         float editorWidth = available.x;
         if (m_showValues)
         {
-            const float gap = Px(6.0f);
+            const float gap = SplitterWidth();
             const float minValues = Px(150.0f);
             const float minEditor = Px(240.0f);
             if (m_valuesWidth <= 0.0f)
@@ -1478,7 +1478,7 @@ namespace Manifold::UI
 
         const ImVec2 start = ImGui::GetCursorPos();
         const ImVec2 available = ImGui::GetContentRegionAvail();
-        const float gap = Px(6.0f);
+        const float gap = SplitterWidth();
         float previewHeight = available.y;
         if (!m_problems.empty())
         {
@@ -1745,7 +1745,7 @@ namespace Manifold::UI
         // library and the preview keep their widths, the editor takes the rest
         // and never drops below its own minimum. The window's minimum width
         // fits the editor with one side pane.
-        const float gap = Px(8.0f);
+        const float gap = SplitterWidth();
         const float minLibrary = Px(190.0f);
         const float minEditor = Px(360.0f);
         const float minPreview = Px(280.0f);

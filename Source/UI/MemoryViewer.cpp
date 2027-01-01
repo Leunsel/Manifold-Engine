@@ -335,7 +335,7 @@ namespace Manifold::UI
         Settings& options = m_engine.Options();
         const bool hexShown = options.MemoryHexView;
         const float available = ImGui::GetContentRegionAvail().y;
-        const float splitBar = Px(6.0f);
+        const float splitBar = SplitterWidth();
         const float share = std::clamp(static_cast<float>(options.MemoryCodeShare) / 1000.0f, 0.1f, 0.95f);
         float code = std::floor(available * share);
         float hex = available - code - splitBar;
@@ -348,7 +348,7 @@ namespace Manifold::UI
         const Debug::BreakInfo shown = info.Broken ? info : m_heldBreak;
         const bool showRegisters = shown.Broken && m_engine.Options().ShowRegistersOnBreak;
         const float totalWidth = ImGui::GetContentRegionAvail().x;
-        const float gap = Px(6.0f);
+        const float gap = SplitterWidth();
         if (m_registersWidth <= 0.0f)
             m_registersWidth = Px(330.0f);
         m_registersWidth = std::clamp(m_registersWidth, Px(220.0f), std::max(Px(220.0f), totalWidth - Px(300.0f) - gap));

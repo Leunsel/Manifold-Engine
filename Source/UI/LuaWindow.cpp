@@ -422,17 +422,17 @@ namespace Manifold::UI
             ItemTooltip(WideToUtf8(m_path.wstring()).c_str());
         const float available = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing();
         float editor = std::floor(available * m_scriptShare);
-        float output = available - editor - Px(6.0f);
+        float output = available - editor - SplitterWidth();
         const ImVec2 start = ImGui::GetCursorPos();
         CodeEditor("##lua", m_text, Language::Lua, ImVec2(0.0f, editor), m_editor);
         ImGui::SetCursorPos(start);
         const ImVec2 screen = ImGui::GetCursorScreenPos();
         const float width = ImGui::GetContentRegionAvail().x;
-        if (Splitter("##scriptsplit", false, Px(6.0f), &editor, &output, Px(80.0f), Px(60.0f)))
+        if (Splitter("##scriptsplit", false, SplitterWidth(), &editor, &output, Px(80.0f), Px(60.0f)))
             m_scriptShare = editor / std::max(1.0f, available);
-        const ImVec2 grip(std::floor(screen.x + width * 0.5f - Px(16.0f)), std::floor(screen.y + editor + Px(2.0f)));
+        const ImVec2 grip(std::floor(screen.x + width * 0.5f - Px(16.0f)), std::floor(screen.y + editor + Px(1.0f)));
         ImGui::GetWindowDrawList()->AddRectFilled(grip, ImVec2(grip.x + Px(32.0f), grip.y + Px(2.0f)), ImGui::GetColorU32(ManifoldTheme::WithAlpha(ManifoldTheme::Muted, 0.45f)), Px(1.0f));
-        ImGui::SetCursorPos(ImVec2(start.x, start.y + editor + Px(6.0f)));
+        ImGui::SetCursorPos(ImVec2(start.x, start.y + editor + SplitterWidth()));
         m_scriptView.Draw(lua.Console(), m_filter, ImVec2(0.0f, std::max(Px(40.0f), output)), Actions());
         DrawFooter(true);
     }
@@ -450,7 +450,7 @@ namespace Manifold::UI
 
         const bool docs = m_engine.Options().LuaDocsPanel;
         const float total = ImGui::GetContentRegionAvail().x;
-        const float gap = Px(8.0f);
+        const float gap = SplitterWidth();
         float side = 0.0f;
         if (docs)
             side = std::clamp(m_docsWidth > 0.0f ? m_docsWidth : Px(340.0f), Px(220.0f), std::max(Px(220.0f), total - gap - Px(300.0f)));

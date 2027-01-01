@@ -409,7 +409,11 @@ namespace Manifold::Tests
                 const char* First;
                 const char* Second;
             };
-            for (const Panes& panes : { Panes{ "", "/##results_", "/##scan_" }, Panes{ "", "/##results_", "/##addresslist_" } })
+            for (const Panes& panes : { Panes{ "", "/##results_", "/##scan_" }, Panes{ "", "/##results_", "/##addresslist_" },
+                     Panes{ "templates", "/##library_", "/##editor_" }, Panes{ "templates", "/##editor_", "/##preview_" }, Panes{ "templates", "/##view_", "/##values_" },
+                     Panes{ "forms", "/##left_", "/##center_" }, Panes{ "forms", "/##center_", "/##right_" }, Panes{ "forms", "/##previewpane_", "/##code_" },
+                     Panes{ "lua", "/##luamain_", "/##docs_" }, Panes{ "lua", "/##doctree_", "/##docdetail_" }, Panes{ "memory", "/##codearea_", "/##hexarea_" },
+                     Panes{ "log", "/##entries_", "/##logdetails_" }, Panes{ "recorddebug", "/##recordlist_", "/##inspector_" }, Panes{ "tablefiles", "/##filelist_", "/##filedetail_" } })
             {
                 const std::string where = std::string(panes.Window) + " " + panes.First + " " + panes.Second + ": ";
                 Settings settings;
@@ -422,7 +426,9 @@ namespace Manifold::Tests
                 FakeShell shell;
                 Workspace workspace(engine, shell);
                 frames.Frames(workspace, 3);
-                if (*panes.Window)
+                if (std::string_view(panes.Window) == "templates")
+                    workspace.OpenTemplateManager("manifold.builtin.aob-injection");
+                else if (*panes.Window)
                     CHECK(workspace.OpenNamed(panes.Window));
                 frames.Frames(workspace, 10);
                 const ImGuiWindow* first = ShownPane(panes.First);

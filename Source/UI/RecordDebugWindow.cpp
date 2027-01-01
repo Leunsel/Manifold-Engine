@@ -607,7 +607,7 @@ namespace Manifold::UI
             return;
         }
 
-        const float gap = Px(6.0f);
+        const float gap = SplitterWidth();
         const ImVec2 origin = ImGui::GetCursorPos();
         const float total = ImGui::GetContentRegionAvail().x;
         const float height = ImGui::GetContentRegionAvail().y;
@@ -1627,7 +1627,7 @@ namespace Manifold::UI
             if (entry->Serial == m_traceSelected)
                 selected = entry;
         }
-        const float gap = Px(6.0f);
+        const float gap = SplitterWidth();
         const float available = ImGui::GetContentRegionAvail().y;
         if (!selected)
         {
