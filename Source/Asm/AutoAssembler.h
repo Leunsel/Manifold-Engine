@@ -101,7 +101,7 @@ namespace Manifold::Asm
         std::function<Status(std::string_view code, bool syntaxCheck, std::string& output)> RunLua;
         std::function<bool(std::string_view name)> IsCustomCommand;
         std::function<Status(std::string_view name, std::string_view parameters, bool syntaxCheck, std::string& output)> RunCustomCommand;
-        // Reads the code without the debugger's int3s; without it the process is read as it is.
+        // Reads the code without the debugger's int3s, as the process does without it.
         std::function<bool(std::uint64_t address, std::uint8_t* buffer, std::size_t size)> ReadCode;
     };
 

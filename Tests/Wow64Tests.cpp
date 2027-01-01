@@ -410,7 +410,7 @@ namespace Manifold::Tests
                 return;
             const Disasm::Instruction first = engine.Disassembler().Read(process, damage, nullptr);
             std::uint8_t original = 0;
-            CHECK(process.ReadExact(damage, &original, 1) && original != 0xCC);
+            CHECK(process.ReadRaw(damage, &original, 1) && original != 0xCC);
 
             const Status attached = engine.EnsureDebugger();
             CHECK_MSG(attached.Ok(), attached.Text);
@@ -463,7 +463,7 @@ namespace Manifold::Tests
                 }
                 debugger.RemoveWatch(calls);
                 std::uint8_t now = 0;
-                CHECK(WaitUntil(engine, 500, [&] { return process.ReadExact(damage, &now, 1) && now == original; }));
+                CHECK(WaitUntil(engine, 500, [&] { return process.ReadRaw(damage, &now, 1) && now == original; }));
             }
 
             {
@@ -507,7 +507,7 @@ namespace Manifold::Tests
                     debugger.Resume(Debug::ResumeMode::Continue);
                 Wait(engine, 50);
                 std::uint8_t now = 0;
-                CHECK(process.ReadExact(damage, &now, 1) && now == original);
+                CHECK(process.ReadRaw(damage, &now, 1) && now == original);
             }
 
             {
@@ -641,7 +641,7 @@ namespace Manifold::Tests
             Wait(engine, 300);
             CHECK(process.Alive());
             std::uint8_t now = 0;
-            CHECK(process.ReadExact(damage, &now, 1) && now == original);
+            CHECK(process.ReadRaw(damage, &now, 1) && now == original);
             CHECK_MSG(!MainThreadWatches(target.Info.hThread, health), "windows: the main thread still watches after the detach");
         }
 
@@ -922,7 +922,7 @@ namespace Manifold::Tests
                 }
                 CHECK_MSG(engine.AutoAssemble(script, Asm::AaSection::Disable, memory, false, "test").Ok(), id + " cannot be switched off");
                 std::uint8_t after[16]{};
-                CHECK_MSG(engine.Process()->ReadExact(target.Damage, after, sizeof(after)) && std::memcmp(before, after, sizeof(after)) == 0, id + " leaves other bytes than it found");
+                CHECK_MSG(engine.Process()->ReadRaw(target.Damage, after, sizeof(after)) && std::memcmp(before, after, sizeof(after)) == 0, id + " leaves other bytes than it found");
                 CHECK_EQ(health(), 995);
             }
             DWORD code = 0;

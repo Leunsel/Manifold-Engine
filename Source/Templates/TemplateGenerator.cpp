@@ -749,7 +749,6 @@ return setmetatable(env, { __index = index })
                     const std::vector<std::uint64_t> hits = Scan::FindPattern(process, search, module.Base, moduleEnd, false, kHitLimit);
                     if (hits.size() >= kHitLimit && seedLength < target.size())
                         continue;
-                    // ∑ The place itself is not among them while an int3 of the debugger stands in it.
                     if (hits.size() >= kHitLimit)
                         return false;
                     std::size_t longest = 0;

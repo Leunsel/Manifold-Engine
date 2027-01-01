@@ -660,7 +660,7 @@ namespace Manifold::Target
         return m_handle.Get() && ::WaitForSingleObject(m_handle.Get(), 0) == WAIT_TIMEOUT;
     }
 
-    std::size_t Process::Read(std::uint64_t address, void* buffer, std::size_t size) const
+    std::size_t Process::Read(std::uint64_t address, void* buffer, std::size_t size, Traps traps) const
     {
         // ∑ A range that runs past the top of the address space is never readable. It used to reach the page loop
         //   below, where the end of the last page wrapped to 0 and one chunk zeroed up to 4 KB past the buffer:
@@ -672,12 +672,13 @@ namespace Manifold::Target
             DryOverlay(address, static_cast<std::uint8_t*>(buffer), size);
             return size;
         }
+        const std::shared_lock reading(m_trapLock);
         SIZE_T done = 0;
         if (TryReadVm(m_handle.Get(), address, buffer, size, done) && done == size)
         {
             if (DryRun())
                 DryOverlay(address, static_cast<std::uint8_t*>(buffer), size);
-            ShowShadow(address, buffer, size);
+            ShowShadow(address, buffer, size, traps);
             return size;
         }
 
@@ -706,11 +707,11 @@ namespace Manifold::Target
         if (anyRead && DryRun())
             DryOverlay(address, out, total);
         if (anyRead)
-            ShowShadow(address, out, total);
+            ShowShadow(address, out, total, traps);
         return anyRead ? total : 0;
     }
 
-    bool Process::ReadExact(std::uint64_t address, void* buffer, std::size_t size) const
+    bool Process::ReadExact(std::uint64_t address, void* buffer, std::size_t size, Traps traps) const
     {
         if (!m_handle.Get() || size == 0)
             return false;
@@ -719,12 +720,13 @@ namespace Manifold::Target
             DryOverlay(address, static_cast<std::uint8_t*>(buffer), size);
             return true;
         }
+        const std::shared_lock reading(m_trapLock);
         SIZE_T done = 0;
         const bool read = TryReadVm(m_handle.Get(), address, buffer, size, done) && done == size;
         if (read && DryRun())
             DryOverlay(address, static_cast<std::uint8_t*>(buffer), size);
         if (read)
-            ShowShadow(address, buffer, size);
+            ShowShadow(address, buffer, size, traps);
         return read;
     }
 
@@ -741,6 +743,23 @@ namespace Manifold::Target
         m_hasShadow = m_shadow != nullptr;
     }
 
+    void Process::SetTrap(std::uint64_t address, std::uint8_t original)
+    {
+        {
+            const std::shared_lock lock(m_trapLock);
+            if (const auto known = m_traps.find(address); known != m_traps.end() && known->second == original)
+                return;
+        }
+        const std::unique_lock lock(m_trapLock);
+        m_traps[address] = original;
+    }
+
+    void Process::ClearTrap(std::uint64_t address)
+    {
+        const std::unique_lock lock(m_trapLock);
+        m_traps.erase(address);
+    }
+
     std::shared_ptr<const ByteShadow> Process::CurrentShadow() const
     {
         if (!m_hasShadow.load(std::memory_order_acquire))
@@ -749,8 +768,14 @@ namespace Manifold::Target
         return m_shadow;
     }
 
-    void Process::ShowShadow(std::uint64_t address, void* buffer, std::size_t size) const
+    void Process::ShowShadow(std::uint64_t address, void* buffer, std::size_t size, Traps traps) const
     {
+        for (auto trap = m_traps.lower_bound(address); traps == Traps::Hidden && trap != m_traps.end() && trap->first - address < size; ++trap)
+        {
+            std::uint8_t& byte = static_cast<std::uint8_t*>(buffer)[trap->first - address];
+            if (byte == 0xCC)
+                byte = trap->second;
+        }
         if (const std::shared_ptr<const ByteShadow> shadow = CurrentShadow())
             shadow->Show(address, static_cast<std::uint8_t*>(buffer), size);
     }
