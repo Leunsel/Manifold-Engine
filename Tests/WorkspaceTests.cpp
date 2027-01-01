@@ -1550,8 +1550,7 @@ namespace Manifold::Tests
                 }
             }
 
-            // The list ends in an empty row; the record above it is the last one.
-            void ClickLast(ImGuiMouseButton button, int column, int clicks = 1)
+            const ImGuiTable* List() const
             {
                 const ImGuiTable* list = nullptr;
                 ImGuiContext& context = *ImGui::GetCurrentContext();
@@ -1562,6 +1561,13 @@ namespace Manifold::Tests
                         list = table;
                 }
                 CHECK_MSG(list, "no address list");
+                return list;
+            }
+
+            // The list ends in an empty row; the record above it is the last one.
+            void ClickLast(ImGuiMouseButton button, int column, int clicks = 1)
+            {
+                const ImGuiTable* list = List();
                 if (!list)
                     return;
                 ImGui::GetIO().AddMousePosEvent(list->Columns[column].WorkMinX + 4.0f, list->RowPosY1 - 8.0f);
@@ -1950,6 +1956,18 @@ namespace Manifold::Tests
             text = drawn();
             for (const char* item : options)
                 CHECK_MSG(text.find(item) != std::string::npos, std::string("Record Options lacks ") + item);
+        }
+
+        // "Active" is as far from the edge of the list as the other headers are from their lines.
+        void AddressListHasPadding()
+        {
+            TwoRecords list;
+            if (const ImGuiTable* table = list.List())
+            {
+                const float inset = table->Columns[0].WorkMinX - table->OuterRect.Min.x;
+                CHECK_MSG(inset >= ImGui::GetStyle().CellPadding.x, "the first column begins " + std::to_string(inset) + " px from the edge, the others " +
+                    std::to_string(table->Columns[1].WorkMinX - table->Columns[1].MinX) + " px from their lines");
+            }
         }
 
         // What the menu of a record changes and the table file keeps counts as a change, so quitting asks.
@@ -7302,6 +7320,7 @@ namespace Manifold::Tests
             EnterInAQuestion();
             GroupingKeepsGroups();
             RecordMenuIsShort();
+            AddressListHasPadding();
             MenuChangesCount();
             SignedForEverySelected();
             EnterInTheQuitPrompt();

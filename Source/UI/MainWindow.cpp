@@ -2198,7 +2198,8 @@ namespace Manifold::UI
             ImGui::EndPopup();
         };
 
-        const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp;
+        const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_PadOuterX |
+                                      ImGuiTableFlags_SizingStretchProp;
         if (list.Count() == 0)
         {
             const ImVec2 origin = ImGui::GetCursorScreenPos();
