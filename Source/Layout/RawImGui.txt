@@ -69,5 +69,6 @@ Source/UI/UiHost.cpp 20
 Source/UI/UnrealWindow.cpp 42
 Source/UI/WatchWindow.cpp 14
 Source/UI/Widgets.cpp 20
-Source/UI/Workspace.cpp 26
+# The list of a tab bar's windows scrolls in a child of its own inside Dear ImGui's popup; a Card would pad and frame it.
+Source/UI/Workspace.cpp 27
 Source/UI/WriteHistoryWindow.cpp 3
