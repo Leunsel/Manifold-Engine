@@ -43,6 +43,7 @@ namespace Manifold::UI
         }
         Debug::Debugger& debugger = m_engine.Debugger();
         const bool known = debugger.CopyWatch(m_watchId, m_copy);
+        std::erase_if(m_copy.Entries, [this](const Debug::WatchEntry& entry) { return m_removed.contains(Shown(entry)); });
         const bool running = known && m_copy.Running && debugger.Attached();
         const bool byAddress = m_kind == Debug::WatchKind::InstructionAccesses;
         const int count = static_cast<int>(m_copy.Entries.size());
@@ -58,12 +59,13 @@ namespace Manifold::UI
                 if (ImGui::MenuItem(ICON_FA_COPY "  Copy the List", nullptr, false, !m_copy.Entries.empty()))
                     CopyList();
                 ItemTooltip(byAddress ? "Count and address of every row, one per line, tab-separated." : "Count, address and instruction of every row, one per line, tab-separated.");
-                if (ImGui::MenuItem(ICON_FA_ERASER "  Clear the List", nullptr, false, !m_copy.Entries.empty()))
+                if (ImGui::MenuItem(ICON_FA_ERASER "  Clear the List", nullptr, false, !m_copy.Entries.empty() || !m_removed.empty()))
                 {
                     debugger.ClearWatch(m_watchId);
+                    m_removed.clear();
                     m_selection.Clear();
                 }
-                ItemTooltip("Forget the rows and counts so far. The watch keeps running.");
+                ItemTooltip("Forget the rows and counts so far. The watch keeps running, and removed rows can show up again.");
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu(byAddress ? "Address" : "Instruction", m_selected >= 0))
@@ -94,6 +96,7 @@ namespace Manifold::UI
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         Muted(Grouped(m_copy.Hits) + " hits  ·  " + std::to_string(m_copy.Entries.size()) + (m_kind == Debug::WatchKind::InstructionAccesses ? " addresses" : " instructions") +
+              (m_removed.empty() ? std::string() : "  ·  " + std::to_string(m_removed.size()) + " removed") +
               (m_copy.Slot >= 0 ? "  ·  debug register " + std::to_string(m_copy.Slot) : "  ·  software breakpoint"));
         if (const int hidden = debugger.HiddenThreads(); hidden > 0 && m_copy.Slot >= 0)
         {
@@ -210,6 +213,8 @@ namespace Manifold::UI
             m_selection.ApplyRequests(clicks);
             if (Pressed(Command::AddResults))
                 AddSelected();
+            if (Pressed(Command::DeleteRecords))
+                RemoveSelected();
             ImGui::EndTable();
         }
         PopMono();
@@ -258,6 +263,9 @@ namespace Manifold::UI
         ImGui::Separator();
         if (CommandItem(ICON_FA_PLUS "  Add Selected to the Address List", Command::AddResults))
             AddSelected();
+        if (CommandItem(ICON_FA_TRASH "  Remove Selected from the List", Command::DeleteRecords))
+            RemoveSelected();
+        ItemTooltip("They stay away until the list is cleared, also when they are hit again.");
         const std::string address = m_engine.Describe(m_kind == Debug::WatchKind::InstructionAccesses ? entry.Accessed : entry.Instruction);
         if (ImGui::MenuItem(ICON_FA_COPY "  Copy the Address", address.c_str()))
             ImGui::SetClipboardText(address.c_str());
@@ -278,6 +286,21 @@ namespace Manifold::UI
                 m_workspace.AddAddress(entry.Instruction, Scan::ValueType::ByteArray, text == m_text.end() ? std::string() : text->second);
             }
         }
+    }
+
+    void WatchWindow::RemoveSelected()
+    {
+        for (std::size_t i = 0; i < m_copy.Entries.size(); ++i)
+        {
+            if (m_selection.Contains(static_cast<ImGuiID>(i)))
+                m_removed.insert(Shown(m_copy.Entries[i]));
+        }
+        m_selection.Clear();
+    }
+
+    std::uint64_t WatchWindow::Shown(const Debug::WatchEntry& entry) const
+    {
+        return m_kind == Debug::WatchKind::InstructionAccesses ? entry.Accessed : entry.Instruction;
     }
 
     void WatchWindow::CopyList() const

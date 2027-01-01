@@ -268,22 +268,9 @@ namespace Manifold::UI
             return base ? base + static_cast<std::uint64_t>(static_cast<std::int64_t>(offset)) : 0;
         }
 
-        void AddFieldRecord(Engine& engine, const Table::StructField& field, std::string address, Table::MemoryRecord* parent, int depth)
+        Table::MemoryRecord& AddFieldRecord(Engine& engine, const Table::StructField& field, std::string address, Table::MemoryRecord* parent, int depth, bool namedOnly = false)
         {
-            Table::AddFieldRecords(engine.Table(), engine.Structures(), field, std::move(address), parent, depth, kMaxDepth);
-        }
-
-        Table::MemoryRecord& StructureToAddressList(Engine& engine, const Table::StructDefinition& definition, std::uint64_t base)
-        {
-            Table::AddressList& table = engine.Table();
-            Table::MemoryRecord& group = table.AddGroup(definition.Name.empty() ? "Structure" : definition.Name);
-            group.AddressGroupHeader = true;
-            if (base)
-                group.Address = engine.Symbols().ModuleOffset(base);
-            for (const Table::StructField& field : definition.Fields)
-                AddFieldRecord(engine, field, Table::RelativeFieldAddress(field.Offset), &group, 0);
-            engine.RefreshValues(true);
-            return group;
+            return Table::AddFieldRecords(engine.Table(), engine.Structures(), field, std::move(address), parent, depth, kMaxDepth, namedOnly);
         }
     }
 
@@ -1227,10 +1214,8 @@ namespace Manifold::UI
                 m_renameText = current->Name;
             }
             if (ImGui::MenuItem(ICON_FA_LIST "  Add to the Address List", nullptr, false, current != nullptr && !current->Fields.empty()))
-            {
-                const std::uint64_t base = !m_columns.empty() && m_columns.front().Valid ? m_columns.front().Value : 0;
-                StructureToAddressList(m_engine, *current, base);
-            }
+                WholeToAddressList(*current);
+            UnnamedFieldsItem();
             ImGui::Separator();
             ExchangeMenu(current);
             ImGui::Separator();
@@ -1345,7 +1330,7 @@ namespace Manifold::UI
         }
     }
 
-    void StructureWindow::RunFieldCommand(Command command, Table::StructDefinition& definition, Table::StructField& field, std::uint64_t address, const std::string& path, int pointerSize, std::size_t column)
+    void StructureWindow::RunFieldCommand(Command command, Table::StructDefinition& definition, Table::StructField& field, std::uint64_t address, const std::string& path, int pointerSize, std::optional<std::size_t> column)
     {
         const bool readable = address != 0 && m_engine.HasProcess();
         const int watchSize = std::min(8, FieldWidth(field, pointerSize));
@@ -1356,7 +1341,7 @@ namespace Manifold::UI
             {
                 m_editPath = path;
                 m_editCell = EditCell::Value;
-                m_editColumn = column;
+                m_editColumn = column.value_or(0);
                 m_editText.clear();
                 std::vector<std::uint8_t> bytes(static_cast<std::size_t>(FieldWidth(field, pointerSize)));
                 if (m_engine.Process()->ReadExact(address, bytes.data(), bytes.size()))
@@ -1391,15 +1376,7 @@ namespace Manifold::UI
             }
             break;
         case Command::FieldToAddressList:
-            if (m_selected.size() > 1 && m_selected.count(path))
-            {
-                AddSelectionToAddressList(column);
-            }
-            else if (readable)
-            {
-                AddFieldRecord(m_engine, field, m_engine.Symbols().ModuleOffset(address), nullptr, 0);
-                m_engine.RefreshValues(true);
-            }
+            AddToAddressList(path, column);
             break;
         case Command::BrowseField:
             if (readable)
@@ -1425,22 +1402,62 @@ namespace Manifold::UI
         }
     }
 
-    void StructureWindow::AddSelectionToAddressList(std::size_t column)
+    void StructureWindow::WholeToAddressList(const Table::StructDefinition& definition)
+    {
+        const bool namedOnly = m_engine.Options().StructureNamedOnly;
+        const auto left = [&](const Table::StructField& field) { return namedOnly && Table::Unnamed(field); };
+        if (std::ranges::all_of(definition.Fields, left))
+        {
+            m_engine.Notify(LogLevel::Info, "Nothing was added: no field of " + definition.Name + " has a name yet, and unnamed fields are left out.");
+            return;
+        }
+        Table::MemoryRecord& group = m_engine.Table().AddGroup(definition.Name.empty() ? "Structure" : definition.Name);
+        group.AddressGroupHeader = true;
+        if (!m_columns.empty() && m_columns.front().Valid && m_columns.front().Value)
+            group.Address = m_engine.Symbols().ModuleOffset(m_columns.front().Value);
+        for (const Table::StructField& field : definition.Fields)
+        {
+            if (!left(field))
+                AddFieldRecord(m_engine, field, Table::RelativeFieldAddress(field.Offset), &group, 0, namedOnly);
+        }
+        m_engine.RefreshValues(true);
+    }
+
+    void StructureWindow::UnnamedFieldsItem()
+    {
+        if (ImGui::MenuItem("Leave Out Unnamed Fields", nullptr, &m_engine.Options().StructureNamedOnly))
+            m_engine.SaveOptionsSoon();
+        ItemTooltip("For adding the whole structure: only the fields that somebody named, not the ones called Value 0010 or the like after their offset. Saved with the settings.");
+    }
+
+    void StructureWindow::AddToAddressList(const std::string& path, std::optional<std::size_t> column)
     {
         if (!m_engine.HasProcess())
             return;
+        const bool several = m_selected.size() > 1 && m_selected.count(path);
         bool any = false;
         for (const Row& row : m_rows)
         {
             const Table::StructField& field = row.Definition->Fields[static_cast<std::size_t>(row.Field)];
             const Block& block = m_blocks[static_cast<std::size_t>(row.Block)];
-            if (!m_selected.count(FieldKey(block.Path, field.Offset, row.Twin)))
+            const std::string key = FieldKey(block.Path, field.Offset, row.Twin);
+            if (several ? !m_selected.count(key) : key != path)
                 continue;
-            const std::uint64_t address = column < block.Bases.size() ? FieldAddress(block.Bases[column], field.Offset) : 0;
-            if (!address)
-                continue;
-            AddFieldRecord(m_engine, field, m_engine.Symbols().ModuleOffset(address), nullptr, row.Depth);
-            any = true;
+            std::vector<std::pair<std::size_t, std::uint64_t>> places;
+            for (std::size_t i = 0; i < block.Bases.size(); ++i)
+            {
+                const std::uint64_t address = !column || i == *column ? FieldAddress(block.Bases[i], field.Offset) : 0;
+                if (address)
+                    places.emplace_back(i, address);
+            }
+            Table::MemoryRecord* const header = places.size() > 1 ? &m_engine.Table().AddGroup(field.Name) : nullptr;
+            for (const auto& [value, address] : places)
+            {
+                Table::MemoryRecord& record = AddFieldRecord(m_engine, field, m_engine.Symbols().ModuleOffset(address), header, several ? row.Depth : 0);
+                if (header)
+                    record.Description = "Value " + std::to_string(value + 1);
+                any = true;
+            }
         }
         if (any)
             m_engine.RefreshValues(true);
@@ -1541,12 +1558,14 @@ namespace Manifold::UI
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(!current || current->Fields.empty());
-        if (IconButton(ICON_FA_LIST, "Add the whole structure to the address list: a group header at the base, one entry per field at its offset") && current && !current->Fields.empty())
-        {
-            const std::uint64_t base = !m_columns.empty() && m_columns.front().Valid ? m_columns.front().Value : 0;
-            StructureToAddressList(m_engine, *current, base);
-        }
+        if (IconButton(ICON_FA_LIST, "Add the whole structure to the address list: a group header at the base, one entry per field at its offset. Right-click to leave out unnamed fields") && current && !current->Fields.empty())
+            WholeToAddressList(*current);
         ImGui::EndDisabled();
+        if (ImGui::BeginPopupContextItem("##unnamedfields"))
+        {
+            UnnamedFieldsItem();
+            ImGui::EndPopup();
+        }
 
         ImGui::SameLine(0.0f, Px(14.0f));
         ImGui::BeginDisabled(m_expanded.empty());
@@ -2857,9 +2876,20 @@ namespace Manifold::UI
             ImGui::EndMenu();
         }
         ImGui::Separator();
+        const bool compared = addresses.size() > 1;
+        if (compared)
+        {
+            const std::string everyLabel = multi ? ICON_FA_PLUS "  Add all values of " + std::to_string(m_selected.size()) + " fields to the address list" : std::string(ICON_FA_PLUS "  Add All Values to the Address List");
+            if (CommandItem(everyLabel.c_str(), Command::FieldToAddressList))
+                AddToAddressList(path, {});
+            ItemTooltip("The value at each of the compared addresses, under a header with the name of the field.");
+        }
         ImGui::BeginDisabled(address == 0);
         const std::string addLabel = multi ? ICON_FA_PLUS "  Add " + std::to_string(m_selected.size()) + " fields to the address list" : std::string(ICON_FA_PLUS "  Add to the Address List");
-        item(addLabel.c_str(), Command::FieldToAddressList);
+        if (!compared)
+            item(addLabel.c_str(), Command::FieldToAddressList);
+        else if (ImGui::MenuItem(addLabel.c_str()))
+            AddToAddressList(path, m_menuColumn);
         item(ICON_FA_MEMORY "  Browse This Memory", Command::BrowseField);
         if (field.Type == Scan::ValueType::Pointer)
             item(ICON_FA_ARROW_RIGHT "  Browse the Memory It Points To", Command::BrowseFieldPointer);

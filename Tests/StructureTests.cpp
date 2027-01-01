@@ -72,6 +72,8 @@ namespace Manifold::Tests
             const std::uint64_t base = reinterpret_cast<std::uint64_t>(&g_guessSample);
             Table::StructDefinition definition;
             Table::GuessFields(process, definition, base, 0, static_cast<int>(sizeof(GuessSample)));
+            for (const Table::StructField& field : definition.Fields)
+                CHECK_MSG(Table::Unnamed(field), "the guess called a field " + field.Name + ", which counts as a name somebody gave it");
             const Table::StructField* text = FieldAt(definition, 0);
             CHECK(text && text->Type == Scan::ValueType::String && text->Size <= 8);
             const Table::StructField* pointer = FieldAt(definition, 8);
