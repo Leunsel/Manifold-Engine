@@ -3216,6 +3216,109 @@ namespace Manifold::Tests
             CHECK_MSG(ImGui::GetIO().WantTextInput, "after a double click on the value at no address, Enter no longer edits Value 1");
         }
 
+        // The address list as text: each record's name and where it is, what lies in a group in brackets.
+        std::string RecordTree(Engine& engine, const std::vector<std::unique_ptr<Table::MemoryRecord>>& records)
+        {
+            std::string text;
+            for (const auto& record : records)
+            {
+                text += (text.empty() ? "" : ", ") + record->Description;
+                if (record->Kind != Table::RecordKind::Group)
+                    text += record->AddressOk ? " " + Hex(record->ResolvedAddress) : " ??";
+                else
+                    text += " (" + RecordTree(engine, record->Children) + ")";
+            }
+            return text;
+        }
+
+        // With several addresses, A adds the value at each of them under a header; the menu of a value still adds just that one.
+        void DissectAddsEveryValue()
+        {
+            static std::int32_t values[3][2] = { { 1, 10 }, { 2, 20 }, { 3, 30 } };
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.LoadTable(WritePlayer("every-value.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"team\"/>"
+                "<Element Offset=\"4\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"health\"/>"), false).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&values[0]), "Player");
+            frames.Frames(workspace, 5);
+            const auto at = [](int object, int field) { return Hex(reinterpret_cast<std::uintptr_t>(&values[object][field])); };
+            const auto adds = [&](const std::string& what, const std::string& expected) {
+                frames.Frames(workspace, 2);
+                const std::string now = RecordTree(engine, engine.Table().Roots());
+                CHECK_MSG(now == expected, what + " added " + now + "\n    not " + expected);
+                engine.Table().Clear();
+                frames.Frames(workspace, 1);
+            };
+            const auto address = [&](int column, const std::string& text) {
+                frames.Frame([&] {
+                    ImGuiWindow* window = ImGui::FindWindowByName(InnerWindow("Structure Dissect").c_str())->RootWindow;
+                    ImGui::FocusWindow(window);
+                    ImGui::ActivateItemByID(ImHashStr("##address", 0, ImHashData(&column, sizeof(column), window->ID)));
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 2);
+                TypeOver(frames, workspace, text.c_str());
+            };
+            const auto compare = [&](int column, const std::string& text) {
+                frames.Press(workspace, InnerWindow("Structure Dissect"), ImGuiKey_A, ImGuiMod_Ctrl);
+                address(column, text);
+            };
+            // The right-click menu of the first field, over its value at the second address.
+            const auto openMenu = [&] {
+                const ImGuiTable* table = ImGui::TableFindByID(ImHashStr("##fields", 0, ImGui::FindWindowByName(InnerWindow("Structure Dissect").c_str())->RootWindow->ID));
+                CHECK(table && table->ColumnsCount > 5);
+                if (!table || table->ColumnsCount <= 5)
+                    return;
+                ImGuiIO& io = ImGui::GetIO();
+                io.AddMousePosEvent((table->Columns[5].WorkMinX + table->Columns[5].WorkMaxX) / 2.0f,
+                    table->OuterRect.Min.y + ImGui::TableGetInstanceData(const_cast<ImGuiTable*>(table), 0)->LastFrozenHeight + ImGui::GetFontSize() / 2.0f);
+                for (const bool down : { true, false })
+                {
+                    io.AddMouseButtonEvent(ImGuiMouseButton_Right, down);
+                    frames.Frames(workspace, 2);
+                }
+            };
+            const char* const every = ICON_FA_PLUS "  Add All Values to the Address List";
+
+            frames.Key(workspace, ImGuiKey_End, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            adds("A with one address", "health " + at(0, 1));
+
+            compare(1, Hex(reinterpret_cast<std::uintptr_t>(&values[1])));
+            compare(2, Hex(reinterpret_cast<std::uintptr_t>(&values[2])));
+            const std::string team = "team (Value 1 " + at(0, 0) + ", Value 2 " + at(1, 0) + ", Value 3 " + at(2, 0) + ")";
+            const std::string health = "health (Value 1 " + at(0, 1) + ", Value 2 " + at(1, 1) + ", Value 3 " + at(2, 1) + ")";
+            frames.Key(workspace, ImGuiKey_End, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            adds("A with three addresses", health);
+            openMenu();
+            CHECK_MSG(frames.Activate(workspace, "##Popup_", every), "the menu does not offer to add all values");
+            adds("Add All Values", team);
+            openMenu();
+            CHECK(frames.Activate(workspace, "##Popup_", ICON_FA_PLUS "  Add to the Address List"));
+            adds("Add to the Address List in the menu of Value 2", "team " + at(1, 0));
+
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+            frames.Key(workspace, ImGuiKey_DownArrow, "Structure Dissect");
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            adds("A with two fields selected", team + ", " + health);
+
+            compare(3, "");   // an address that is not filled in yet adds nothing
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_End, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            adds("A with a fourth, empty address", health);
+            address(1, "nowhere");
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            adds("A without the second address", "health (Value 1 " + at(0, 1) + ", Value 3 " + at(2, 1) + ")");
+        }
+
         // A pointer is not overwritten by accident: Enter without a change leaves it alone, and one that points to no memory asks first.
         void DissectGuardsPointers()
         {
@@ -6640,6 +6743,7 @@ namespace Manifold::Tests
             DissectAddressesStayInTheWindow();
             DissectEditsTheClickedValue();
             DissectGuardsPointers();
+            DissectAddsEveryValue();
             DissectEditorKeepsTheRow();
             AssembleBoxMeansTheSame();
             AssembleBoxOnABreakpoint(target);
