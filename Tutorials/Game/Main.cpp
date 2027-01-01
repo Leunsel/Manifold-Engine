@@ -162,7 +162,7 @@ namespace Tutorial
                 for (int i = 0; i < cast.Count && whole; ++i)
                 {
                     Fighter* const other = level == kHive ? m_hive.Check(next) : m_arena.Check(world->Others[i]);
-                    whole = other && Sane(*other) && (level != kHive || std::find(cast.Others, cast.Others + i, other) == cast.Others + i);
+                    whole = other && other != cast.You && Sane(*other) && (level != kHive || std::find(cast.Others, cast.Others + i, other) == cast.Others + i);
                     cast.Others[i] = other;
                     next = whole ? other->Next : nullptr;
                 }
@@ -597,7 +597,7 @@ namespace Tutorial
                     "Value type 4 bytes, scan type Unknown initial value. Shoot once, wait a moment and scan for Changed value. Do nothing and scan for Unchanged value. After six rounds or so only about ten addresses are left. Two of them lie close together and, shown as hexadecimal, are almost the same number: you have found them.",
                     "Find Out What Writes to This Address shows the instruction that writes the number. Look at what happens to it just above: xor mixes it with the key, and the key goes to the other address.",
                     "The same xor takes the key away again: number xor key is the shield. So key xor 10 is a shield of 10, and the next hit takes it all. What fits no key at all he notices, and mends.",
-                    "Or stay with the code: above the xor the shield is still a plain number in a register. There it can become a small number before he mixes it." } },
+                    "Or stay with the code: above the xor the shield is still a plain number in a register. There it can become a number up to 15 before he mixes it, and the next hit takes it all." } },
             { "Level 5: The Hive",
                 "Five bugs live in one hive and look after each other: whoever falls is up again at once as long as one of them is awake. After every hit, and every second anyway, they swap their places and are healthy again. How healthy that is, is their secret.",
                 "Bring all five down with a single shot, and do it three times.",

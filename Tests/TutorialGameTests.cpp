@@ -1220,6 +1220,17 @@ namespace Manifold::Tests
                 hero.Tick(2500);
                 CHECK_MSG(hero.Place() == kAfterBoss, "a shield of " + std::to_string(shield) + ": " + hero.Game.Say("state"));
             }
+            for (const auto& [level, other] : std::vector<std::pair<int, int>>{ { kShells, 1 }, { kTwo, 1 }, { kTwo, 2 }, { kBoss, 1 }, { kOwl, 1 }, { kOwl, 3 } })
+            {
+                // Nobody else is you: your own health is no shield, and who protects you does not protect Pip.
+                Player hero(program);
+                hero.GoTo(level);
+                const std::uint64_t you = hero.Fighter(0);
+                CHECK(hero.Set(hero.World() + static_cast<std::uint64_t>(other) * 8, you) && hero.Set(you + kHealth, 10));
+                hero.Game.Say("shoot");
+                hero.Tick(1000);
+                CHECK_MSG(hero.Place() == kPlays[level] && hero.Fighter(0) != you, "level " + std::to_string(level) + ", other " + std::to_string(other) + ": " + hero.Game.Say("state"));
+            }
             {
                 // Who freezes the pointer to the first bug comes back to an old hive. Nobody there is still hurt.
                 Player hero(program);
@@ -1294,6 +1305,11 @@ namespace Manifold::Tests
                 };
                 CHECK_EQ(answers(), 42);
                 CHECK_EQ(hero.Place(), kPlayOwl + 3);
+                // In the air before the door is not at the door.
+                CHECK(hero.Set(hero.Fighter(0) + kGravity, 0.0f) && hero.Set(hero.Fighter(0) + kY, 5.0f) && hero.Set(hero.Fighter(0) + kX, 37.0f) && hero.Set(hero.Fighter(3) + kX, 35.0f));
+                hero.Tick(300);
+                CHECK_EQ(hero.Place(), kPlayOwl + 3);
+                CHECK(hero.Set(hero.Fighter(0) + kX, 6.0f) && hero.Set(hero.Fighter(0) + kY, 0.0f) && hero.Set(hero.Fighter(0) + kGravity, 32.0f));
                 // The door waits for Pip.
                 CHECK(hero.Set(hero.Fighter(3) + kX, 3.0f) && hero.Set(hero.Fighter(0) + kX, 37.0f));
                 hero.Tick(500);
