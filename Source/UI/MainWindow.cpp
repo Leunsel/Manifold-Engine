@@ -1018,7 +1018,7 @@ namespace Manifold::UI
     {
         const float total = ImGui::GetContentRegionAvail().x;
         const ImVec2 start = ImGui::GetCursorPos();
-        const float gap = Px(8.0f);
+        const float gap = Px(4.0f);
         if (total < Px(260.0f) + Px(300.0f) + gap)
         {
             float top = std::floor(height * m_stackShare);
@@ -1036,9 +1036,9 @@ namespace Manifold::UI
         float right = total - left - gap;
         ResultsCard(left, height);
         ImGui::SetCursorPos(start);
-        if (Splitter("##scansplit", true, Px(8.0f), &left, &right, Px(260.0f), Px(300.0f), height))
+        if (Splitter("##scansplit", true, gap, &left, &right, Px(260.0f), Px(300.0f), height))
             m_resultsShare = left / total;
-        ImGui::SetCursorPos(ImVec2(start.x + left + Px(8.0f), start.y));
+        ImGui::SetCursorPos(ImVec2(start.x + left + gap, start.y));
         ScanCard(right, height);
         ImGui::SetCursorPos(ImVec2(start.x, start.y + height + Px(6.0f)));
     }
