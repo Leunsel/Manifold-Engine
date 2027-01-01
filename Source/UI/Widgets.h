@@ -73,6 +73,8 @@ namespace Manifold::UI
     bool InputMultiline(const char* label, std::string& value, ImVec2 size, ImGuiInputTextFlags flags = 0, ImGuiInputTextCallback callback = nullptr, void* user = nullptr);
     void SkipEditMenu();
 
+    // The space between two panes, which the Splitter there fills: the same in every window.
+    float SplitterWidth();
     bool Splitter(const char* id, bool vertical, float thickness, float* first, float* second, float minFirst, float minSecond, float length = 0.0f);
     void Spinner(float size, ImVec4 color);
     void AsmOperands(ImDrawList* draw, ImFont* font, float size, ImVec2 pos, const ImVec4& clip, std::string_view operands, std::string_view highlight = {});

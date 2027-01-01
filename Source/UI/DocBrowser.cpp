@@ -135,7 +135,7 @@ namespace Manifold::UI
         InputTextWithHint("##docsearch", ICON_FA_SEARCH " Search the documentation", m_search);
         const float available = ImGui::GetContentRegionAvail().y;
         float tree = std::floor(available * m_treeShare);
-        float detail = available - tree - Px(6.0f);
+        float detail = available - tree - SplitterWidth();
         const ImVec2 start = ImGui::GetCursorPos();
         ImGui::BeginChild("##doctree", ImVec2(0.0f, tree), ImGuiChildFlags_None);
         const std::string query(TrimView(m_search));
@@ -195,9 +195,9 @@ namespace Manifold::UI
         }
         ImGui::EndChild();
         ImGui::SetCursorPos(start);
-        if (Splitter("##docsplit", false, Px(6.0f), &tree, &detail, Px(80.0f), Px(80.0f)))
+        if (Splitter("##docsplit", false, SplitterWidth(), &tree, &detail, Px(80.0f), Px(80.0f)))
             m_treeShare = tree / std::max(1.0f, available);
-        ImGui::SetCursorPos(ImVec2(start.x, start.y + tree + Px(6.0f)));
+        ImGui::SetCursorPos(ImVec2(start.x, start.y + tree + SplitterWidth()));
         ImGui::BeginChild("##docdetail", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
         if (m_selected)
         {

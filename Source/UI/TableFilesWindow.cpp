@@ -1168,7 +1168,7 @@ namespace Manifold::UI
             return;
         }
 
-        const float gap = Px(6.0f);
+        const float gap = SplitterWidth();
         const float status = ImGui::GetTextLineHeightWithSpacing();
         const float height = ImGui::GetContentRegionAvail().y - status;
         const float total = ImGui::GetContentRegionAvail().x;

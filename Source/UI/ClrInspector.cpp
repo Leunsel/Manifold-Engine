@@ -365,7 +365,7 @@ namespace Manifold::UI
                     //   empty, with one open the border could not be moved (owner, Terraria). Without an object the
                     //   list fills the pane; with one a splitter sits between the list and the object.
                     const bool objectOpen = m_position >= 0 && m_position < static_cast<int>(m_history.size());
-                    const float gap = Px(6.0f);
+                    const float gap = SplitterWidth();
                     const float rows = (static_cast<float>(m_instances->Addresses.size()) + 0.5f) * ImGui::GetTextLineHeightWithSpacing();
                     const float available = ImGui::GetContentRegionAvail().y;
                     const float minList = std::min(rows, 3.5f * ImGui::GetTextLineHeightWithSpacing());

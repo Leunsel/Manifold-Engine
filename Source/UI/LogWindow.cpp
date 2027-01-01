@@ -104,7 +104,7 @@ namespace Manifold::UI
                 Toolbar();
                 Refresh();
 
-                const float gap = Px(6.0f);
+                const float gap = SplitterWidth();
                 const float status = ImGui::GetTextLineHeightWithSpacing();
                 const float available = ImGui::GetContentRegionAvail().y - status;
                 if (m_details)

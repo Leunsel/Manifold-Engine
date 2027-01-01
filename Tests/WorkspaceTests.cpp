@@ -389,6 +389,101 @@ namespace Manifold::Tests
             CHECK_MSG(left == "1 2 5 ", "records of the dropped table left after answering Delete: " + (left.empty() ? std::string("none") : left));
         }
 
+        const ImGuiWindow* ShownPane(const char* part)
+        {
+            for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            {
+                if (window->Active && std::strstr(window->Name, part))
+                    return window;
+            }
+            return nullptr;
+        }
+
+        // The bar of a splitter, seen with the mouse on it, fills the space between its two panes: it is behind neither of them,
+        // and it is as wide as in every other window.
+        void SplitterBars()
+        {
+            struct Panes
+            {
+                const char* Window;
+                const char* First;
+                const char* Second;
+            };
+            for (const Panes& panes : { Panes{ "", "/##results_", "/##scan_" }, Panes{ "", "/##results_", "/##addresslist_" },
+                     Panes{ "templates", "/##library_", "/##editor_" }, Panes{ "templates", "/##editor_", "/##preview_" }, Panes{ "templates", "/##view_", "/##values_" },
+                     Panes{ "forms", "/##left_", "/##center_" }, Panes{ "forms", "/##center_", "/##right_" }, Panes{ "forms", "/##previewpane_", "/##code_" },
+                     Panes{ "lua", "/##luamain_", "/##docs_" }, Panes{ "lua", "/##doctree_", "/##docdetail_" }, Panes{ "memory", "/##codearea_", "/##hexarea_" },
+                     Panes{ "log", "/##entries_", "/##logdetails_" }, Panes{ "recorddebug", "/##recordlist_", "/##inspector_" }, Panes{ "tablefiles", "/##filelist_", "/##filedetail_" } })
+            {
+                const std::string where = std::string(panes.Window) + " " + panes.First + " " + panes.Second + ": ";
+                Settings settings;
+                settings.LuaDocsPanel = true;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                CHECK(engine.LoadTable(WriteGroups("splitters.CT", "s"), false).Ok());
+                engine.Table().Files.push_back({ .Name = "a.txt" });
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                frames.Frames(workspace, 3);
+                if (std::string_view(panes.Window) == "templates")
+                    workspace.OpenTemplateManager("manifold.builtin.aob-injection");
+                else if (*panes.Window)
+                    CHECK(workspace.OpenNamed(panes.Window));
+                frames.Frames(workspace, 10);
+                const ImGuiWindow* first = ShownPane(panes.First);
+                const ImGuiWindow* second = ShownPane(panes.Second);
+                CHECK_MSG(first && second, where + "not shown");
+                if (!first || !second)
+                    continue;
+                const ImRect a = first->Rect();
+                const ImRect b = second->Rect();
+                const int axis = b.Min.x >= a.Max.x ? 0 : 1;
+                ImVec2 mouse((a.Min.x + a.Max.x) * 0.5f, (a.Min.y + a.Max.y) * 0.5f);
+                mouse[axis] = (a.Max[axis] + b.Min[axis]) * 0.5f;
+                ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
+                frames.Frames(workspace, 10);
+                float from = FLT_MAX;
+                float to = -FLT_MAX;
+                for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                {
+                    for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
+                    {
+                        if (window->Active && vertex.col == ImGui::GetColorU32(ImGuiCol_SeparatorHovered))
+                        {
+                            from = std::min(from, vertex.pos[axis]);
+                            to = std::max(to, vertex.pos[axis]);
+                        }
+                    }
+                }
+                CHECK_MSG(std::abs(from - a.Max[axis]) < 1.0f && std::abs(to - b.Min[axis]) < 1.0f,  // ImGui puts windows on whole pixels
+                    where + Format("the bar goes from %.1f to %.1f, the space between the panes from %.1f to %.1f", from, to, a.Max[axis], b.Min[axis]));
+                CHECK_MSG(std::abs(to - from - 4.0f) < 0.5f, where + Format("the bar is %.1f px wide", to - from));
+            }
+        }
+
+        // The middle pane of the Templates window has the frame and the padding of the panes beside it, so nothing in it touches its edge.
+        void TemplatesEditorFrame()
+        {
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenTemplateManager("manifold.builtin.aob-injection");
+            frames.Frames(workspace, 10);
+            const ImGuiWindow* library = ShownPane("/##library_");
+            const ImGuiWindow* editor = ShownPane("/##editor_");
+            const ImGuiWindow* values = ShownPane("/##values_");
+            CHECK(library && editor && values);
+            if (!library || !editor || !values)
+                return;
+            CHECK_MSG(editor->WindowPadding.x == library->WindowPadding.x && editor->WindowBorderSize == library->WindowBorderSize && library->WindowPadding.x > 0.0f,
+                Format("padding %.0f and border %.0f, the library has %.0f and %.0f", editor->WindowPadding.x, editor->WindowBorderSize, library->WindowPadding.x, library->WindowBorderSize));
+            CHECK_MSG(editor->Rect().Max.x - values->Rect().Max.x >= library->WindowPadding.x, Format("the values end %.0f px before the edge", editor->Rect().Max.x - values->Rect().Max.x));
+            CHECK_MSG(editor->ScrollMax.y == 0.0f, "the pane scrolls");
+        }
+
         std::filesystem::path WriteTable(const std::filesystem::path& folder, const char* name, const std::string& script)
         {
             const std::filesystem::path path = folder / name;
@@ -6948,6 +7043,8 @@ namespace Manifold::Tests
             Smoke();
             ScanSplitterWidth();
             TemplateFailureWidth();
+            SplitterBars();
+            TemplatesEditorFrame();
             DeleteConfirmAfterDrop();
             EditorAfterTableReplaced();
             AddToTableAfterNewTable();

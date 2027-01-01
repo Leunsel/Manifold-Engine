@@ -306,7 +306,7 @@ namespace Manifold::UI
 
         // The window's minimum (620 px, held even when docked) fits both panes
         // at their minimums, so neither can be squeezed below a usable width.
-        const float gap = Px(8.0f);
+        const float gap = SplitterWidth();
         const float minList = Px(250.0f);
         const float minInspector = Px(340.0f);
         if (m_listWidth <= 0.0f)

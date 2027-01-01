@@ -6919,7 +6919,7 @@ namespace Manifold::UI
         for (const Lua::FormProblem& problem : m_problems)
             m_problemNodes.insert(problem.Node);
 
-        const float gap = Px(8.0f);
+        const float gap = SplitterWidth();
         const float minSide = Px(220.0f);
         const float minCenter = Px(320.0f);
         const ImVec2 start = ImGui::GetCursorPos();

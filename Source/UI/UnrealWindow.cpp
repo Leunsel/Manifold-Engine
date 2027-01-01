@@ -161,7 +161,7 @@ namespace Manifold::UI
         Whois(*runtime);
         ImGui::Spacing();
 
-        const float gap = Px(8.0f);
+        const float gap = SplitterWidth();
         const float minList = Px(240.0f);
         const float minDetail = Px(380.0f);
         const float total = ImGui::GetContentRegionAvail().x;

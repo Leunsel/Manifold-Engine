@@ -244,13 +244,12 @@ namespace Manifold::UI
             if (m_topHeight <= 0.0f)
                 m_topHeight = std::floor(available * 0.52f);
             m_topHeight = std::clamp(m_topHeight, Px(200.0f), std::max(Px(200.0f), available - Px(140.0f)));
-            float bottom = available - m_topHeight - Px(6.0f);
-            Splitter("##split", false, Px(6.0f), &m_topHeight, &bottom, Px(200.0f), Px(120.0f));
+            float bottom = available - m_topHeight - SplitterWidth();
+            Splitter("##split", false, SplitterWidth(), &m_topHeight, &bottom, Px(200.0f), Px(120.0f));
             {
                 PROFILE_ZONE("Scanner and found list");
                 ScanArea(m_topHeight);
             }
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() - Px(2.0f));
             PROFILE_ZONE("Address list");
             AddressListCard(ImGui::GetContentRegionAvail().y);
         }
@@ -1018,7 +1017,7 @@ namespace Manifold::UI
     {
         const float total = ImGui::GetContentRegionAvail().x;
         const ImVec2 start = ImGui::GetCursorPos();
-        const float gap = Px(4.0f);
+        const float gap = SplitterWidth();
         if (total < Px(260.0f) + Px(300.0f) + gap)
         {
             float top = std::floor(height * m_stackShare);
@@ -1029,7 +1028,7 @@ namespace Manifold::UI
                 m_stackShare = top / height;
             ImGui::SetCursorPos(ImVec2(start.x, start.y + top + gap));
             ScanCard(total, bottom);
-            ImGui::SetCursorPos(ImVec2(start.x, start.y + height + Px(6.0f)));
+            ImGui::SetCursorPos(ImVec2(start.x, start.y + height + gap));
             return;
         }
         float left = std::floor(total * m_resultsShare);
@@ -1040,7 +1039,7 @@ namespace Manifold::UI
             m_resultsShare = left / total;
         ImGui::SetCursorPos(ImVec2(start.x + left + gap, start.y));
         ScanCard(right, height);
-        ImGui::SetCursorPos(ImVec2(start.x, start.y + height + Px(6.0f)));
+        ImGui::SetCursorPos(ImVec2(start.x, start.y + height + gap));
     }
 
     void MainWindow::ResultsCard(float width, float height)

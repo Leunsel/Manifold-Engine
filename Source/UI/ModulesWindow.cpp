@@ -151,7 +151,7 @@ namespace Manifold::UI
             selected = &modules.front();
             m_selected = selected->Key;
         }
-        const float gap = Px(6.0f);
+        const float gap = SplitterWidth();
         const float minTable = Px(90.0f);
         const float minDetails = Px(110.0f);
         const float available = ImGui::GetContentRegionAvail().y;
