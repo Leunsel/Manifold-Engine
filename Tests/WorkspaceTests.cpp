@@ -389,6 +389,73 @@ namespace Manifold::Tests
             CHECK_MSG(left == "1 2 5 ", "records of the dropped table left after answering Delete: " + (left.empty() ? std::string("none") : left));
         }
 
+        const ImGuiWindow* ShownPane(const char* part)
+        {
+            for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            {
+                if (window->Active && std::strstr(window->Name, part))
+                    return window;
+            }
+            return nullptr;
+        }
+
+        // The bar of a splitter, seen with the mouse on it, fills the space between its two panes: it is behind neither of them,
+        // and it is as wide as in every other window.
+        void SplitterBars()
+        {
+            struct Panes
+            {
+                const char* Window;
+                const char* First;
+                const char* Second;
+            };
+            for (const Panes& panes : { Panes{ "", "/##results_", "/##scan_" }, Panes{ "", "/##results_", "/##addresslist_" } })
+            {
+                const std::string where = std::string(panes.Window) + " " + panes.First + " " + panes.Second + ": ";
+                Settings settings;
+                settings.LuaDocsPanel = true;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                CHECK(engine.LoadTable(WriteGroups("splitters.CT", "s"), false).Ok());
+                engine.Table().Files.push_back({ .Name = "a.txt" });
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                frames.Frames(workspace, 3);
+                if (*panes.Window)
+                    CHECK(workspace.OpenNamed(panes.Window));
+                frames.Frames(workspace, 10);
+                const ImGuiWindow* first = ShownPane(panes.First);
+                const ImGuiWindow* second = ShownPane(panes.Second);
+                CHECK_MSG(first && second, where + "not shown");
+                if (!first || !second)
+                    continue;
+                const ImRect a = first->Rect();
+                const ImRect b = second->Rect();
+                const int axis = b.Min.x >= a.Max.x ? 0 : 1;
+                ImVec2 mouse((a.Min.x + a.Max.x) * 0.5f, (a.Min.y + a.Max.y) * 0.5f);
+                mouse[axis] = (a.Max[axis] + b.Min[axis]) * 0.5f;
+                ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
+                frames.Frames(workspace, 10);
+                float from = FLT_MAX;
+                float to = -FLT_MAX;
+                for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                {
+                    for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
+                    {
+                        if (window->Active && vertex.col == ImGui::GetColorU32(ImGuiCol_SeparatorHovered))
+                        {
+                            from = std::min(from, vertex.pos[axis]);
+                            to = std::max(to, vertex.pos[axis]);
+                        }
+                    }
+                }
+                CHECK_MSG(std::abs(from - a.Max[axis]) < 1.0f && std::abs(to - b.Min[axis]) < 1.0f,  // ImGui puts windows on whole pixels
+                    where + Format("the bar goes from %.1f to %.1f, the space between the panes from %.1f to %.1f", from, to, a.Max[axis], b.Min[axis]));
+                CHECK_MSG(std::abs(to - from - 4.0f) < 0.5f, where + Format("the bar is %.1f px wide", to - from));
+            }
+        }
+
         std::filesystem::path WriteTable(const std::filesystem::path& folder, const char* name, const std::string& script)
         {
             const std::filesystem::path path = folder / name;
@@ -6948,6 +7015,7 @@ namespace Manifold::Tests
             Smoke();
             ScanSplitterWidth();
             TemplateFailureWidth();
+            SplitterBars();
             DeleteConfirmAfterDrop();
             EditorAfterTableReplaced();
             AddToTableAfterNewTable();

@@ -737,6 +737,11 @@ namespace Manifold::UI
         return changed;
     }
 
+    float SplitterWidth()
+    {
+        return Px(4.0f);
+    }
+
     bool Splitter(const char* id, bool vertical, float thickness, float* first, float* second, float minFirst, float minSecond, float length)
     {
         ImGuiWindow* window = ImGui::GetCurrentWindow();
