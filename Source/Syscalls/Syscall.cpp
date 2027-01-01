@@ -4,12 +4,12 @@
 
 #include "Syscall.h"
 
-std::string GetNtdllPath()
+std::wstring GetNtdllPath()
 {
-	char systemDir[MAX_PATH];
-	GetSystemDirectoryA(systemDir, MAX_PATH);
+	wchar_t systemDir[MAX_PATH];
+	GetSystemDirectoryW(systemDir, MAX_PATH);
 
-	return std::string(systemDir) + "\\ntdll.dll";
+	return std::wstring(systemDir) + L"\\ntdll.dll";
 }
 
 std::map<std::string, int> SysCalls;
@@ -28,8 +28,7 @@ DWORD RvaToOffset(DWORD rva, PIMAGE_NT_HEADERS nt, PIMAGE_SECTION_HEADER section
 
 int GetSysCalls()
 {
-	HANDLE file = CreateFileA(
-		//"C:\\Windows\\System32\\ntdll.dll",
+	HANDLE file = CreateFileW(
 		GetNtdllPath().c_str(),
 		GENERIC_READ,
 		FILE_SHARE_READ,
