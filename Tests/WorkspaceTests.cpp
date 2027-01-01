@@ -274,6 +274,38 @@ namespace Manifold::Tests
             CHECK_EQ(shell.Closes, 0);
         }
 
+        // The space between the found list and the scan card, side by side or stacked, is as wide as the one above the address list.
+        void ScanSplitterWidth()
+        {
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            const auto card = [](const char* part)
+                {
+                    for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+                    {
+                        if (window->Active && std::strstr(window->Name, part))
+                            return window->Rect();
+                    }
+                    return ImRect();
+                };
+            for (const float width : { 1600.0f, 500.0f })
+            {
+                ImGui::GetIO().DisplaySize.x = width;
+                frames.Frames(workspace, 5);
+                const ImRect results = card("/##results_");
+                const ImRect scan = card("/##scan_");
+                const ImRect list = card("/##addresslist_");
+                const bool stacked = scan.Min.y > results.Min.y;
+                CHECK_EQ(stacked, width < 1000.0f);
+                const float between = stacked ? scan.Min.y - results.Max.y : scan.Min.x - results.Max.x;
+                const float above = list.Min.y - scan.Max.y;
+                CHECK_MSG(above > 0.0f && std::abs(between - above) < 0.5f, Format("%.1f px between found list and scan, %.1f px above the address list", between, above));
+            }
+        }
+
         std::filesystem::path TestFolder()
         {
             const std::filesystem::path folder = Paths::DataFolder() / L"workspace";
@@ -6888,6 +6920,7 @@ namespace Manifold::Tests
             const int before = Totals().Failures;
             ClosedWindowsLeaveNoneBehind(target); // first: the notice windows of an earlier test would count here
             Smoke();
+            ScanSplitterWidth();
             DeleteConfirmAfterDrop();
             EditorAfterTableReplaced();
             AddToTableAfterNewTable();
