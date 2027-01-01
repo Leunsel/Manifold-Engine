@@ -1729,7 +1729,7 @@ namespace Manifold::UI
     {
         if (!m_open)
             return;
-        if (!BeginWindow(ICON_FA_SHAPES "  Templates###templatemanager", ImVec2(1320.0f, 780.0f), ImGuiWindowFlags_MenuBar, ImVec2(720.0f, 420.0f)))
+        if (!BeginWindow(ICON_FA_SHAPES "  Templates###templatemanager", ImVec2(1320.0f, 780.0f), ImGuiWindowFlags_MenuBar, ImVec2(750.0f, 420.0f)))
             return;
         if (!m_open && Dirty())
         {
@@ -1779,7 +1779,7 @@ namespace Manifold::UI
             m_libraryWidth = first;
         }
         ImGui::SetCursorPos(ImVec2(x, start.y));
-        ImGui::BeginChild("##editor", ImVec2(editorWidth, available.y), ImGuiChildFlags_None);
+        ImGui::BeginChild("##editor", ImVec2(editorWidth, available.y), ImGuiChildFlags_Borders);
         EditorPane();
         ImGui::EndChild();
         if (preview && m_draft)

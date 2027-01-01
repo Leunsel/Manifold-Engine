@@ -462,6 +462,28 @@ namespace Manifold::Tests
             }
         }
 
+        // The middle pane of the Templates window has the frame and the padding of the panes beside it, so nothing in it touches its edge.
+        void TemplatesEditorFrame()
+        {
+            Settings settings;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenTemplateManager("manifold.builtin.aob-injection");
+            frames.Frames(workspace, 10);
+            const ImGuiWindow* library = ShownPane("/##library_");
+            const ImGuiWindow* editor = ShownPane("/##editor_");
+            const ImGuiWindow* values = ShownPane("/##values_");
+            CHECK(library && editor && values);
+            if (!library || !editor || !values)
+                return;
+            CHECK_MSG(editor->WindowPadding.x == library->WindowPadding.x && editor->WindowBorderSize == library->WindowBorderSize && library->WindowPadding.x > 0.0f,
+                Format("padding %.0f and border %.0f, the library has %.0f and %.0f", editor->WindowPadding.x, editor->WindowBorderSize, library->WindowPadding.x, library->WindowBorderSize));
+            CHECK_MSG(editor->Rect().Max.x - values->Rect().Max.x >= library->WindowPadding.x, Format("the values end %.0f px before the edge", editor->Rect().Max.x - values->Rect().Max.x));
+            CHECK_MSG(editor->ScrollMax.y == 0.0f, "the pane scrolls");
+        }
+
         std::filesystem::path WriteTable(const std::filesystem::path& folder, const char* name, const std::string& script)
         {
             const std::filesystem::path path = folder / name;
@@ -7022,6 +7044,7 @@ namespace Manifold::Tests
             ScanSplitterWidth();
             TemplateFailureWidth();
             SplitterBars();
+            TemplatesEditorFrame();
             DeleteConfirmAfterDrop();
             EditorAfterTableReplaced();
             AddToTableAfterNewTable();
