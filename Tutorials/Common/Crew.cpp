@@ -237,44 +237,52 @@ namespace Tutorial
 
     void Owl(const Pen& pen, float look, bool asleep)
     {
-        constexpr ImVec4 kFeathers(0.50f, 0.37f, 0.27f, 1.0f);
-        constexpr ImVec4 kBelly(0.80f, 0.68f, 0.50f, 1.0f);
-        const ImVec4 dark = Mix(kFeathers, kInk, 0.4f);
-        const float breath = 0.03f * Swing(asleep ? 0.25f : 0.5f);
-        for (const float side : { -1.0f, 1.0f })
-        {
-            pen.Box(side * 0.3f - 0.14f, -0.06f, side * 0.3f + 0.14f, 0.12f, ManifoldTheme::CodeLabel, 0.06f);
-            pen.Tip(side * 0.35f, 1.95f, side * 0.72f, 2.4f, side * 0.8f, 1.6f, dark);
-        }
-        pen.Disc(0.0f, 0.85f, 0.88f, kFeathers, 0.85f + breath);
-        pen.Disc(0.0f, 0.7f, 0.58f, kBelly, 0.6f + breath);
+        // By the light of her lamp, and by the moon when she sleeps.
+        const float dim = asleep ? 0.45f : 0.0f;
+        constexpr ImVec4 kMoonlit(0.11f, 0.16f, 0.21f, 1.0f);
+        const ImVec4 feathers = Mix(ImVec4(0.52f, 0.37f, 0.26f, 1.0f), kMoonlit, dim);
+        const ImVec4 down = Mix(ImVec4(0.86f, 0.72f, 0.50f, 1.0f), kMoonlit, dim);
+        const ImVec4 dark = Mix(feathers, kInk, 0.4f);
+        const ImVec4 horn = Mix(ManifoldTheme::Warning, kMoonlit, dim);
+        const float breath = 0.05f * Swing(asleep ? 0.22f : 0.5f);
+        pen.Disc(0.0f, 0.85f, 0.88f, feathers, 0.85f + breath);
+        pen.Disc(0.0f, 0.66f, 0.58f, down, 0.6f + breath);
         for (int i = 0; i < 5; ++i)
         {
             const float x = -0.3f + 0.3f * static_cast<float>(i % 3) + (i > 2 ? 0.15f : 0.0f);
-            const float y = i > 2 ? 0.52f : 0.8f;
-            pen.Bow(x - 0.1f, y + 0.05f, x, y - 0.08f, x + 0.1f, y + 0.05f, 0.05f, kFeathers);
+            const float y = i > 2 ? 0.28f : 0.54f;
+            pen.Bow(x - 0.1f, y + 0.05f, x, y - 0.08f, x + 0.1f, y + 0.05f, 0.05f, feathers);
         }
-        for (const float side : { -1.0f, 1.0f })
-            pen.Disc(side * 0.84f, 0.8f, 0.2f, dark, 0.55f);
-        pen.Disc(0.0f, 1.62f, 0.82f, kFeathers, 0.62f);
         for (const float side : { -1.0f, 1.0f })
         {
-            const float x = side * 0.36f;
-            pen.Disc(x, 1.62f, 0.38f, kBelly);
+            pen.Disc(side * 0.84f, 0.84f + breath, 0.22f, dark, 0.6f);
+            pen.Box(side * 0.3f - 0.15f, -0.1f, side * 0.3f + 0.15f, 0.1f, horn, 0.08f);
+        }
+
+        // She bends over what she reads: the face sits low on the head.
+        const Pen head = pen.From(asleep ? -0.1f : 0.07f * look, asleep ? -0.2f + breath : 0.0f);
+        for (const float side : { -1.0f, 1.0f })
+            head.Tip(side * 0.36f, 2.1f, side * (asleep ? 1.06f : 0.8f), asleep ? 1.98f : 2.45f, side * 0.84f, 1.6f, dark);
+        head.Disc(0.0f, 1.62f, 0.86f, feathers, 0.62f);
+        for (const float side : { -1.0f, 1.0f })
+        {
+            const float x = side * 0.36f + 0.05f * look;
+            head.Disc(x, 1.43f, 0.40f, down, 0.38f);
             if (asleep)
+                head.Bow(x - 0.2f, 1.46f, x, 1.30f, x + 0.2f, 1.46f, 0.07f, kInk);
+            else
             {
-                pen.Bow(x - 0.2f, 1.62f, x, 1.48f, x + 0.2f, 1.62f, 0.07f, kInk);
-                continue;
-            }
-            const bool blinks = Blinks(0.5f);
-            pen.Disc(x, 1.62f, 0.28f, ManifoldTheme::CodeLabel, blinks ? 0.05f : 0.28f);
-            if (!blinks)
-            {
-                pen.Disc(x + 0.12f * look, 1.57f, 0.15f, kInk);
-                pen.Disc(x + 0.12f * look + 0.05f, 1.63f, 0.04f, ManifoldTheme::Text);
+                head.Disc(x, 1.42f, 0.27f, ManifoldTheme::CodeLabel);
+                head.Disc(x + 0.13f * look, 1.31f, 0.14f, kInk);
+                // The lid, half closed: her eyes are down on the page.
+                head.Disc(x, 1.66f, 0.33f, Mix(feathers, down, 0.35f), Blinks(0.5f) ? 0.42f : 0.24f);
             }
         }
-        pen.Tip(-0.1f, 1.5f, 0.1f, 1.5f, 0.0f, 1.26f, ManifoldTheme::Warning);
+        // Reading glasses, which slip when nobody holds the head up.
+        const float slip = asleep ? 0.2f : 0.0f;
+        for (const float side : { -1.0f, 1.0f })
+            head.Ring(side * 0.36f + 0.05f * look, 1.38f - slip * (1.0f + 0.5f * side), 0.33f, 0.05f, Mix(kPin, kMoonlit, dim));
+        head.Tip(-0.1f + 0.05f * look, 1.3f, 0.1f + 0.05f * look, 1.3f, 0.05f * look, 1.04f, horn);
     }
 
     void Sky(const Pen& pen, float width, float top, const Air& air, float shift, const ImVec2& moonAt, float moonSize)

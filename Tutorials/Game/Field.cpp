@@ -371,7 +371,14 @@ namespace Tutorial
                 return;
             const bool hit = pip.Flash > 0.0f;
             pen.Disc(pip.X, std::min(pip.Y, 0.0f), 0.5f, WithAlpha(kInk, 0.35f), 0.07f);
-            Chip(Stretched(pen, pip).From(0.0f, 0.0f, 0.78f, 0.78f), hit ? Face::Hurt : won ? Face::Happy : Face::Calm, Step(pip), hit, ManifoldTheme::AddressText);
+            const Pen body = Stretched(pen, pip).From(0.0f, won ? 0.35f * std::fabs(std::sin(Phase(0.6f) * 2.0f * kPi)) : 0.0f, 0.78f, 0.78f);
+            const float step = Step(pip);
+            // A scarf in your colour. Its end flies when he runs after you.
+            const float wave = step == 0.0f ? 0.06f * Swing(0.3f) : 0.35f + 0.12f * std::sin(step);
+            const ImVec4 wool = hit ? ManifoldTheme::Text : Mix(ManifoldTheme::Accent, kInk, 0.12f);
+            body.Tip(-0.42f, 0.5f, -0.95f - 0.2f * wave, 0.02f + wave, -0.62f - 0.3f * wave, 0.0f + 0.7f * wave, Mix(wool, kInk, 0.3f));
+            Chip(body, hit ? Face::Hurt : won ? Face::Happy : Face::Calm, step, hit, ManifoldTheme::AddressText);
+            body.Box(-0.57f, 0.27f, 0.57f, 0.47f, wool, 0.1f);
             if (won)
                 return;
             // Without the number: in a small window it would lie over yours.
@@ -456,43 +463,135 @@ namespace Tutorial
             }
         }
 
-        // On her post, with the code in front of her. She sleeps when she does not get on with it.
+        // A warm light without an edge.
+        void Lamplight(const Pen& pen, float x, float y, float wide, float tall, const ImVec4& color)
+        {
+            constexpr int kRim = 28;
+            ImDrawList& list = *pen.List;
+            const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+            list.PrimReserve(kRim * 3, kRim + 1);
+            const ImU32 none = ImGui::GetColorU32(WithAlpha(color, 0.0f));
+            const unsigned first = list._VtxCurrentIdx;
+            list.PrimWriteVtx(pen.At(x, y), white, ImGui::GetColorU32(color));
+            for (int i = 0; i < kRim; ++i)
+            {
+                const float angle = 2.0f * kPi * static_cast<float>(i) / kRim;
+                list.PrimWriteVtx(pen.At(x + wide * std::cos(angle), y + tall * std::sin(angle)), white, none);
+                for (const int corner : { 0, 1 + i, 1 + (i + 1) % kRim })
+                    list.PrimWriteIdx(static_cast<ImDrawIdx>(first + static_cast<unsigned>(corner)));
+            }
+        }
+
+        // In her tree, with the code on an endless scroll in front of her. She sleeps when she does not get on with it.
         void Reading(const Pen& pen, const Reader& owl, int size)
         {
             constexpr float kX = 26.5f;
-            constexpr float kPost = 6.2f;
+            constexpr float kPerch = 6.8f;
             static int last = 0;
             static double moved = 0.0;
-            if (owl.At != last || ImGui::GetTime() < moved)
+            // ∑ Zero is a new start and not a byte she has read: who was asleep sleeps on.
+            if ((owl.At != last && owl.At != 0) || ImGui::GetTime() < moved)
             {
                 last = owl.At;
                 moved = ImGui::GetTime();
             }
-            const bool asleep = ImGui::GetTime() - moved > 0.4;
+            const double rest = ImGui::GetTime() - moved - 0.4;
+            const bool asleep = rest > 0.0;
+            // Her eyes close at once, then the scroll slips off its hook and the lamp burns down.
+            const float slack = static_cast<float>(std::clamp(rest, 0.0, 1.0));
+            const float fallen = slack * slack * (3.0f - 2.0f * slack);
+            const float lamp = 1.0f - 0.85f * fallen;
             const float at = std::clamp(static_cast<float>(owl.At) / static_cast<float>(std::max(size, 1)), 0.0f, 1.0f);
-            const ImVec4 wood(0.30f, 0.21f, 0.16f, 1.0f);
-            pen.Box(kX - 0.16f, 0.0f, kX + 0.16f, kPost, wood, 0.05f);
-            pen.Box(kX - 1.5f, kPost - 0.12f, kX + 1.5f, kPost + 0.14f, Mix(wood, ManifoldTheme::Text, 0.12f), 0.12f);
-            Owl(pen.From(kX, kPost + 0.18f, 1.25f, 1.25f), at * 2.0f - 1.0f, asleep);
-            // The code: a strip with a light where she reads.
-            constexpr int kCells = 18;
-            constexpr float kHalf = 3.6f;
-            const float cell = 2.0f * kHalf / kCells;
-            const float y = kPost - 1.75f;
-            pen.Box(kX - kHalf - 0.25f, y - 0.3f, kX + kHalf + 0.25f, y + 0.9f, WithAlpha(kInk, 0.85f), 0.2f);
-            for (int i = 0; i < kCells; ++i)
-            {
-                const float left = kX - kHalf + cell * static_cast<float>(i);
-                const bool here = !asleep && static_cast<int>(at * (kCells - 0.01f)) == i;
-                const float tall = 0.25f + 0.35f * Scatter(i * 3 + 7);
-                pen.Box(left + 0.06f, y, left + cell - 0.06f, y + tall, here ? kLight : WithAlpha(ManifoldTheme::AddressText, 0.45f), 0.04f);
-            }
+
+            // Over the sheet to the right, and along the band below it back to the start.
+            constexpr float kTurn = 0.68f;
+            constexpr float kHalf = 3.3f;
+            constexpr float kTall = 0.92f;
+            constexpr float kMiddle = 5.6f;
+            const float over = std::min(at / kTurn, 1.0f);
+            const float back = std::max((at - kTurn) / (1.0f - kTurn), 0.0f);
+            const float look = at < kTurn ? over * 2.0f - 1.0f : 1.0f - 2.0f * back;
+
+            constexpr ImVec4 kGlow(1.0f, 0.66f, 0.30f, 1.0f);
+            Lamplight(pen, kX - 1.4f, 8.2f, 10.0f, 8.4f, WithAlpha(kGlow, 0.34f * lamp));
+            Lamplight(pen, kX, 8.2f, 6.0f, 5.0f, WithAlpha(ImVec4(0.50f, 0.68f, 0.74f, 1.0f), 0.24f * fallen));
+            Lamplight(pen, kX, 0.1f, 7.0f, 0.9f, WithAlpha(kGlow, 0.12f * lamp));
+
+            // The scroll hangs down from one end when it has slipped.
+            const float angle = kPi * 0.5f * fallen;
+            const float length = 2.0f * kHalf - 3.1f * fallen;
+            const float half = kTall - 0.27f * fallen;
+            const auto place = [&](float along, float across) {
+                const float curl = fallen * along * 0.07f * std::sin(along * 1.1f - Phase(0.15f) * 2.0f * kPi);
+                return pen.At(kX - kHalf + 1.7f * fallen + along * std::cos(angle) + (across + curl) * std::sin(angle), kMiddle + 0.9f * fallen - along * std::sin(angle) + across * std::cos(angle));
+            };
+            const auto sheet = [&](float from, float to, float low, float high, const ImVec4& color) { pen.List->AddQuadFilled(place(from, high), place(to, high), place(to, low), place(from, low), ImGui::GetColorU32(color)); };
+            const ImVec4 paper = Mix(ImVec4(0.26f, 0.31f, 0.34f, 1.0f), ImVec4(0.78f, 0.62f, 0.40f, 1.0f), lamp);
+            const ImVec4 wood = Mix(ImVec4(0.42f, 0.27f, 0.17f, 1.0f), kInk, 0.5f * fallen);
+            // The band below the sheet makes it endless.
+            constexpr float kDeep = 2.6f;
+            constexpr float kLow = kMiddle - kTall;
             if (!asleep)
-                return;
-            for (int i = 0; i < 3; ++i)
+                pen.List->AddBezierQuadratic(pen.At(kX + kHalf, kLow), pen.At(kX, kDeep), pen.At(kX - kHalf, kLow), ImGui::GetColorU32(Mix(paper, kInk, 0.4f)), 0.34f * pen.Unit.x);
+            constexpr int kParts = 6;
+            for (int i = 0; i < kParts; ++i)
+                sheet(length * static_cast<float>(i) / kParts, length * static_cast<float>(i + 1) / kParts + 0.03f, -half, half, paper);
+            if (!asleep && at < kTurn)
             {
-                const float age = Phase(0.35f, static_cast<float>(i) / 3.0f);
-                pen.Text(kX + 1.3f + 0.9f * age, kPost + 2.6f + 1.6f * age, TextHeight(pen) * (0.7f + 0.5f * age), WithAlpha(ManifoldTheme::Text, 0.9f * (1.0f - age)), "z");
+                const float x = kX - kHalf + 2.0f * kHalf * over;
+                const ImU32 bright = ImGui::GetColorU32(ImVec4(1.0f, 0.95f, 0.78f, 0.95f));
+                const ImU32 none = ImGui::GetColorU32(ImVec4(1.0f, 0.95f, 0.78f, 0.0f));
+                pen.List->AddRectFilledMultiColor(pen.At(std::max(x - 2.6f, kX - kHalf), kMiddle + kTall), pen.At(x, kLow), none, bright, bright, none);
+                pen.List->AddRectFilledMultiColor(pen.At(x, kMiddle + kTall), pen.At(std::min(x + 0.5f, kX + kHalf), kLow), bright, none, none, bright);
+            }
+            // Lines of code, each with its indent.
+            const ImVec4 inks[] = { ManifoldTheme::CodeKeyword, ManifoldTheme::AddressText, ManifoldTheme::Accent, kInk };
+            constexpr float kIndents[] = { 0.5f, 0.95f, 1.4f, 0.95f };
+            for (int row = 0; row < 4; ++row)
+            {
+                const float y = half * (0.66f - 0.44f * static_cast<float>(row));
+                float from = kIndents[row];
+                for (int i = 0; i < 5; ++i)
+                {
+                    const float to = from + 0.3f + 0.85f * Scatter(row * 9 + i + 40);
+                    if (to > length - 0.4f)
+                        break;
+                    sheet(from, to, y - 0.07f, y + 0.07f, Mix(Mix(inks[(row * 2 + i) % 4], kInk, 0.62f), paper, 0.12f + 0.3f * fallen));
+                    from = to + 0.2f;
+                }
+            }
+            for (const float along : { 0.0f, length })
+            {
+                const float fat = along > 0.0f ? 0.2f + 0.08f * fallen : 0.2f - 0.1f * fallen;
+                sheet(along - 0.07f, along + 0.07f, -half - 0.26f, half + 0.26f, wood);
+                sheet(along - fat, along + fat, -half - 0.04f, half + 0.04f, Mix(paper, kInk, 0.18f));
+            }
+            if (!asleep && at >= kTurn)
+            {
+                const float x = kX + kHalf * look;
+                const float y = kLow - 2.0f * (1.0f - back) * back * (kLow - kDeep);
+                Lamplight(pen, x, y, 1.2f, 0.9f, WithAlpha(kLight, 0.9f));
+                pen.Disc(x, y, 0.17f, ManifoldTheme::Text);
+            }
+
+            Owl(pen.From(kX, kPerch, 1.45f, 1.45f), look, asleep);
+
+            // Her lamp.
+            constexpr float kLampX = 23.6f;
+            const float sway = 0.12f * (Swing(0.12f) - 0.5f);
+            const Pen hung = pen.From(kLampX + sway, 10.3f);
+            const ImVec4 iron = Mix(ManifoldTheme::Muted, kInk, 0.5f);
+            pen.Line(kLampX, 12.55f, kLampX + sway, 11.2f, 0.06f, iron);
+            Lamplight(hung, 0.0f, 0.0f, 2.8f, 2.8f, WithAlpha(kGlow, 0.75f * lamp));
+            hung.Box(-0.42f, -0.5f, 0.42f, 0.5f, Mix(ImVec4(0.30f, 0.17f, 0.10f, 1.0f), kLight, lamp), 0.25f);
+            hung.Disc(0.0f, -0.05f, 0.17f, Mix(ImVec4(0.85f, 0.40f, 0.18f, 1.0f), ManifoldTheme::Text, lamp), 0.1f + 0.2f * lamp);
+            hung.Box(-0.5f, 0.42f, 0.5f, 0.62f, iron, 0.08f);
+            hung.Box(-0.2f, 0.58f, 0.2f, 0.84f, iron, 0.08f);
+            hung.Box(-0.46f, -0.64f, 0.46f, -0.46f, iron, 0.08f);
+            for (int i = 0; i < 3 && asleep; ++i)
+            {
+                const float age = Phase(0.3f, static_cast<float>(i) / 3.0f);
+                pen.Text(kX + 1.5f + 1.5f * age + 0.2f * std::sin(age * 9.0f), kPerch + 2.9f + 2.4f * age, TextHeight(pen) * (0.9f + 1.1f * age), WithAlpha(ManifoldTheme::Text, (1.0f - age * age) * slack), "z");
             }
         }
 

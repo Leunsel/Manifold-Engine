@@ -827,17 +827,198 @@ namespace Tutorial
         }
 
         // Level 6, the owl's forest.
-        void Forest(const Pen& pen, const View& view)
+        // A trunk or a bough: a bent line that gets thinner, and wide where it stands on the ground.
+        void Limb(const Pen& pen, const ImVec2& from, const ImVec2& bend, const ImVec2& to, float thick, float thin, const ImVec4& color)
         {
-            constexpr Air kAir{ ImVec4(0.020f, 0.045f, 0.060f, 1.0f), ImVec4(0.060f, 0.155f, 0.215f, 1.0f) };
-            Sky(pen, view.Width, view.Top, kAir, view.Shift);
-            Hills(pen, view.Width, view.Top, kAir, view.Shift);
-            Ground(pen, view.Width, view.Depth);
-            Fireflies(pen, view.Width, view.Top);
+            constexpr int kParts = 8;
+            constexpr int kLanes = 4;  // both edges, each with a soft one next to it
+            ImDrawList& list = *pen.List;
+            const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+            const ImU32 solid = ImGui::GetColorU32(color);
+            const ImU32 none = ImGui::GetColorU32(WithAlpha(color, 0.0f));
+            list.PrimReserve(kParts * (kLanes - 1) * 6, (kParts + 1) * kLanes);
+            const unsigned first = list._VtxCurrentIdx;
+            for (int i = 0; i <= kParts; ++i)
+            {
+                const float part = static_cast<float>(i) / kParts;
+                const float t = from.y > 0.0f ? part : part * part;
+                const float u = 1.0f - t;
+                const float y = u * u * from.y + 2.0f * u * t * bend.y + t * t * to.y;
+                const ImVec2 at = pen.At(u * u * from.x + 2.0f * u * t * bend.x + t * t * to.x, y);
+                const ImVec2 way(u * (bend.x - from.x) + t * (to.x - bend.x), u * (bend.y - from.y) + t * (to.y - bend.y));
+                const float far = std::max(std::sqrt(way.x * way.x + way.y * way.y), 0.01f);
+                const float foot = std::max(1.0f - y / 2.6f, 0.0f);
+                const float half = (thick * (1.0f + foot * foot) + (thin - thick) * t) / 2.0f * pen.Unit.x;
+                const float inner = std::max(half - 0.5f, 0.0f);
+                for (const float away : { -half - 0.5f, -inner, inner, half + 0.5f })
+                    list.PrimWriteVtx(ImVec2(at.x - way.y / far * away, at.y - way.x / far * away), white, std::fabs(away) > half ? none : solid);
+                for (int lane = 0; lane < kLanes - 1 && i > 0; ++lane)
+                {
+                    const int corner = i * kLanes + lane;
+                    for (const int index : { corner - kLanes, corner, corner + 1, corner - kLanes, corner + 1, corner + 1 - kLanes })
+                        list.PrimWriteIdx(static_cast<ImDrawIdx>(first + static_cast<unsigned>(index)));
+                }
+            }
         }
 
-        void ForestFront(const Pen&, const View&)
+        // Light or mist without an edge.
+        void Haze(const Pen& pen, float x, float y, float wide, float tall, const ImVec4& color)
         {
+            constexpr int kRim = 20;
+            ImDrawList& list = *pen.List;
+            const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+            const ImU32 none = ImGui::GetColorU32(WithAlpha(color, 0.0f));
+            list.PrimReserve(kRim * 3, kRim + 1);
+            const unsigned first = list._VtxCurrentIdx;
+            list.PrimWriteVtx(pen.At(x, y), white, ImGui::GetColorU32(color));
+            for (int i = 0; i < kRim; ++i)
+            {
+                const float angle = 2.0f * 3.14159265f * static_cast<float>(i) / kRim;
+                list.PrimWriteVtx(pen.At(x + wide * std::cos(angle), y + tall * std::sin(angle)), white, none);
+                for (const int corner : { 0, 1 + i, 1 + (i + 1) % kRim })
+                    list.PrimWriteIdx(static_cast<ImDrawIdx>(first + static_cast<unsigned>(corner)));
+            }
+        }
+
+        // Somebody lives in there. They watch from the dark and put a light on when it gets safer.
+        void Hollow(const Pen& pen, float x, float y, int index, bool lit, const ImVec4& bark)
+        {
+            constexpr ImVec4 kLamp(1.0f, 0.80f, 0.42f, 1.0f);
+            if (lit)
+                Haze(pen, x, y, 2.2f, 2.4f, WithAlpha(kLamp, 0.45f));
+            pen.Disc(x, y, 0.50f, Mix(bark, ManifoldTheme::Text, 0.10f), 0.64f);
+            pen.Disc(x, y - 0.02f, 0.38f, lit ? kLamp : ImVec4(0.012f, 0.020f, 0.028f, 1.0f), 0.52f);
+            const float offset = Scatter(index + 900);
+            if (lit)
+                pen.Disc(x, y - 0.32f, 0.24f, Mix(bark, kLamp, 0.15f), 0.30f + 0.04f * Swing(0.5f, offset));
+            if (Phase(0.11f, offset) < 0.06f)
+                return;
+            const float glance = 0.05f * (Swing(0.07f, offset) - 0.5f);
+            for (const float side : { -0.1f, 0.1f })
+                pen.Disc(x + side + glance, y - (lit ? 0.16f : 0.02f), 0.055f, lit ? kLamp : Mix(kLamp, bark, 0.25f));
+        }
+
+        void Forest(const Pen& pen, const View& view)
+        {
+            constexpr Air kAir{ ImVec4(0.022f, 0.050f, 0.070f, 1.0f), ImVec4(0.085f, 0.195f, 0.225f, 1.0f) };
+            constexpr ImVec4 kNear(0.016f, 0.030f, 0.040f, 1.0f);
+            const float top = view.Top;
+            constexpr ImVec4 kPale(0.90f, 0.91f, 0.82f, 1.0f);
+            constexpr ImVec2 kMoon(13.9f, 13.6f);
+            constexpr float kMoonSize = 2.9f;
+            const ImU32 high = ImGui::GetColorU32(kAir.High);
+            const ImU32 low = ImGui::GetColorU32(kAir.Low);
+            pen.List->AddRectFilledMultiColor(pen.At(0.0f, top), pen.At(view.Width, 0.0f), high, high, low, low);
+            for (int i = 0; i < 40; ++i)
+            {
+                const float x = view.Width * Scatter(i);
+                const float y = top * (0.35f + 0.6f * Scatter(i + 100));
+                const float size = 0.025f + 0.03f * Scatter(i + 200);
+                pen.Box(x - size, y - size, x + size, y + size, WithAlpha(ManifoldTheme::Text, 0.1f + 0.5f * Scatter(i + 300) * Swing(0.13f + 0.1f * Scatter(i), Scatter(i + 400))));
+            }
+            const float moon = kMoon.x + 0.1f * view.Shift;
+            Haze(pen, moon, kMoon.y, 9.0f, 9.0f, WithAlpha(Mix(kPale, kAir.Low, 0.4f), 0.45f));
+            pen.Disc(moon, kMoon.y, kMoonSize, kPale);
+            for (const ImVec2& spot : { ImVec2(-1.1f, 0.9f), ImVec2(1.0f, 1.3f), ImVec2(0.5f, -1.2f), ImVec2(-1.5f, -0.8f) })
+                pen.Disc(moon + spot.x, kMoon.y + spot.y, 0.35f + 0.12f * std::fabs(spot.x + spot.y), Mix(kPale, kAir.Low, 0.16f));
+
+            // The far trunks stand in the mist up to their knees.
+            const ImU32 above = ImGui::GetColorU32(Mix(kAir.High, kNear, 0.3f));
+            for (int i = 0; i < 15; ++i)
+            {
+                const float x = view.Width * (static_cast<float>(i) + 0.8f * Scatter(i + 910)) / 15.0f + 0.3f * view.Shift;
+                const float half = 0.16f + 0.2f * Scatter(i + 920);
+                if (std::fabs(x - moon) < kMoonSize + half)
+                    continue;
+                pen.List->AddRectFilledMultiColor(pen.At(x - half, top), pen.At(x + half, 0.0f), above, above, low, low);
+            }
+
+            struct Tree
+            {
+                float X;
+                float Thick;
+                float Lean;
+                float Near;    // 0 to 1
+                float Hollow;  // how high it is, 0 for none: there are five
+            };
+            constexpr Tree kTrees[] = { { 11.4f, 0.8f, -1.2f, 0.1f, 0.0f }, { 33.6f, 1.1f, 0.9f, 0.2f, 8.6f }, { 5.4f, 1.2f, 0.8f, 0.3f, 7.4f }, { 18.6f, 1.5f, -0.8f, 0.5f, 6.6f }, { 0.8f, 2.1f, 0.6f, 1.0f, 10.4f }, { 39.1f, 1.9f, -0.5f, 1.0f, 7.0f } };
+            const int lights = view.Game.Won ? 5 : static_cast<int>((view.Game.Done & 1) + (view.Game.Done >> 1 & 1)) * 2;
+            int home = 0;
+            for (const Tree& tree : kTrees)
+            {
+                const ImVec4 bark = Mix(Mix(kAir.Low, kAir.High, 0.55f), kNear, tree.Near);
+                const float x = tree.X + (0.7f - 0.4f * tree.Near) * view.Shift;
+                const float side = tree.Lean < 0.0f ? -1.0f : 1.0f;
+                Limb(pen, ImVec2(x, -0.1f), ImVec2(x - tree.Lean * 0.4f, top * 0.5f), ImVec2(x + tree.Lean, top + 0.5f), tree.Thick, tree.Thick * 0.6f, bark);
+                Limb(pen, ImVec2(x + tree.Lean * 0.14f, top * 0.58f), ImVec2(x - side * 1.6f, top * 0.62f), ImVec2(x - side * 3.4f, top * 0.80f), tree.Thick * 0.36f, 0.08f, bark);
+                Limb(pen, ImVec2(x - side * 1.5f, top * 0.645f), ImVec2(x - side * 2.6f, top * 0.63f), ImVec2(x - side * 3.3f, top * 0.68f), tree.Thick * 0.18f, 0.05f, bark);
+                Limb(pen, ImVec2(x + tree.Lean * 0.33f, top * 0.70f), ImVec2(x + side * 1.6f, top * 0.74f), ImVec2(x + side * 2.9f, top * 0.92f), tree.Thick * 0.32f, 0.08f, bark);
+                if (tree.Hollow > 0.0f)
+                {
+                    Hollow(pen, x - tree.Lean * 0.1f, tree.Hollow, home, home < lights, bark);
+                    ++home;
+                }
+            }
+            // The roof of leaves.
+            for (int i = 0; i < 10; ++i)
+                pen.Disc(view.Width * (static_cast<float>(i) + 0.5f * Scatter(i + 930)) / 9.0f + 0.15f * Swing(0.06f, Scatter(i)), top + 0.5f, 2.9f + 1.2f * Scatter(i + 940), kNear, 1.5f + 1.1f * Scatter(i + 950));
+
+            // When it is over, the forest hangs out its lanterns.
+            constexpr ImVec2 kHooks[] = { { 0.8f, 12.6f }, { 6.0f, 11.4f }, { 18.6f, 11.2f }, { 23.5f, 12.6f }, { 27.5f, 12.9f }, { 34.0f, 11.3f }, { 39.6f, 12.4f } };
+            const ImVec4 glass[] = { ImVec4(1.0f, 0.74f, 0.36f, 1.0f), ManifoldTheme::Accent, ImVec4(1.0f, 0.60f, 0.45f, 1.0f), ManifoldTheme::AddressText };
+            for (int i = 0; i < 6 && view.Game.Won; ++i)
+            {
+                const ImVec2& from = kHooks[i];
+                const ImVec2& to = kHooks[i + 1];
+                const ImVec2 deep((from.x + to.x) / 2.0f, std::min(from.y, to.y) - 0.28f * (to.x - from.x));
+                pen.Bow(from.x, from.y, deep.x, deep.y, to.x, to.y, 0.06f, kNear);
+                const int count = static_cast<int>((to.x - from.x) / 1.9f);
+                for (int k = 1; k < count; ++k)
+                {
+                    const float t = static_cast<float>(k) / static_cast<float>(count);
+                    const float u = 1.0f - t;
+                    const float x = u * u * from.x + 2.0f * u * t * deep.x + t * t * to.x;
+                    const float y = u * u * from.y + 2.0f * u * t * deep.y + t * t * to.y - 0.34f;
+                    const ImVec4& color = glass[(i + k) % 4];
+                    Haze(pen, x, y, 1.5f, 1.5f, WithAlpha(color, 0.30f + 0.12f * Swing(0.2f, x * 0.1f)));
+                    pen.Disc(x, y, 0.25f, color, 0.3f);
+                    pen.Box(x - 0.07f, y - 0.14f, x + 0.07f, y + 0.1f, Mix(color, ManifoldTheme::Text, 0.7f));
+                }
+            }
+
+            // The owl's tree. Who sits in it and what hangs there is drawn with her.
+            const ImVec4 wood = Mix(ImVec4(0.20f, 0.155f, 0.135f, 1.0f), kAir.High, 0.25f);
+            Limb(pen, ImVec2(26.5f, -0.1f), ImVec2(25.9f, 5.0f), ImVec2(27.0f, 10.1f), 0.95f, 0.62f, wood);
+            Limb(pen, ImVec2(26.97f, 9.9f), ImVec2(27.9f, 14.4f), ImVec2(23.5f, 12.6f), 0.62f, 0.14f, wood);
+            Limb(pen, ImVec2(26.5f, 6.7f), ImVec2(24.6f, 6.4f), ImVec2(22.4f, 7.1f), 0.42f, 0.16f, wood);
+            Limb(pen, ImVec2(26.5f, 6.7f), ImVec2(28.4f, 6.4f), ImVec2(30.6f, 7.1f), 0.42f, 0.16f, wood);
+
+            // Mist that drifts between the trunks, with the light of the feast in it.
+            const ImVec4 mist = WithAlpha(view.Game.Won ? ImVec4(0.55f, 0.42f, 0.30f, 1.0f) : Mix(kAir.Low, ManifoldTheme::Text, 0.25f), 0.30f);
+            for (int i = 0; i < 6; ++i)
+            {
+                const float half = 4.5f + 3.0f * Scatter(i + 960);
+                const float x = (view.Width + 2.0f * half) * Phase(0.005f + 0.003f * Scatter(i + 970), Scatter(i + 980)) - half;
+                Haze(pen, x, 1.0f + 3.4f * Scatter(i + 990), half * 1.4f, 0.9f + 0.6f * Scatter(i + 995), mist);
+            }
+            Ground(pen, view.Width, view.Depth, ImVec4(0.16f, 0.62f, 0.52f, 1.0f));
+            Fireflies(pen, view.Width, top);
+        }
+
+        void ForestFront(const Pen& pen, const View& view)
+        {
+            // Ferns at the edge of the picture.
+            constexpr ImVec4 kLeaf(0.014f, 0.035f, 0.038f, 1.0f);
+            for (const float stand : { 1.1f, 16.8f, 39.3f })
+            {
+                const float x = stand - 0.5f * view.Shift;
+                for (int leaf = -2; leaf <= 2; ++leaf)
+                {
+                    const float lean = static_cast<float>(leaf) + 0.1f * Swing(0.15f, x * 0.07f);
+                    const float tall = 0.06f - 0.13f * lean * lean;
+                    Limb(pen, ImVec2(x + 0.06f * lean, -view.Depth), ImVec2(x + 0.25f * lean, tall), ImVec2(x + 0.7f * lean, tall), 0.12f, 0.02f, kLeaf);
+                }
+            }
         }
 
         struct Place
