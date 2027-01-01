@@ -97,7 +97,7 @@ namespace Manifold::Tests
                 io.DeltaTime = 1.0f / 60.0f;
                 io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
                 io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-                io.Fonts->AddFontDefault();
+                io.FontDefault = io.Fonts->AddFontDefault();   // Fonts::Mono falls back to it
                 if (!ownWindows)
                     return;
                 io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
