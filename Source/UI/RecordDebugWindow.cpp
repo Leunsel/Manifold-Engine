@@ -510,9 +510,9 @@ namespace Manifold::UI
             ImGui::MenuItem("Show Hidden Children", nullptr, &m_showHidden);
             ItemTooltip("Also list children the address list hides (hide children while off, always hide).");
             ImGui::Separator();
-            if (ImGui::MenuItem(ICON_FA_CARET_DOWN "  Expand All"))
+            if (ImGui::MenuItem(ICON_FA_EXPAND_ALT "  Expand All"))
                 m_collapsed.clear();
-            if (ImGui::MenuItem(ICON_FA_CARET_RIGHT "  Collapse All"))
+            if (ImGui::MenuItem(ICON_FA_COMPRESS_ALT "  Collapse All"))
                 engine.Table().ForEach([this](Table::MemoryRecord& record) { if (!record.Children.empty()) m_collapsed.insert(record.Id); });
             ImGui::EndMenu();
         }

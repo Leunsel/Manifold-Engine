@@ -279,7 +279,9 @@ namespace Manifold::UI
             bool pressed = false;
             {
                 const GhostButtons ghost(ManifoldTheme::Muted);
+                ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, 0.0f);
                 pressed = ImGui::Button(ICON_FA_UNDO "##reset", ImVec2(frame, frame));
+                ImGui::PopStyleVar();
             }
             ItemTooltip("Back to the default");
             return pressed;
@@ -669,11 +671,13 @@ namespace Manifold::UI
                 ImGui::SetCursorScreenPos(ImVec2(field.x + inner - frame, field.y));
                 {
                     const GhostButtons ghost(ManifoldTheme::Muted);
+                    ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, 0.0f);
                     if (ImGui::Button(ICON_FA_TIMES "##clearsearch", ImVec2(frame, frame)))
                     {
                         m_search.clear();
                         m_scrollTop = true;
                     }
+                    ImGui::PopStyleVar();
                 }
                 ItemTooltip("Clear the search");
                 ImGui::SetCursorScreenPos(after);

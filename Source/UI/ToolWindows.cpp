@@ -559,7 +559,7 @@ namespace Manifold::UI
                     ImGui::TableSetupColumn("Name");
                     ImGui::TableSetupColumn("Address");
                     ImGui::TableSetupColumn("Owner");
-                    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, Px(30.0f));
+                    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, Px(34.0f));
                     ImGui::TableHeadersRow();
                     for (const Target::UserSymbol& symbol : engine.Symbols().Registered())
                     {

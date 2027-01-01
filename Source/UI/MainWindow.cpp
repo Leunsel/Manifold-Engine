@@ -2126,6 +2126,7 @@ namespace Manifold::UI
             ImGui::PushStyleColor(ImGuiCol_Button, ManifoldTheme::WithAlpha(ManifoldTheme::Text, 0.06f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ManifoldTheme::WithAlpha(ManifoldTheme::Text, 0.11f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ManifoldTheme::WithAlpha(ManifoldTheme::Text, 0.16f));
+            ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, iconsOnly ? 0.0f : ImGui::GetStyle().FramePadding.x);
             const ImVec2 iconSize(iconWidth, 0.0f);
             ImGui::SameLine(0.0f, Px(16.0f));
             if (ImGui::Button(iconsOnly ? ICON_FA_PLUS "##addaddress" : ICON_FA_PLUS "  Address", iconsOnly ? iconSize : ImVec2(0.0f, 0.0f)))
@@ -2139,6 +2140,7 @@ namespace Manifold::UI
             if (ImGui::Button(iconsOnly ? ICON_FA_CODE "##addscript" : ICON_FA_CODE "  Script", iconsOnly ? iconSize : ImVec2(0.0f, 0.0f)))
                 AddScriptRecord();
             ItemTooltip(WithKeys("Add Auto Assembler Script", Command::AddScript).c_str());
+            ImGui::PopStyleVar();
             ImGui::PopStyleColor(3);
         }
         const float filterX = right - filterWidth - iconWidth - gap;

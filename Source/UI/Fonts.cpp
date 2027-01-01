@@ -185,11 +185,23 @@ namespace Manifold::Fonts
         iconConfig.PixelSnapH = true;
         iconConfig.FontDataOwnedByAtlas = false;
 
+        // ∑ Font Awesome's icons are 0.375 to 1.25 em wide, so the text behind them began elsewhere in
+        //   every line of a menu. All get the width of the widest; the carets, which trees draw in
+        //   front of their rows, keep their own and come from the same file added a second time.
+        const auto addIcons = [&](float size, ImFontConfig config)
+            {
+                static const ImWchar carets[] = { 0xf0d7, 0xf0da, 0 };
+                ImFontConfig narrow = config;
+                config.GlyphMinAdvanceX = size * 1.25f;
+                config.GlyphExcludeRanges = carets;
+                return Add(atlas, icons, size, config, iconRanges) && Add(atlas, icons, size, narrow, carets);
+            };
+
         ImFontConfig textConfig{};
         textConfig.PixelSnapH = true;
         const Source text = FirstFont({ L"tahoma.ttf", L"segoeui.ttf" });
         ImFont* font = text.Found() ? Add(atlas, text, kSize, textConfig) : atlas->AddFontDefault(&textConfig);
-        if (!font || !Add(atlas, icons, kSize, iconConfig, iconRanges))
+        if (!font || !addIcons(kSize, iconConfig))
         {
             message = ErrorMessage(ErrorCode::FontAtlasFailed);
             *error = message.c_str();
@@ -208,7 +220,7 @@ namespace Manifold::Fonts
             boldConfig.PixelSnapH = true;
             g_bold = Add(atlas, bold, kSize, boldConfig);
             if (g_bold)
-                Add(atlas, icons, kSize, iconConfig, iconRanges);
+                addIcons(kSize, iconConfig);
         }
 
         if (const Source mono = FirstFont({ L"consola.ttf", L"CascadiaMono.ttf", L"cour.ttf", L"lucon.ttf" }); mono.Found())
@@ -226,7 +238,7 @@ namespace Manifold::Fonts
             ImFontConfig monoIcons = iconConfig;
             monoIcons.GlyphOffset.y = monoConfig.GlyphOffset.y;
             if (g_mono)
-                Add(atlas, icons, kMonoSize, monoIcons, iconRanges);
+                addIcons(kMonoSize, monoIcons);
         }
 
         ImGui::GetIO().FontDefault = font;
