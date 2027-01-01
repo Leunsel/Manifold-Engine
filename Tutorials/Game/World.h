@@ -9,6 +9,18 @@ namespace Tutorial
 {
     constexpr float kStep = 1.0f / 240.0f;
 
+    // The levels in their order.
+    enum Level
+    {
+        kShells = 1,
+        kDoorLevel,
+        kTwo,
+        kBoss,
+        kHive,
+        kOwl,
+        kLevels = kOwl
+    };
+
     constexpr int kFull = 100;
     constexpr int kMagazine = 5;
     constexpr int kShot = 15;
@@ -22,14 +34,14 @@ namespace Tutorial
     constexpr float kJump = 13.0f;
     constexpr float kGravity = 32.0f;
 
-    // You, the target and the opponents: everyone is one of these.
+    // You, your friend, the target and the opponents: everyone is one of these.
     struct Fighter
     {
         float X;
         float Y;
         float SpeedX;
         float SpeedY;
-        int Health;
+        int Health;  // the boss: mixed with the key
         int Shells;
         int Side;
         float Facing;
@@ -38,17 +50,21 @@ namespace Tutorial
         float Jump;
         float Gravity;
         float Flash;
+        unsigned Key;
+        Fighter* Next;  // in the hive: the next one of the ring
     };
 
     constexpr int kYou = 1;
     constexpr int kThem = 2;
+    constexpr int kFriend = 3;
 
     struct Shot
     {
         float X;
         float Y;
         float Speed;
-        int Side;  // 0: not in the air
+        int Side;    // 0: not in the air
+        int Target;  // theirs: 0 for you, 1 for your friend
     };
 
     struct Guard
@@ -57,15 +73,30 @@ namespace Tutorial
         float Speed;
     };
 
+    // The owl that compares the learner's code with what it was.
+    struct Reader
+    {
+        int At;
+        int Found;
+    };
+
     constexpr int kShots = 16;
     constexpr int kGuards = 2;
+    constexpr int kSwarm = 5;
+    constexpr int kRounds = 3;
+    constexpr int kPip = 2;  // the friend among the others of the last level
+    constexpr int kMostInHive = 140;
+    constexpr float kSwapTime = 1.0f;
+    constexpr float kBossHalf = 1.7f;
 
     struct World
     {
         Fighter* You;
-        Fighter* Others[2];
+        Fighter* Others[3];  // the hive: only its first one
         int Level;
         int Alarm;
+        float Swap;
+        Reader Owl;
         Guard Guards[kGuards];
         Shot Shots[kShots];
     };
@@ -102,7 +133,19 @@ namespace Tutorial
 
     constexpr float FieldWidth(int level)
     {
-        return level == 3 ? 40.0f : 24.0f;
+        return level == kDoorLevel || level == kOwl ? 40.0f : 24.0f;
+    }
+
+    constexpr int CountOf(int level)
+    {
+        constexpr int kCounts[] = { 0, 1, 0, 2, 1, kSwarm, 3 };
+        return kCounts[level];
+    }
+
+    // What the boss has left. Above all he can have: number and key do not belong together.
+    inline unsigned ShieldOf(const Fighter& boss)
+    {
+        return static_cast<unsigned>(boss.Health) ^ boss.Key;
     }
 
     // The world lives here and moves to other addresses when a level starts again.
@@ -138,7 +181,7 @@ namespace Tutorial
     {
         World* Field;
         Fighter* You;
-        Fighter* Others[2];
+        Fighter* Others[kSwarm];
         int Count;
     };
 
@@ -156,4 +199,17 @@ namespace Tutorial
     TASK_CODE void Fall(Fighter& fighter);
     TASK_CODE void Land(Fighter& fighter, float top);
     TASK_CODE void Patrol(Guard& guard, float left, float right);
+    TASK_CODE void Scramble(Fighter& boss, int shield, unsigned key);
+    TASK_CODE void Inspect(Reader& owl, const std::byte* code, const std::byte* original, int size);
+
+    // All of that code as the program was started with it.
+    struct Original
+    {
+        std::byte* Code;
+        int Size;
+        std::byte Bytes[8192];
+    };
+    const Original& Kept();
+    // Puts the code back.
+    void Restore();
 }

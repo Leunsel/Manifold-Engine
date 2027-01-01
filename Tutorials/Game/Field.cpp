@@ -7,6 +7,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 
@@ -86,7 +87,7 @@ namespace Tutorial
             if (!Visible(you.X, you.Y))
                 return;
             const bool hit = you.Flash > 0.0f;
-            const bool armed = scene.Level < 3;
+            const bool armed = scene.Level != kDoorLevel;
             const bool loading = armed && you.Shells <= 0;
             const Face face = hit ? Face::Hurt : scene.Won ? Face::Happy : scene.Angry || loading || you.SpeedY < -4.0f ? Face::Afraid : you.SpeedY > 4.0f ? Face::Happy : Face::Calm;
             pen.Disc(you.X, std::min(you.Y, 0.0f), 0.6f, WithAlpha(kInk, 0.35f), 0.08f);
@@ -152,6 +153,138 @@ namespace Tutorial
                 pen.Text(target.X + 1.35f, target.Y + 1.2f + 0.25f * Swing(1.5f), TextHeight(pen), ManifoldTheme::AddressText, ICON_FA_WRENCH);
         }
 
+        // Fat, with a crown. The signs around the shield change when the number in memory does, but do not tell it.
+        void King(const Pen& pen, const Fighter& boss, bool mends)
+        {
+            if (!Visible(boss.X, boss.Y))
+                return;
+            const unsigned shield = ShieldOf(boss);
+            const float share = Share(static_cast<int>(std::min(shield, static_cast<unsigned>(kFull))));
+            const float age = mends ? std::clamp(1.0f - boss.Wait / 0.3f, 0.0f, 1.0f) : 1.0f;
+            const float middle = boss.Y + 1.55f;
+            pen.Disc(boss.X, boss.Y, 1.5f, WithAlpha(kInk, 0.35f), 0.12f);
+            const Pen body = pen.From(boss.X, boss.Y, boss.Facing < 0.0f ? -1.75f : 1.75f, mends ? 1.6f + 0.15f * age : 1.75f);
+            Bug(body, mends ? Face::Hurt : Face::Happy, 0.0f, mends && age < 0.5f);
+            // The crown sits a little askew.
+            for (int i = 0; i < 3; ++i)
+            {
+                const float x = 0.2f + 0.17f * static_cast<float>(i);
+                body.Tip(x - 0.1f, 1.08f, x, 1.42f - 0.03f * static_cast<float>(i), x + 0.1f, 1.08f, kLight);
+                body.Disc(x, 1.42f - 0.03f * static_cast<float>(i), 0.045f, ManifoldTheme::Error);
+            }
+            body.Box(0.1f, 1.02f, 0.64f, 1.14f, kLight, 0.03f);
+            const ImVec4 glass = mends ? Mix(ManifoldTheme::Text, ManifoldTheme::CodeLabel, age) : ManifoldTheme::CodeLabel;
+            pen.Disc(boss.X, middle, 1.95f, WithAlpha(glass, 0.05f + 0.06f * share));
+            pen.Ring(boss.X, middle, 1.95f, 0.05f + 0.08f * share, WithAlpha(glass, 0.9f));
+            constexpr char kSigns[] = "#%&@$?!*+=~<>/^:";
+            for (int i = 0; i < 8; ++i)
+            {
+                const char sign[] = { kSigns[static_cast<unsigned>(boss.Health) >> (28 - 4 * i) & 0xF], '\0' };
+                const float angle = kPi * (1.06f - 1.12f * static_cast<float>(i) / 7.0f);
+                pen.Text(boss.X + 2.35f * std::cos(angle), middle + 2.35f * std::sin(angle) - 0.3f, TextHeight(pen), WithAlpha(glass, 0.85f), sign);
+            }
+            if (mends)
+                Sparks(pen, boss.X - 1.7f, boss.Y + 1.0f, age, ManifoldTheme::CodeLabel);
+            Bar(pen, boss.X, boss.Y + 4.5f, "Shield", static_cast<int>(std::min(shield, 999u)), ManifoldTheme::CodeLabel);
+        }
+
+        void Friend(const Pen& pen, const Fighter& pip, bool won)
+        {
+            if (!Visible(pip.X, pip.Y))
+                return;
+            const bool hit = pip.Flash > 0.0f;
+            pen.Disc(pip.X, std::min(pip.Y, 0.0f), 0.5f, WithAlpha(kInk, 0.35f), 0.07f);
+            Chip(Stretched(pen, pip).From(0.0f, 0.0f, 0.78f, 0.78f), hit ? Face::Hurt : won ? Face::Happy : Face::Calm, Step(pip), hit, ManifoldTheme::AddressText);
+            if (!won)
+                Bar(pen, pip.X, pip.Y + 1.7f, "Pip", pip.Health, ManifoldTheme::AddressText);
+        }
+
+        // One of the hive: how healthy it is, is its secret.
+        void Hider(const Pen& pen, const Fighter& bug, float swap)
+        {
+            if (!Visible(bug.X, bug.Y))
+                return;
+            constexpr float kLands = 0.2f;
+            const float age = std::clamp((kSwapTime - swap) / kLands, 0.0f, 1.0f);
+            const bool down = bug.Health <= 0;
+            const float side = bug.Facing < 0.0f ? -1.0f : 1.0f;
+            pen.Disc(bug.X, bug.Y, 0.8f, WithAlpha(kInk, 0.35f), 0.08f);
+            const float high = bug.Y + 0.7f * (1.0f - age);
+            const Pen body = down ? pen.From(bug.X, high + 1.25f, side, -1.0f) : pen.From(bug.X, high, side * (0.85f + 0.15f * age), 1.15f - 0.15f * age);
+            Bug(body, down ? Face::Down : Face::Calm, Step(bug), bug.Flash > 0.0f);
+            for (int i = 0; i < 4 && age < 1.0f; ++i)
+            {
+                const float away = (static_cast<float>(i) - 1.5f) * (0.35f + 0.3f * age);
+                pen.Disc(bug.X + away, bug.Y + 0.1f + 0.2f * age, 0.16f * (1.0f - age) + 0.05f, WithAlpha(ManifoldTheme::Text, 0.4f * (1.0f - age)));
+            }
+            Gauge(pen, bug.X - 0.9f, bug.X + 0.9f, bug.Y + 2.0f, std::clamp(static_cast<float>(bug.Health) / kMostInHive, 0.0f, 1.0f), ManifoldTheme::Warning);
+            pen.Text(bug.X, bug.Y + 2.3f, TextHeight(pen), ManifoldTheme::Label, down ? "down" : "?");
+        }
+
+        // One comb for every round, broken when it is lost.
+        void Combs(const Pen& pen, float middle, float top, unsigned lost)
+        {
+            constexpr ImVec4 kHoney(0.95f, 0.68f, 0.20f, 1.0f);
+            const float y = top - 1.3f;
+            for (int i = 0; i < kRounds; ++i)
+            {
+                const float x = middle + 1.5f * (static_cast<float>(i) - (kRounds - 1) / 2.0f);
+                const bool whole = static_cast<unsigned>(i) >= lost;
+                const ImVec2 at = pen.At(x, y);
+                const float radius = 0.85f * pen.Unit.x;
+                pen.List->AddNgonFilled(at, radius, ImGui::GetColorU32(WithAlpha(kInk, 0.72f)), 6);
+                pen.List->AddNgonFilled(at, radius * 0.84f, ImGui::GetColorU32(whole ? kHoney : WithAlpha(kHoney, 0.16f)), 6);
+                if (whole)
+                    pen.Disc(x - 0.2f, y + 0.25f, 0.16f, WithAlpha(ManifoldTheme::Text, 0.55f), 0.09f);
+                else
+                {
+                    pen.Line(x - 0.1f, y + 0.55f, x + 0.12f, y + 0.1f, 0.07f, kHoney);
+                    pen.Line(x + 0.12f, y + 0.1f, x - 0.14f, y - 0.1f, 0.07f, kHoney);
+                    pen.Line(x - 0.14f, y - 0.1f, x + 0.08f, y - 0.55f, 0.07f, kHoney);
+                }
+            }
+        }
+
+        // On her post, with the code in front of her. She sleeps when she does not get on with it.
+        void Reading(const Pen& pen, const Reader& owl, int size)
+        {
+            constexpr float kX = 26.5f;
+            constexpr float kPost = 6.2f;
+            static int last = 0;
+            static double moved = 0.0;
+            if (owl.At != last || ImGui::GetTime() < moved)
+            {
+                last = owl.At;
+                moved = ImGui::GetTime();
+            }
+            const bool asleep = ImGui::GetTime() - moved > 0.4;
+            const float at = std::clamp(static_cast<float>(owl.At) / static_cast<float>(std::max(size, 1)), 0.0f, 1.0f);
+            const ImVec4 wood(0.30f, 0.21f, 0.16f, 1.0f);
+            pen.Box(kX - 0.16f, 0.0f, kX + 0.16f, kPost, wood, 0.05f);
+            pen.Box(kX - 1.5f, kPost - 0.12f, kX + 1.5f, kPost + 0.14f, Mix(wood, ManifoldTheme::Text, 0.12f), 0.12f);
+            Owl(pen.From(kX, kPost + 0.18f, 1.25f, 1.25f), at * 2.0f - 1.0f, asleep);
+            // The code: a strip with a light where she reads.
+            constexpr int kCells = 18;
+            constexpr float kHalf = 3.6f;
+            const float cell = 2.0f * kHalf / kCells;
+            const float y = kPost - 1.75f;
+            pen.Box(kX - kHalf - 0.25f, y - 0.3f, kX + kHalf + 0.25f, y + 0.9f, WithAlpha(kInk, 0.85f), 0.2f);
+            for (int i = 0; i < kCells; ++i)
+            {
+                const float left = kX - kHalf + cell * static_cast<float>(i);
+                const bool here = !asleep && static_cast<int>(at * (kCells - 0.01f)) == i;
+                const float tall = 0.25f + 0.35f * Scatter(i * 3 + 7);
+                pen.Box(left + 0.06f, y, left + cell - 0.06f, y + tall, here ? kLight : WithAlpha(ManifoldTheme::AddressText, 0.45f), 0.04f);
+            }
+            if (!asleep)
+                return;
+            for (int i = 0; i < 3; ++i)
+            {
+                const float age = Phase(0.35f, static_cast<float>(i) / 3.0f);
+                pen.Text(kX + 1.3f + 0.9f * age, kPost + 2.6f + 1.6f * age, TextHeight(pen) * (0.7f + 0.5f * age), WithAlpha(ManifoldTheme::Text, 0.9f * (1.0f - age)), "z");
+            }
+        }
+
         void Opponent(const Pen& pen, const Fighter& other, bool fell, bool angry)
         {
             if (!Visible(other.X, other.Y))
@@ -183,7 +316,7 @@ namespace Tutorial
             pen.Text(other.X, other.Y + 3.1f + 0.1f * Swing(1.5f), TextHeight(pen) * 1.1f, ManifoldTheme::Error, "angry!");
         }
 
-        void Shots(const Pen& pen, const World& world, const Fighter& you, bool angry)
+        void Shots(const Pen& pen, const World& world, const Fighter& you, const Fighter& pip, bool angry)
         {
             for (const Shot& shot : world.Shots)
             {
@@ -198,9 +331,10 @@ namespace Tutorial
                     pen.Disc(shot.X - back * 0.05f, shot.Y + 0.06f, 0.07f, ManifoldTheme::Text);
                     continue;
                 }
-                // Theirs follow you, so the tail points away from you.
-                float x = shot.X - you.X;
-                float y = shot.Y - you.Y - kBodyHeight / 2.0f;
+                // Theirs follow somebody, so the tail points away from there.
+                const Fighter& victim = shot.Target != 0 && pip.Side != 0 ? pip : you;
+                float x = shot.X - victim.X;
+                float y = shot.Y - victim.Y - kBodyHeight / 2.0f;
                 const float away = std::max(std::sqrt(x * x + y * y), 0.1f);
                 x /= away;
                 y /= away;
@@ -286,12 +420,10 @@ namespace Tutorial
             }
         }
 
-        void Door(const Pen& pen, unsigned lit)
+        void Door(const Pen& pen, unsigned lit, int lamps)
         {
-            int count = 0;
-            for (int i = 0; i < kLamps; ++i)
-                count += lit >> i & 1;
-            const bool open = count == kLamps;
+            const int count = std::popcount(lit & ((1u << lamps) - 1));
+            const bool open = count == lamps;
             const auto arch = [&pen](float half, float top, const ImVec4& color) {
                 pen.Box(kDoor - half, 0.0f, kDoor + half, top - half, color);
                 pen.Disc(kDoor, top - half, half, color);
@@ -315,14 +447,14 @@ namespace Tutorial
                 pen.Text(kDoor, 1.0f, pen.Unit.y * 0.85f, kLight, ICON_FA_LOCK);
             }
             // One light in the arch for every lamp.
-            for (int i = 0; i < kLamps; ++i)
+            for (int i = 0; i < lamps; ++i)
             {
-                const float angle = kPi * (0.94f - 0.88f * static_cast<float>(i) / (kLamps - 1));
+                const float angle = kPi * (0.94f - 0.88f * static_cast<float>(i) / static_cast<float>(lamps - 1));
                 const bool on = (lit >> i & 1) != 0;
                 pen.Disc(kDoor + 1.17f * std::cos(angle), 2.16f + 1.17f * std::sin(angle), 0.11f, on ? kLight : kInk);
             }
             char text[16];
-            std::snprintf(text, sizeof(text), "%d of %d", count, kLamps);
+            std::snprintf(text, sizeof(text), "%d of %d", count, lamps);
             pen.Text(kDoor, 3.65f, TextHeight(pen), open ? kLight : ManifoldTheme::Text, open ? "open" : text);
         }
 
@@ -367,10 +499,9 @@ namespace Tutorial
         // The dark that opens around you when everyone starts again. You are always in the light, and it never gets quite black: an angry shot brings it every second.
         void Curtain(const Pen& pen, float width, float x, float y, float age)
         {
-            constexpr float kOpens = 0.7f;
-            if (!(age >= 0.0f && age < kOpens))
+            if (!(age >= 0.0f && age < kNoteOpens))
                 return;
-            const float share = age / kOpens;
+            const float share = age / kNoteOpens;
             const float radius = 2.5f + width * 1.1f * share * share;
             const float thick = width * 1.3f;
             pen.List->AddCircle(pen.At(x, y), (radius + thick / 2.0f) * pen.Unit.x, ImGui::GetColorU32(WithAlpha(kInk, 0.7f * (1.0f - share))), 64, thick * pen.Unit.x);
@@ -416,33 +547,47 @@ namespace Tutorial
         // ∑ Copies: a number the learner writes while the picture is drawn must not pass the test for one thing and then be another.
         const World world = cast ? *cast->Field : World{};
         const Fighter you = cast ? *cast->You : Fighter{};
+        const Fighter pip = cast && scene.Level == kOwl ? *cast->Others[kPip] : Fighter{};
+        const bool lethal = scene.Angry || scene.Level == kOwl;
         list->PushClipRect(corner, end, true);
         const bool seen = cast && Visible(you.X, you.Y);
         Night(pen, width, top, kGroundHeight, scene.Level - 1, seen ? (0.5f - you.X / width) * 2.0f : 0.0f);
-        if (scene.Level == 3)
+        if (scene.Level == kDoorLevel)
         {
             Platforms(pen, scene.Done);
-            Door(pen, scene.Done);
+            Door(pen, scene.Done, kLamps);
         }
+        else if (scene.Level == kOwl)
+            Door(pen, scene.Done, kPip);
+        else if (scene.Level == kHive)
+            Combs(pen, width / 2.0f, top, scene.Done);
         if (cast)
         {
-            for (int i = 0; scene.Level == 3 && i < kGuards; ++i)
+            for (int i = 0; scene.Level == kDoorLevel && i < kGuards; ++i)
                 Watchman(pen, world.Guards[i], kPosts[i]);
+            if (scene.Level == kOwl)
+                Reading(pen, world.Owl, scene.Code);
             for (int i = 0; i < cast->Count; ++i)
             {
                 const Fighter other = *cast->Others[i];
-                if (scene.Level == 1)
+                if (scene.Level == kShells)
                     Target(pen, other, you.Shells <= 0);
+                else if (scene.Level == kBoss)
+                    King(pen, other, scene.Done != 0);
+                else if (scene.Level == kHive)
+                    Hider(pen, other, world.Swap);
+                else if (scene.Level == kOwl && i == kPip)
+                    Friend(pen, other, scene.Won);
                 else
                     Opponent(pen, other, (scene.Done >> i & 1) != 0, scene.Angry);
             }
             You(pen, you, scene);
-            Shots(pen, world, you, scene.Angry);
-            if (scene.Level < 3)
+            Shots(pen, world, you, pip, lethal);
+            if (scene.Level != kDoorLevel && !scene.Won)
                 Magazine(pen, top, you);
-            if (scene.Level == 2 && seen)
-                Bar(pen, you.X, you.Y + 2.0f, "Health", you.Health, ManifoldTheme::Accent);
-            if (scene.Level == 3)
+            if ((scene.Level == kTwo || (scene.Level == kOwl && !scene.Won)) && seen)
+                Bar(pen, you.X, you.Y + 2.0f, scene.Level == kOwl ? "You" : "Health", you.Health, ManifoldTheme::Accent);
+            if (scene.Level == kDoorLevel)
             {
                 char text[160];
                 std::snprintf(text, sizeof(text), "x %.2f    y %.2f    Health %d", you.X, you.Y, you.Health);

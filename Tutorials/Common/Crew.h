@@ -1,5 +1,7 @@
 #pragma once
 
+#include "UI/Theme.h"
+
 #include "imgui.h"
 
 namespace Tutorial
@@ -43,12 +45,15 @@ namespace Tutorial
     float Scatter(int index);
 
     // The figures stand at the zero of their pen and look to the right. Step is how far they have walked.
-    // You: a small chip with a face, 1.2 wide and 1.6 high.
-    void Chip(const Pen& pen, Face face, float step, bool hit);
+    // You: a small chip with a face, 1.2 wide and 1.6 high. Your friend has another colour.
+    void Chip(const Pen& pen, Face face, float step, bool hit, const ImVec4& color = ManifoldTheme::Accent);
     // Its cannon, pushed back by `recoil` (0 to 1).
     void Cannon(const Pen& pen, float recoil);
     // The other side: a round bug with feelers.
     void Bug(const Pen& pen, Face face, float step, bool hit);
+
+    // An owl, 2 wide and 2.4 high. It looks from -1 (left) to 1, asleep it does not look at all.
+    void Owl(const Pen& pen, float look, bool asleep);
 
     // Night, hills and trees up to `top`, and the ground below. Shift moves the hills, the far ones less.
     void Night(const Pen& pen, float width, float top, float depth, int mood, float shift);

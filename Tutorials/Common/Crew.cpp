@@ -126,9 +126,9 @@ namespace Tutorial
         return wild - std::floor(wild);
     }
 
-    void Chip(const Pen& pen, Face face, float step, bool hit)
+    void Chip(const Pen& pen, Face face, float step, bool hit, const ImVec4& color)
     {
-        const ImVec4 body = hit ? Mix(ManifoldTheme::Accent, ManifoldTheme::Text, 0.7f) : ManifoldTheme::Accent;
+        const ImVec4 body = hit ? Mix(color, ManifoldTheme::Text, 0.7f) : color;
         const ImVec4 dark = Mix(body, kInk, 0.45f);
         const float bob = step == 0.0f ? 0.02f * Swing(0.5f) : 0.05f * std::fabs(std::sin(step));
         for (const float side : { -1.0f, 1.0f })
@@ -235,6 +235,48 @@ namespace Tutorial
             top.Bow(0.48f, 0.54f, 0.58f, face == Face::Happy ? 0.42f : 0.5f, 0.7f, 0.54f, 0.05f, kInk);
     }
 
+    void Owl(const Pen& pen, float look, bool asleep)
+    {
+        constexpr ImVec4 kFeathers(0.50f, 0.37f, 0.27f, 1.0f);
+        constexpr ImVec4 kBelly(0.80f, 0.68f, 0.50f, 1.0f);
+        const ImVec4 dark = Mix(kFeathers, kInk, 0.4f);
+        const float breath = 0.03f * Swing(asleep ? 0.25f : 0.5f);
+        for (const float side : { -1.0f, 1.0f })
+        {
+            pen.Box(side * 0.3f - 0.14f, -0.06f, side * 0.3f + 0.14f, 0.12f, ManifoldTheme::CodeLabel, 0.06f);
+            pen.Tip(side * 0.35f, 1.95f, side * 0.72f, 2.4f, side * 0.8f, 1.6f, dark);
+        }
+        pen.Disc(0.0f, 0.85f, 0.88f, kFeathers, 0.85f + breath);
+        pen.Disc(0.0f, 0.7f, 0.58f, kBelly, 0.6f + breath);
+        for (int i = 0; i < 5; ++i)
+        {
+            const float x = -0.3f + 0.3f * static_cast<float>(i % 3) + (i > 2 ? 0.15f : 0.0f);
+            const float y = i > 2 ? 0.52f : 0.8f;
+            pen.Bow(x - 0.1f, y + 0.05f, x, y - 0.08f, x + 0.1f, y + 0.05f, 0.05f, kFeathers);
+        }
+        for (const float side : { -1.0f, 1.0f })
+            pen.Disc(side * 0.84f, 0.8f, 0.2f, dark, 0.55f);
+        pen.Disc(0.0f, 1.62f, 0.82f, kFeathers, 0.62f);
+        for (const float side : { -1.0f, 1.0f })
+        {
+            const float x = side * 0.36f;
+            pen.Disc(x, 1.62f, 0.38f, kBelly);
+            if (asleep)
+            {
+                pen.Bow(x - 0.2f, 1.62f, x, 1.48f, x + 0.2f, 1.62f, 0.07f, kInk);
+                continue;
+            }
+            const bool blinks = Blinks(0.5f);
+            pen.Disc(x, 1.62f, 0.28f, ManifoldTheme::CodeLabel, blinks ? 0.05f : 0.28f);
+            if (!blinks)
+            {
+                pen.Disc(x + 0.12f * look, 1.57f, 0.15f, kInk);
+                pen.Disc(x + 0.12f * look + 0.05f, 1.63f, 0.04f, ManifoldTheme::Text);
+            }
+        }
+        pen.Tip(-0.1f, 1.5f, 0.1f, 1.5f, 0.0f, 1.26f, ManifoldTheme::Warning);
+    }
+
     void Night(const Pen& pen, float width, float top, float depth, int mood, float shift)
     {
         struct Colors
@@ -246,8 +288,11 @@ namespace Tutorial
             { ImVec4(0.035f, 0.055f, 0.090f, 1.0f), ImVec4(0.080f, 0.170f, 0.190f, 1.0f) },
             { ImVec4(0.060f, 0.045f, 0.105f, 1.0f), ImVec4(0.215f, 0.125f, 0.205f, 1.0f) },
             { ImVec4(0.035f, 0.045f, 0.100f, 1.0f), ImVec4(0.105f, 0.140f, 0.270f, 1.0f) },
+            { ImVec4(0.075f, 0.035f, 0.070f, 1.0f), ImVec4(0.245f, 0.110f, 0.130f, 1.0f) },
+            { ImVec4(0.060f, 0.050f, 0.040f, 1.0f), ImVec4(0.235f, 0.165f, 0.075f, 1.0f) },
+            { ImVec4(0.020f, 0.045f, 0.060f, 1.0f), ImVec4(0.060f, 0.155f, 0.215f, 1.0f) },
         };
-        const Colors& colors = kMoods[std::clamp(mood, 0, 2)];
+        const Colors& colors = kMoods[std::clamp(mood, 0, static_cast<int>(std::size(kMoods)) - 1)];
         const ImU32 high = ImGui::GetColorU32(colors.High);
         const ImU32 low = ImGui::GetColorU32(colors.Low);
         pen.List->AddRectFilledMultiColor(pen.At(0.0f, top), pen.At(width, 0.0f), high, high, low, low);
