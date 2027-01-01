@@ -134,7 +134,11 @@ namespace Manifold::Debug
                 ending = "the process ran on";
                 break;
             }
-            const Disasm::Instruction instruction = m_disassembler->Read(*m_process, info.Address, nullptr);
+            std::uint8_t bytes[16]{};
+            std::size_t got = sizeof(bytes);
+            while (got && !m_debugger.ReadAround(*m_process, info.Address, bytes, got))
+                --got;
+            const Disasm::Instruction instruction = m_disassembler->Decode(info.Address, bytes, got, nullptr);
             TraceStep step;
             step.Address = info.Address;
             step.Registers = info.Registers;

@@ -196,7 +196,11 @@ namespace Manifold::UI
                     auto text = m_text.find(entry.Instruction);
                     if (text == m_text.end() && m_engine.HasProcess())
                     {
-                        const Disasm::Instruction instruction = m_engine.Disassembler().Read(*m_engine.Process(), entry.Instruction, &m_engine.Symbols());
+                        std::uint8_t bytes[16]{};
+                        std::size_t got = sizeof(bytes);
+                        while (got && !m_engine.Debugger().ReadAround(*m_engine.Process(), entry.Instruction, bytes, got))
+                            --got;
+                        const Disasm::Instruction instruction = m_engine.Disassembler().Decode(entry.Instruction, bytes, got, &m_engine.Symbols());
                         text = m_text.emplace(entry.Instruction, instruction.Text()).first;
                     }
                     const std::string instructionText = text == m_text.end() ? std::string("??") : text->second;
