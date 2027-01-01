@@ -4,7 +4,7 @@ Templates turn the instruction you picked into a finished Auto Assembler script.
 
 ## Where templates come from
 
-- **Built-in templates** ship inside the program: AOB injection, code injection, full injection, cheat table framework and Call Lua. They sit at the top of the Template menu.
+- **Built-in templates** ship inside the program: AOB injection, code injection, full injection, cheat table framework, Call Lua, pointer hook, conditional hook and byte patch. They sit at the top of the Template menu.
 - **Your templates** live in the `templates` folder next to `Manifold-Engine.exe`. Template → Open Template Folder creates and opens it.
 - A template of yours with the same `Id` as a built-in one replaces the built-in one. Delete your file to get the original back.
 
@@ -21,6 +21,14 @@ The same menu has two switches:
 - **Preview before inserting** shows the generated script first. Nothing is inserted until you press Insert.
 
 Templates that declare architectures are greyed out while a process of another architecture is open.
+
+## Pointer hook, conditional hook and byte patch
+
+- **Pointer hook** keeps the base register of the picked instruction in `<Name>Ptr` each time the code runs. For `mov eax,[rbx+150]` and the name `Player`, the value is at `[PlayerPtr]+150`.
+- **Conditional hook** does the same and runs one of several cases, picked by the byte `<Name>Flag`: 0 is off, 1 to the number of cases you enter are yours to fill in, and a number without a case switches back to 0. Put a byte record on `PlayerFlag`, or one toggle script per case. The CPU flags are saved before the comparisons and taken back at `o_<Name>`, so leave a case by jumping there. `jne @f` goes to the next label of any kind, so a case with a label of its own needs named labels between the cases too. Until `o_<Name>` the stack is one push deeper, and `[rsp+20]` of the game is `[rsp+28]` (`[esp+24]` in a 32-bit game).
+- **Byte patch** writes the bytes you enter over the picked instruction, such as `C3` or `B8 01 00 00 00 C3`, and fills up to the end of the instruction with NOPs. Without bytes, the instruction becomes NOPs. Bytes longer than the instruction overwrite what follows it. The old bytes are kept in `z_<Name>` and put back on disable.
+
+All three find the place by a unique byte pattern, as AOB injection does.
 
 ## The Templates window
 

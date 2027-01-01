@@ -1,0 +1,52 @@
+<< Header >>
+
+[ENABLE]
+
+<< ScanModule >>
+<< AssertBytes >>
+<< Alloc >>
+
+label(o_<< HookName >> r_<< HookName >>)
+label(<< HookName >>Ptr << HookName >>Flag)
+
+n_<< HookName >>:
+  mov [<< HookName >>Ptr],<< BaseAddressRegister >>
+  << IsTarget64Bit and "pushfq" or "pushfd" >>    // o_<< HookName >> takes the flags back: always leave through it
+  cmp byte ptr [<< HookName >>Flag],0    // Disabled
+  je o_<< HookName >>
+
+<% for case = 1, Cases do %>
+  cmp byte ptr [<< HookName >>Flag],<< hex(case) >>    // Case << case >>
+  jne @f
+    // your code here
+    jmp o_<< HookName >>
+
+  @@:
+<% end %>
+  mov byte ptr [<< HookName >>Flag],0    // Unhandled Case
+
+o_<< HookName >>:
+  << IsTarget64Bit and "popfq" or "popfd" >>
+<< OriginalOpcodes >>
+  jmp r_<< HookName >>
+
+<< HookName >>Ptr:
+  << PointerType >> 0
+<< HookName >>Flag:
+  db 0
+
+<< HookNameParsed >><< AoBOffset >>:
+  << JumpType >> n_<< HookName >>
+<% if NopPadding ~= "" then %>
+  << trim(NopPadding) >>
+<% end %>
+r_<< HookName >>:
+registersymbol(<< HookNameParsed >> << HookName >>Ptr << HookName >>Flag)
+
+[DISABLE]
+
+<< HookNameParsed >><< AoBOffset >>:
+  db << OriginalBytes >>
+
+unregisterSymbol(<< HookNameParsed >> << HookName >>Ptr << HookName >>Flag)
+dealloc(n_<< HookName >>)

@@ -8,6 +8,8 @@
 #include "Debug/Trace.h"
 #include "Lua/LuaEngine.h"
 #include "Target/PatchScan.h"
+#include "Templates/TemplateGenerator.h"
+#include "Templates/TemplateLibrary.h"
 
 #include <chrono>
 #include <cstdio>
@@ -857,6 +859,75 @@ namespace Manifold::Tests
             CheckIl2CppTarget(targetPath);
             CheckManagedDumperTarget(targetPath);
         }
+
+        // The hook templates in a 32-bit game, over a function that takes its arguments from the stack: Damage(player, amount).
+        void CheckHookTemplates(const std::filesystem::path& targetPath)
+        {
+            Target32 target;
+            const bool started = Launch32(targetPath, target);
+            CHECK_MSG(started, "could not start the 32-bit test target for the templates");
+            if (!started)
+                return;
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(target.Info.dwProcessId)).Ok());
+            Templates::Library library;
+            library.Load(engine.Lua().State());
+            // what is left of a health of 1000 after Damage(player, 5)
+            const auto health = [&]
+                {
+                    Asm::AaMemory memory;
+                    const Asm::AaResult ran = engine.AutoAssemble("alloc(victim,$10)\nalloc(caller,$100)\nvictim:\n  dd #1000\ncaller:\n  push 5\n  push victim\n  call " + Hex(target.Damage)
+                        + "\n  add esp,8\n  ret 4\ncreatethreadandwait(caller)\n", Asm::AaSection::Whole, memory, false, "call");
+                    CHECK_MSG(ran.Ok() && !memory.Allocations.empty(), ran.Error.Text);
+                    std::int32_t left = -1;
+                    if (!memory.Allocations.empty())
+                        engine.Process()->ReadExact(memory.Allocations.front().Address, &left, sizeof(left));
+                    (void)engine.AutoAssemble("dealloc(*)\n", Asm::AaSection::Whole, memory, false, "call");
+                    return left;
+                };
+            CHECK_EQ(health(), 995);
+            std::uint8_t before[16]{};
+            CHECK(engine.Process()->ReadExact(target.Damage, before, sizeof(before)));
+            for (const char* name : { "pointer-hook", "conditional-hook", "byte-patch" })
+            {
+                const std::string id = std::string("manifold.builtin.") + name;
+                Templates::GenerationRequest request;
+                request.Address = target.Damage;
+                request.Inputs = { { "Bytes", std::string("C3") } };
+                const Templates::TemplateInfo* info = library.Find(id);
+                CHECK_MSG(info, id);
+                if (!info)
+                    continue;
+                const Templates::GenerationResult result = Templates::Generate(engine, library, *info, request);
+                CHECK_MSG(result.Ok(), Templates::Describe(result.Failure, id));
+                std::string script = result.Text.value_or("");
+                // the amount is at [esp+8] for the game, one push deeper in a case
+                if (const std::size_t at = script.find("// your code here"); at != std::string::npos)
+                    script.replace(at, 17, "mov dword ptr [esp+C],7");
+                Asm::AaMemory memory;
+                const Asm::AaResult on = engine.AutoAssemble(script, Asm::AaSection::Enable, memory, false, "test");
+                CHECK_MSG(on.Ok() && on.Warnings.empty(), id + ": " + (on.Warnings.empty() ? on.Error.Text : on.Warnings.front().Text) + "\n" + script);
+                if (!on.Ok())
+                    continue;
+                CHECK_MSG(health() == (id.ends_with("patch") ? 1000 : 995), id + " switched on changes the health by another amount");
+                if (const auto pointer = engine.Symbols().Resolve("InjectionPtr"))
+                    CHECK_MSG(engine.Process()->ReadPointer(*pointer).value_or(0) != 0, id + " keeps no pointer");
+                if (const auto flag = engine.Symbols().Resolve("InjectionFlag"))
+                {
+                    const std::uint8_t first = 1;
+                    CHECK(engine.Process()->Write(*flag, &first, 1).Ok());
+                    CHECK_EQ(health(), 993);
+                }
+                CHECK_MSG(engine.AutoAssemble(script, Asm::AaSection::Disable, memory, false, "test").Ok(), id + " cannot be switched off");
+                std::uint8_t after[16]{};
+                CHECK_MSG(engine.Process()->ReadExact(target.Damage, after, sizeof(after)) && std::memcmp(before, after, sizeof(after)) == 0, id + " leaves other bytes than it found");
+                CHECK_EQ(health(), 995);
+            }
+            DWORD code = 0;
+            ::GetExitCodeProcess(target.Info.hProcess, &code);
+            CHECK_MSG(code == STILL_ACTIVE, "the 32-bit target of the templates ended with " + Hex(code, 8));
+        }
     }
 
     int RunWow64Tests(const std::filesystem::path& targetPath)
@@ -900,6 +971,7 @@ namespace Manifold::Tests
         DWORD code = 0;
         ::GetExitCodeProcess(target.Info.hProcess, &code);
         CHECK_MSG(code == STILL_ACTIVE, "the 32-bit target ended with " + Hex(code, 8));
+        CheckHookTemplates(targetPath);
         CheckDetachAtBreakpoint(targetPath);
         CheckStepOverPushedFlags(targetPath);
         CheckGoOnFromBreakpoint(targetPath);
