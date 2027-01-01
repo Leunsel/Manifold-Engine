@@ -4445,7 +4445,7 @@ namespace Manifold::Tests
         }
 
         // The registers of a row are below the list of a watch and of a trace, with a splitter in between.
-        // The list of a watch names the code that is there, not the int3 another watch has put on it.
+        // Both lists name the code that is there, not the int3 a watch or the trace itself has put on it.
         void RegisterSplitters(const std::filesystem::path& targetPath)
         {
             std::wstring command = L"\"" + targetPath.wstring() + L"\"";
@@ -4470,9 +4470,10 @@ namespace Manifold::Tests
                 }
                 const std::uint8_t read[] = { 0x8B, 0x01, 0xC3 }; // mov eax,[rcx] / ret
                 const std::uint64_t watched = opened ? engine.Process()->Allocate(0x1000, PAGE_EXECUTE_READWRITE).ValueOr(0) : 0;
+                const std::uint8_t call[] = { 0x90, 0xE8, 0, 0, 0, 0, 0x59, 0xC3 }; // nop / call next / next: pop rcx / ret
                 const std::uint64_t traced = watched + 0x100;
                 const std::uint64_t data = watched + 0x200;
-                CHECK(watched && engine.Process()->Write(watched, read, sizeof(read)).Ok() && engine.Process()->Write(traced, read, sizeof(read)).Ok());
+                CHECK(watched && engine.Process()->Write(watched, read, sizeof(read)).Ok() && engine.Process()->Write(traced, call, sizeof(call)).Ok());
                 // Runs the code and clicks the first row it leaves in the list.
                 const auto select = [&](const char* window, const char* table, std::uint64_t code, const char* registers)
                     {
@@ -4506,6 +4507,9 @@ namespace Manifold::Tests
                 engine.Table().ForEach([&](Table::MemoryRecord& record) { added += record.Description; });
                 CHECK_MSG(added == "mov eax,[rcx]", "the watch adds \"" + added + "\" for mov eax,[rcx], which another watch has a breakpoint on");
 
+                Debug::BreakAction count;
+                count.Break = false;
+                CHECK(engine.Debugger().SetBreakpoint(traced + 1, Debug::BreakpointType::Execute, 1, false, count).Ok());
                 workspace.OpenTrace(traced);
                 frames.Frames(workspace, 3);
                 // Tab reaches the dialog's fields, then its Trace button, which Space presses
@@ -4516,6 +4520,19 @@ namespace Manifold::Tests
                 }
                 select("###trace1", "##trace", traced, "/##tracedetail_");
                 BarBetween(frames, workspace, "###trace1: ", "/##trace_", "/##tracedetail_");
+                for (int i = 0; i < 250 && engine.Tracer().Steps().size() < 3; ++i)
+                    ::Sleep(20);
+                std::string text;
+                frames.Frame([&] {
+                    ImGui::LogToBuffer();
+                    workspace.Draw();
+                    text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                    ImGui::LogFinish();
+                });
+                text = text.substr(std::min(text.size(), text.find("| Address | Instruction |")));
+                CHECK_MSG(text.find("pop rcx") != std::string::npos && text.find("int3") == std::string::npos, "the trace of nop, call, pop rcx and ret shows:\n" + text);
+                const std::vector<Debug::TraceStep> steps = engine.Tracer().Steps();
+                CHECK_MSG(steps.size() > 1 && steps[1].Kind == Disasm::Flow::Call, "the trace does not know the call with a breakpoint on it as one");
             }
             ::TerminateProcess(target.hProcess, 0);
             ::WaitForSingleObject(target.hProcess, 3000);

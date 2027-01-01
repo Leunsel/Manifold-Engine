@@ -643,7 +643,11 @@ namespace Manifold::UI
         auto found = m_text.find(step.Address);
         if (found == m_text.end() && m_engine.HasProcess())
         {
-            const Disasm::Instruction instruction = m_engine.Disassembler().Read(*m_engine.Process(), step.Address, &m_engine.Symbols());
+            std::uint8_t bytes[16]{};
+            std::size_t got = sizeof(bytes);
+            while (got && !m_engine.Debugger().ReadAround(*m_engine.Process(), step.Address, bytes, got))
+                --got;
+            const Disasm::Instruction instruction = m_engine.Disassembler().Decode(step.Address, bytes, got, &m_engine.Symbols());
             found = m_text.emplace(step.Address, instruction.Text()).first;
         }
         const std::string text = found == m_text.end() ? std::string("?") : found->second;
