@@ -928,8 +928,14 @@ namespace Manifold::UI
         const double work = ago >= 0 ? Profiler::WorkMs(ago) : summary.WorkMs;
 
         const std::vector<Profiler::CounterView> counters = Profiler::Counters();
-        const float countersHeight = counters.empty() ? 0.0f : ImGui::GetFrameHeightWithSpacing() * (static_cast<float>(counters.size()) + 1.0f) + Px(26.0f);
-        const float tableHeight = std::max(Px(160.0f), ImGui::GetContentRegionAvail().y - countersHeight);
+        const float gap = counters.empty() ? 0.0f : SplitterWidth();
+        const float minZones = Px(160.0f);
+        const float minCounters = Px(90.0f);
+        const float available = ImGui::GetContentRegionAvail().y - gap;
+        float countersHeight = m_countersHeight > 0.0f ? m_countersHeight : ImGui::GetFrameHeightWithSpacing() * (static_cast<float>(counters.size()) + 1.0f) + Px(26.0f);
+        countersHeight = counters.empty() ? 0.0f : std::clamp(countersHeight, minCounters, std::max(minCounters, available - minZones));
+        float tableHeight = std::max(minZones, available - countersHeight);
+        const ImVec2 start = ImGui::GetCursorPos();
         const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable;
         if (ImGui::BeginTable("##zones", 7, flags, ImVec2(0.0f, tableHeight)))
         {
@@ -1050,9 +1056,13 @@ namespace Manifold::UI
 
         if (counters.empty())
             return;
-        ImGui::Dummy(ImVec2(0.0f, Px(6.0f)));
-        if (ImGui::BeginTable("##counters", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+        ImGui::SetCursorPos(start);
+        if (Splitter("##zonesplit", false, gap, &tableHeight, &countersHeight, minZones, minCounters))
+            m_countersHeight = countersHeight;
+        ImGui::SetCursorPos(ImVec2(start.x, start.y + tableHeight + gap));
+        if (ImGui::BeginTable("##counters", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV, ImVec2(0.0f, countersHeight)))
         {
+            ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("Counter", ImGuiTableColumnFlags_WidthStretch, 3.0f);
             ImGui::TableSetupColumn("Last frame", ImGuiTableColumnFlags_WidthFixed, Px(100.0f));
             ImGui::TableSetupColumn("Average", ImGuiTableColumnFlags_WidthFixed, Px(100.0f));

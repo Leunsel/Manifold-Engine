@@ -4,6 +4,7 @@
 #include "App/Settings.h"
 #include "App/Updates.h"
 #include "Core/Paths.h"
+#include "Core/Profiler.h"
 #include "Core/RuntimeLog.h"
 #include "Core/Text.h"
 #include "Layout/Layout.h"
@@ -402,7 +403,7 @@ namespace Manifold::Tests
         }
 
         // The bar of a splitter, seen with the mouse on it, fills the space between its two panes: it is behind neither of them,
-        // and it is as wide as in every other window.
+        // it is as wide as in every other window, and the first pane follows it when it is dragged.
         void SplitterBars()
         {
             struct Panes
@@ -415,7 +416,8 @@ namespace Manifold::Tests
                      Panes{ "templates", "/##library_", "/##editor_" }, Panes{ "templates", "/##editor_", "/##preview_" }, Panes{ "templates", "/##view_", "/##values_" },
                      Panes{ "forms", "/##left_", "/##center_" }, Panes{ "forms", "/##center_", "/##right_" }, Panes{ "forms", "/##previewpane_", "/##code_" },
                      Panes{ "lua", "/##luamain_", "/##docs_" }, Panes{ "lua", "/##doctree_", "/##docdetail_" }, Panes{ "memory", "/##codearea_", "/##hexarea_" },
-                     Panes{ "log", "/##entries_", "/##logdetails_" }, Panes{ "recorddebug", "/##recordlist_", "/##inspector_" }, Panes{ "tablefiles", "/##filelist_", "/##filedetail_" } })
+                     Panes{ "log", "/##entries_", "/##logdetails_" }, Panes{ "recorddebug", "/##recordlist_", "/##inspector_" }, Panes{ "tablefiles", "/##filelist_", "/##filedetail_" },
+                     Panes{ "breakdown", "/##zones_", "/##counters_" } })
             {
                 const std::string where = std::string(panes.Window) + " " + panes.First + " " + panes.Second + ": ";
                 Settings settings;
@@ -428,6 +430,12 @@ namespace Manifold::Tests
                 FakeShell shell;
                 Workspace workspace(engine, shell);
                 frames.Frames(workspace, 3);
+                if (std::string_view(panes.Window) == "breakdown")
+                {
+                    Profiler::SetEnabled(true);
+                    Profiler::BeginFrame();
+                    Profiler::Count("Test counter", 1.0);
+                }
                 if (std::string_view(panes.Window) == "templates")
                     workspace.OpenTemplateManager("manifold.builtin.aob-injection");
                 else if (*panes.Window)
@@ -461,7 +469,18 @@ namespace Manifold::Tests
                 CHECK_MSG(std::abs(from - a.Max[axis]) < 1.0f && std::abs(to - b.Min[axis]) < 1.0f,  // ImGui puts windows on whole pixels
                     where + Format("the bar goes from %.1f to %.1f, the space between the panes from %.1f to %.1f", from, to, a.Max[axis], b.Min[axis]));
                 CHECK_MSG(std::abs(to - from - 4.0f) < 0.5f, where + Format("the bar is %.1f px wide", to - from));
+                const float drag = a.GetSize()[axis] > b.GetSize()[axis] ? -20.0f : 20.0f;
+                mouse[axis] += drag;
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+                frames.Frames(workspace, 2);
+                ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
+                frames.Frames(workspace, 3);
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+                frames.Frames(workspace, 3);
+                const float grown = first->Size[axis] - a.GetSize()[axis];
+                CHECK_MSG(std::abs(grown - drag) < 2.0f, where + Format("the bar dragged by %.0f px, the first pane grew by %.1f px", drag, grown));
             }
+            Profiler::SetEnabled(false);
         }
 
         // The middle pane of the Templates window has the frame and the padding of the panes beside it, so nothing in it touches its edge.
