@@ -97,7 +97,7 @@ namespace Manifold::Tests
                 io.DeltaTime = 1.0f / 60.0f;
                 io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
                 io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-                io.Fonts->AddFontDefault();
+                io.FontDefault = io.Fonts->AddFontDefault();   // Fonts::Mono falls back to it
                 if (!ownWindows)
                     return;
                 io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
@@ -216,6 +216,8 @@ namespace Manifold::Tests
                             io.AddKeyEvent(ImGuiMod_Ctrl, down);
                             io.AddKeyEvent(ImGuiKey_LeftCtrl, down);
                         }
+                        if (mods & ImGuiMod_Shift)
+                            io.AddKeyEvent(ImGuiMod_Shift, down);
                         io.AddKeyEvent(key, down);
                     };
                 Frame([&] {
@@ -3735,6 +3737,123 @@ namespace Manifold::Tests
             CHECK_MSG(box == wanted, "the Assemble box starts with \"" + box + "\" for " + wanted);
         }
 
+        // While a thread runs into a watched instruction again and again, its int3 comes and goes, and its page is writable for that each time.
+        // The viewer shows the code as it is, so no frame differs. How often the two meet is chance: of 1000 frames it was 42 and more in the views, and 4 to 7 in the toolbar.
+        void ViewerIsSteadyOnWatchedCode(Engine& engine, UiFrames& frames, Workspace& workspace, HANDLE target, std::uint64_t place)
+        {
+            const std::uint8_t loop[] = { 0x8B, 0x05, 0xFA, 0x00, 0x00, 0x00, 0xEB, 0xF8 };   // mov eax,[place+100]; jmp place
+            int watch = 0;
+            DWORD old = 0;
+            CHECK(::WriteProcessMemory(target, reinterpret_cast<void*>(place), loop, sizeof(loop), nullptr));
+            CHECK(::VirtualProtectEx(target, reinterpret_cast<void*>(place), sizeof(loop), PAGE_EXECUTE_READ, &old));
+            CHECK(engine.Debugger().StartWatch(Debug::WatchKind::InstructionAccesses, place, 1, watch).Ok());
+            const HANDLE thread = ::CreateRemoteThread(target, nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(place), nullptr, 0, nullptr);
+            CHECK(thread != nullptr);
+            workspace.OpenMemoryViewer(place, true);
+            workspace.OpenMemoryViewer(place, false);
+            frames.Frames(workspace, 20);
+            struct Part
+            {
+                const char* What;
+                const ImGuiWindow* Window;
+                std::string First;
+                int Different = 0;
+            };
+            const ImGuiWindow* listing = ImGui::FindWindowByName(InnerWindow("##codearea").c_str());
+            CHECK(listing != nullptr);
+            Part parts[] = { { "listing", listing }, { "hex view", ImGui::FindWindowByName(InnerWindow("##hexarea").c_str()) }, { "toolbar", listing ? listing->RootWindow : nullptr } };
+            for (int i = 0; i <= 1000; ++i)
+            {
+                frames.Frames(workspace, 1);
+                for (Part& part : parts)
+                {
+                    if (!part.Window)
+                        continue;
+                    const ImVector<ImDrawVert>& drawn = part.Window->DrawList->VtxBuffer;
+                    const std::string picture(reinterpret_cast<const char*>(drawn.Data), static_cast<std::size_t>(drawn.size_in_bytes()));
+                    if (i == 0)
+                        part.First = picture;
+                    part.Different += picture != part.First;
+                }
+            }
+            for (const Part& part : parts)
+                CHECK_MSG(!part.First.empty() && part.Different == 0, std::to_string(part.Different) + " of 1000 frames of the " + part.What + " differ while the code is watched");
+            Debug::Watch copy;
+            CHECK_MSG(engine.Debugger().CopyWatch(watch, copy) && copy.Hits > 100, "the watched instruction ran " + std::to_string(copy.Hits) + " times");
+            if (thread)
+                ::CloseHandle(thread);
+        }
+
+        // The commands for an instruction take its code where a breakpoint stands on it too, not the int3.
+        void CommandsOnABreakpoint(Engine& engine, UiFrames& frames, Workspace& workspace, std::uint64_t place)
+        {
+            const auto code = [&] {
+                std::uint8_t now[6]{};
+                CHECK(engine.Debugger().ReadAround(*engine.Process(), place, now, sizeof(now)));
+                return HexBytes(now);
+            };
+            const std::string before = code();
+            workspace.OpenMemoryViewer(place, false);
+            frames.Frames(workspace, 3);
+            frames.Press(workspace, InnerWindow("##codearea"), ImGuiKey_N, ImGuiMod_Ctrl | ImGuiMod_Shift);
+            CHECK_MSG(code() == "90 90 90 90 90 B8", "NOP at a breakpoint leaves " + code() + " of " + before);
+            frames.Press(workspace, InnerWindow("##codearea"), ImGuiKey_N, ImGuiMod_Ctrl | ImGuiMod_Shift);
+            CHECK_MSG(code() == before, "Restore at a breakpoint gives " + code() + " instead of " + before);
+            frames.Key(workspace, ImGuiKey_Enter, "##codearea");
+            frames.Frames(workspace, 2);
+            TypeOver(frames, workspace, "nop");
+            CHECK_MSG(code() == "90 90 90 90 90 B8", "nop assembled at a breakpoint leaves " + code() + " of " + before);
+        }
+
+        // The hex view copies and edits the byte it shows where a breakpoint stands, not the int3.
+        void HexViewOnABreakpoint(Engine& engine, UiFrames& frames, Workspace& workspace, std::uint64_t place)
+        {
+            static std::string copied;
+            ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) { copied = text; };
+            // What is left in the program once the breakpoint is gone; then it is put back.
+            const auto left = [&] {
+                std::uint8_t now[5]{};
+                CHECK(engine.Debugger().RemoveBreakpoint(place).Ok() && engine.Process()->ReadRaw(place, now, sizeof(now)));
+                const std::uint8_t code[] = { 0xB8, 0x78, 0x56, 0x34, 0x12 };
+                CHECK(engine.Process()->Write(place, code, sizeof(code)).Ok() && engine.Debugger().SetBreakpoint(place, Debug::BreakpointType::Execute, 1, false).Ok());
+                return HexBytes(now);
+            };
+            workspace.OpenMemoryViewer(place, true);
+            frames.Frames(workspace, 3);
+            const std::string hex = InnerWindow("##hexarea");
+            const ImGuiWindow* area = ImGui::FindWindowByName(hex.c_str());
+            CHECK(area != nullptr);
+            if (!area)
+                return;
+            ImGui::GetIO().AddMousePosEvent(area->Rect().Min.x + 20.0f, area->Rect().GetCenter().y);   // the addresses: a click there selects nothing
+            for (const bool down : { true, false })
+            {
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                frames.Frames(workspace, 2);
+            }
+            ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            frames.Press(workspace, hex, ImGuiKey_C, ImGuiMod_Ctrl);
+            CHECK_MSG(copied.starts_with("B8 78"), "the bytes copied at a breakpoint are " + copied);
+            for (const char* digit : { "9", "0" })
+            {
+                ImGui::GetIO().AddInputCharactersUTF8(digit);
+                frames.Frames(workspace, 2);
+            }
+            std::string now = left();
+            CHECK_MSG(now == "90 78 56 34 12", "90 typed over B8 at a breakpoint leaves " + now);
+            workspace.OpenMemoryViewer(place, true);
+            frames.Press(workspace, hex, ImGuiKey_5, ImGuiMod_Ctrl);
+            frames.Key(workspace, ImGuiKey_Enter, "##hexarea");
+            frames.Frames(workspace, 2);
+            CHECK_MSG(ImGui::GetIO().WantTextInput, "Enter did not open the value at a breakpoint");
+            frames.Key(workspace, ImGuiKey_Enter);
+            frames.Frames(workspace, 2);
+            now = left();
+            CHECK_MSG(now == "B8 78 56 34 12", "a value confirmed without a change at a breakpoint leaves " + now);
+            frames.Press(workspace, hex, ImGuiKey_1, ImGuiMod_Ctrl);
+            ImGui::GetPlatformIO().Platform_SetClipboardTextFn = nullptr;
+        }
+
         // It starts with the instruction of the listing also where a breakpoint has put its int3.
         void AssembleBoxOnABreakpoint(const std::filesystem::path& targetPath)
         {
@@ -3773,6 +3892,9 @@ namespace Manifold::Tests
                         CHECK(engine.Debugger().SetBreakpoint(reinterpret_cast<std::uint64_t>(at) + i * 5, Debug::BreakpointType::Execute, 1, false).Ok());
                     const std::string box = DoubleClickedLine(frames, workspace, *area);
                     CHECK_MSG(box == "mov eax,12345678", "the Assemble box starts with \"" + box + "\" on a line with a breakpoint");
+                    CommandsOnABreakpoint(engine, frames, workspace, reinterpret_cast<std::uint64_t>(at) + 50);
+                    HexViewOnABreakpoint(engine, frames, workspace, reinterpret_cast<std::uint64_t>(at) + 100);
+                    ViewerIsSteadyOnWatchedCode(engine, frames, workspace, target.hProcess, reinterpret_cast<std::uint64_t>(at) + 0x800);
                 }
                 engine.Debugger().Detach();
             }

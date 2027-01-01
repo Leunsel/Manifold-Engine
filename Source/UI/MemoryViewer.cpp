@@ -283,7 +283,7 @@ namespace Manifold::UI
                 std::erase_if(m_nopped, [&](const auto& entry)
                     {
                         std::vector<std::uint8_t> now(entry.second.size());
-                        return !process->ReadExact(entry.first, now.data(), now.size()) || std::any_of(now.begin(), now.end(), [](std::uint8_t byte) { return byte != 0x90; });
+                        return !m_engine.Debugger().ReadAround(*process, entry.first, now.data(), now.size()) || std::any_of(now.begin(), now.end(), [](std::uint8_t byte) { return byte != 0x90; });
                     });
             }
         }
@@ -857,7 +857,7 @@ namespace Manifold::UI
         ImGui::SameLine();
         button(ICON_FA_SITEMAP, "Dissect Data", Command::DissectData);
 
-        const auto region = m_engine.Process()->RegionAt(m_selected);
+        const auto region = debugger.RegionAround(*m_engine.Process(), m_selected);
         std::string where = m_engine.Describe(m_selected);
         if (const auto shown = m_engine.Symbols().Rebased(m_selected))
             where += "  ·  shown as " + Hex(*shown);
@@ -932,12 +932,10 @@ namespace Manifold::UI
             {
                 const std::uint64_t at = m_top + page;
                 const std::size_t chunk = std::min<std::size_t>(buffer.size() - page, 0x1000 - static_cast<std::size_t>(at & 0xFFF));
-                if (process.ReadExact(at, buffer.data() + page, chunk))
+                if (debugger.ReadAround(process, at, buffer.data() + page, chunk))
                     std::fill(readable.begin() + static_cast<std::ptrdiff_t>(page), readable.begin() + static_cast<std::ptrdiff_t>(page + chunk), true);
                 page += chunk;
             }
-            if (debugger.Attached())
-                debugger.Unpatch(m_top, buffer.data(), buffer.size());
             if (m_selected > m_top && m_selected - m_top < buffer.size())
             {
                 const std::size_t sel = static_cast<std::size_t>(m_selected - m_top);
@@ -1364,7 +1362,7 @@ namespace Manifold::UI
         }
         if (ImGui::BeginPopup("##codemenu"))
         {
-            const Disasm::Instruction selected = disassembler.Read(process, m_selected, &m_engine.Symbols());
+            const Disasm::Instruction selected = InstructionAt(m_selected, &m_engine.Symbols());
             CodeMenu(selected);
             ImGui::EndPopup();
         }
@@ -1439,7 +1437,7 @@ namespace Manifold::UI
         {
             const std::ptrdiff_t row = shownRow();
             m_selected = row >= 0 && row + 1 < static_cast<std::ptrdiff_t>(m_lines.size()) ? m_lines[static_cast<std::size_t>(row + 1)].Address
-                                                                                           : disassembler.Read(process, m_selected, nullptr).Next();
+                                                                                           : InstructionAt(m_selected).Next();
             if (!io.KeyShift)
                 m_selectionEnd = m_selected;
             ensureVisible();
@@ -1576,7 +1574,6 @@ namespace Manifold::UI
         if (!m_engine.HasProcess())
             return;
         const Target::Process& process = *m_engine.Process();
-        const Disasm::Disassembler& disassembler = m_engine.Disassembler();
         Debug::Debugger& debugger = m_engine.Debugger();
         const std::uint64_t hexAddress = m_hexSelected ? m_hexSelected : m_hexTop;
         const std::uint64_t hexCell = hexAddress & ~static_cast<std::uint64_t>(HexValueSize() - 1);
@@ -1668,7 +1665,7 @@ namespace Manifold::UI
         }
         case Command::FollowInstruction:
         {
-            const Disasm::Instruction instruction = disassembler.Read(process, m_selected, nullptr);
+            const Disasm::Instruction instruction = InstructionAt(m_selected);
             if (instruction.Target)
                 Navigate(*instruction.Target);
             else if (instruction.Memory.Absolute)
@@ -1688,14 +1685,14 @@ namespace Manifold::UI
             break;
         case Command::AssembleInstruction:
         {
-            const Disasm::Instruction instruction = disassembler.Read(process, m_selected, nullptr);
+            const Disasm::Instruction instruction = InstructionAt(m_selected);
             m_assembleOpen = true;
             m_assembleAddress = m_selected;
             m_assembleText = instruction.Valid ? instruction.Text() : "";
             m_assembleError.clear();
             break;
         }
-        case Command::NopInstruction: Nop(disassembler.Read(process, m_selected, nullptr)); break;
+        case Command::NopInstruction: Nop(InstructionAt(m_selected)); break;
         case Command::CopyInstructions:
             CopyInstructions(m_engine.Options().ShowSymbols ? Target::AddressStyle::Name : Target::AddressStyle::ModuleOffset);
             break;
@@ -1711,7 +1708,7 @@ namespace Manifold::UI
             break;
         }
         case Command::InstructionAccesses:
-            if (disassembler.Read(process, m_selected, nullptr).Memory.Present)
+            if (InstructionAt(m_selected).Memory.Present)
                 m_workspace.StartWatch(Debug::WatchKind::InstructionAccesses, m_selected, 1);
             else
                 m_engine.Notify(LogLevel::Info, "The selected instruction does not access memory.");
@@ -1722,7 +1719,7 @@ namespace Manifold::UI
         case Command::GotoFunctionEnd:
         case Command::SelectFunction: JumpToFunction(command); break;
         case Command::AddInstructionToList:
-            m_workspace.AddAddress(m_selected, Scan::ValueType::ByteArray, disassembler.Read(process, m_selected, &m_engine.Symbols()).Text());
+            m_workspace.AddAddress(m_selected, Scan::ValueType::ByteArray, InstructionAt(m_selected, &m_engine.Symbols()).Text());
             break;
         case Command::HexFollow:
             if (const auto target = process.ReadPointer(hexCell); target && process.RegionAt(*target))
@@ -1754,9 +1751,9 @@ namespace Manifold::UI
             std::uint8_t bytes[16]{};
             std::size_t count = sizeof(bytes);
             // ∑ Shortly before unreadable memory, the bytes that are left of the page.
-            if (!process.ReadExact(hexAddress, bytes, count))
+            if (!m_engine.Debugger().ReadAround(process, hexAddress, bytes, count))
                 count = std::min<std::size_t>(count, 0x1000 - static_cast<std::size_t>(hexAddress & 0xFFF));
-            if (process.ReadExact(hexAddress, bytes, count))
+            if (m_engine.Debugger().ReadAround(process, hexAddress, bytes, count))
                 ImGui::SetClipboardText(HexBytes({ bytes, count }).c_str());
             break;
         }
@@ -1976,6 +1973,16 @@ namespace Manifold::UI
         ImGui::EndPopup();
     }
 
+    // As the listing shows it, without the debugger's int3s.
+    Disasm::Instruction MemoryViewer::InstructionAt(std::uint64_t address, const Target::Symbols* symbols) const
+    {
+        std::uint8_t bytes[16]{};
+        std::size_t got = sizeof(bytes);
+        while (got && !m_engine.Debugger().ReadAround(*m_engine.Process(), address, bytes, got))
+            --got;
+        return m_engine.Disassembler().Decode(address, bytes, got, symbols);
+    }
+
     void MemoryViewer::Nop(const Disasm::Instruction& instruction)
     {
         if (const auto nopped = m_nopped.find(instruction.Address); nopped != m_nopped.end())
@@ -2119,7 +2126,7 @@ namespace Manifold::UI
         }
         ImGui::SameLine();
         const std::uint64_t focus = m_hexSelected ? m_hexSelected : m_hexTop;
-        const auto region = process.RegionAt(focus);
+        const auto region = m_engine.Debugger().RegionAround(process, focus);
         std::string info = m_engine.Describe(focus);
         if (region)
             info += "  ·  " + Target::ProtectText(region->Protect) + "  ·  " + Target::RegionTypeText(region->Type) + "  ·  base " + Hex(region->AllocationBase);
@@ -2135,7 +2142,7 @@ namespace Manifold::UI
         {
             const std::uint64_t at = m_hexTop + page;
             const std::size_t chunk = std::min<std::size_t>(bytesShown - page, 0x1000 - static_cast<std::size_t>(at & 0xFFF));
-            if (process.ReadExact(at, data.data() + page, chunk))
+            if (m_engine.Debugger().ReadAround(process, at, data.data() + page, chunk))
                 std::fill(readable.begin() + static_cast<std::ptrdiff_t>(page), readable.begin() + static_cast<std::ptrdiff_t>(page + chunk), true);
             page += chunk;
         }
@@ -2285,7 +2292,7 @@ namespace Manifold::UI
             m_hexEditing = false;
             m_valueBuffer.clear();
             std::vector<std::uint8_t> bytes(static_cast<std::size_t>(valueSize));
-            if (process.ReadExact(cell, bytes.data(), bytes.size()))
+            if (m_engine.Debugger().ReadAround(process, cell, bytes.data(), bytes.size()))
             {
                 const Scan::ValueType type = m_hexDisplay == 5 ? Scan::ValueType::Float : m_hexDisplay == 6 ? Scan::ValueType::Double :
                                              valueSize == 2 ? Scan::ValueType::TwoBytes : valueSize == 8 ? Scan::ValueType::EightBytes : Scan::ValueType::FourBytes;
@@ -2350,7 +2357,7 @@ namespace Manifold::UI
             if (digit < 0)
                 continue;
             std::uint8_t byte = 0;
-            if (!m_engine.Process()->ReadExact(m_hexSelected, &byte, 1))
+            if (!m_engine.Debugger().ReadAround(*m_engine.Process(), m_hexSelected, &byte, 1))
                 break;
             byte = m_hexNibble == 0 ? static_cast<std::uint8_t>((byte & 0x0F) | (digit << 4)) : static_cast<std::uint8_t>((byte & 0xF0) | digit);
             const std::span<const std::uint8_t> typed(&byte, 1);
@@ -2925,9 +2932,9 @@ namespace Manifold::UI
                 std::uint8_t bytes[16]{};
                 std::size_t count = sizeof(bytes);
                 // ∑ As HexCopy does: shortly before unreadable memory, the bytes that are left of the page.
-                if (!m_engine.Process()->ReadExact(address, bytes, count))
+                if (!m_engine.Debugger().ReadAround(*m_engine.Process(), address, bytes, count))
                     count = std::min<std::size_t>(count, 0x1000 - static_cast<std::size_t>(address & 0xFFF));
-                if (m_engine.Process()->ReadExact(address, bytes, count))
+                if (m_engine.Debugger().ReadAround(*m_engine.Process(), address, bytes, count))
                 {
                     std::string array = "{ ";
                     for (std::size_t i = 0; i < count; ++i)
@@ -3076,7 +3083,7 @@ namespace Manifold::UI
                 return {};
             };
         const Asm::AssembleResult result = Asm::Assemble(m_assembleText, options);
-        const Disasm::Instruction old = m_engine.Disassembler().Read(process, m_assembleAddress, nullptr);
+        const Disasm::Instruction old = InstructionAt(m_assembleAddress);
         if (result.Ok)
         {
             const Disasm::Instruction written = m_engine.Disassembler().Decode(m_assembleAddress, result.Bytes.data(), result.Bytes.size(), nullptr);
@@ -3100,7 +3107,7 @@ namespace Manifold::UI
                 {
                     std::uint64_t covered = m_assembleAddress;
                     while (covered < m_assembleAddress + bytes.size())
-                        covered = m_engine.Disassembler().Read(process, covered, nullptr).Next();
+                        covered = InstructionAt(covered).Next();
                     bytes.resize(static_cast<std::size_t>(covered - m_assembleAddress), 0x90);
                 }
                 const Status status = WriteBytes(m_assembleAddress, bytes, "Assemble");

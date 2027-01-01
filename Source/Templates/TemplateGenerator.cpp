@@ -377,9 +377,23 @@ return setmetatable(env, { __index = index })
                 return Hex(address, Flag("IsTarget64Bit") ? 16 : 8);
             }
 
+            // The code without the debugger's int3s, as far as it can be read from there on.
+            std::size_t ReadCode(std::uint64_t address, std::uint8_t* buffer, std::size_t size)
+            {
+                while (size && !m_engine.Debugger().ReadAround(Process(), address, buffer, size))
+                    --size;
+                return size;
+            }
+
+            Disasm::Instruction Decoded(std::uint64_t address, bool readBack = false)
+            {
+                std::uint8_t bytes[16]{};
+                return m_engine.Disassembler().Decode(address, bytes, ReadCode(address, bytes, sizeof(bytes)), &m_engine.Symbols(), readBack);
+            }
+
             Disasm::Instruction Instruction(std::uint64_t address)
             {
-                const Disasm::Instruction instruction = m_engine.Disassembler().Read(Process(), address, &m_engine.Symbols(), true);
+                const Disasm::Instruction instruction = Decoded(address, true);
                 if (!instruction.Valid || instruction.Length == 0)
                     throw Fail(ErrorCode::TemplateContext, "Unable to disassemble the instruction at " + Hex(address));
                 return instruction;
@@ -555,7 +569,7 @@ return setmetatable(env, { __index = index })
                 std::vector<std::string> out;
                 for (int index = 0; index < lines; ++index)
                 {
-                    const Disasm::Instruction instruction = m_engine.Disassembler().Read(Process(), current, &m_engine.Symbols());
+                    const Disasm::Instruction instruction = Decoded(current);
                     if (!instruction.Valid || instruction.Length == 0)
                         break;
                     const std::string bytes = HexBytes(std::span<const std::uint8_t>(instruction.Bytes.data(), instruction.Length), m_options.InjectionInfoRemoveSpaces ? "" : " ");
@@ -576,7 +590,10 @@ return setmetatable(env, { __index = index })
                 const std::uint64_t start = disassembler.BackUp(Process(), address, m_options.CodeContextLines, m_engine.CodeMap());
                 const int count = 2 * m_options.CodeContextLines + static_cast<int>(Span().size());
                 std::vector<std::string> out;
-                for (const Disasm::Instruction& instruction : disassembler.ReadMany(Process(), start, count, &m_engine.Symbols(), m_engine.CodeMap()))
+                std::vector<std::uint8_t> code(static_cast<std::size_t>(count + 1) * 16);
+                std::vector<bool> readable(code.size());
+                std::fill_n(readable.begin(), ReadCode(start, code.data(), code.size()), true);
+                for (const Disasm::Instruction& instruction : disassembler.DecodeMany(code, readable, start, count, &m_engine.Symbols(), m_engine.CodeMap()))
                 {
                     if (instruction.Address == address)
                         out.push_back("// ---------- INJECTING HERE ----------");
@@ -720,7 +737,7 @@ return setmetatable(env, { __index = index })
                 std::vector<std::uint8_t> target(kPatternLimit);
                 const std::uint64_t moduleEnd = module.Base + module.Size;
                 const std::size_t readable = static_cast<std::size_t>(std::min<std::uint64_t>(kPatternLimit, moduleEnd - start));
-                target.resize(process.Read(start, target.data(), readable));
+                target.resize(ReadCode(start, target.data(), readable));
                 if (target.size() < minimum)
                     return false;
                 for (const std::size_t seed : { std::size_t(8), std::size_t(16), std::size_t(32), kPatternLimit })
@@ -732,7 +749,8 @@ return setmetatable(env, { __index = index })
                     const std::vector<std::uint64_t> hits = Scan::FindPattern(process, search, module.Base, moduleEnd, false, kHitLimit);
                     if (hits.size() >= kHitLimit && seedLength < target.size())
                         continue;
-                    if (hits.size() >= kHitLimit || std::find(hits.begin(), hits.end(), start) == hits.end())
+                    // ∑ The place itself is not among them while an int3 of the debugger stands in it.
+                    if (hits.size() >= kHitLimit)
                         return false;
                     std::size_t longest = 0;
                     std::vector<std::uint8_t> other(target.size());
@@ -740,7 +758,7 @@ return setmetatable(env, { __index = index })
                     {
                         if (hit == start)
                             continue;
-                        const std::size_t got = process.Read(hit, other.data(), other.size());
+                        const std::size_t got = ReadCode(hit, other.data(), other.size());
                         std::size_t common = 0;
                         while (common < got && common < target.size() && other[common] == target[common])
                             ++common;
@@ -838,7 +856,7 @@ return setmetatable(env, { __index = index })
                     } },
                 { "SelectionSize", "Instruction", "Size of the first instruction", nullptr, [](Context& c) -> Value
                     {
-                        const Disasm::Instruction instruction = c.Owner().Disassembler().Read(c.Process(), static_cast<std::uint64_t>(c.Integer("AddressValue")), &c.Owner().Symbols());
+                        const Disasm::Instruction instruction = c.Decoded(static_cast<std::uint64_t>(c.Integer("AddressValue")));
                         return std::int64_t(instruction.Valid ? instruction.Length : 0);
                     } },
                 { "OriginalInstruction", "Instruction", "Disassembly of the first overwritten instruction", nullptr, [](Context& c) -> Value { return c.Instruction(static_cast<std::uint64_t>(c.Integer("AddressValue"))).Text(); } },
