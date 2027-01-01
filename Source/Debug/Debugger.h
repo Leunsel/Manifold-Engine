@@ -3,6 +3,7 @@
 #include "Core/Errors.h"
 #include "Debug/BreakAction.h"
 #include "Disasm/Disassembler.h"
+#include "Target/Process.h"
 
 #include <array>
 #include <atomic>
@@ -237,6 +238,12 @@ namespace Manifold::Debug
         // Reads as the code is without the debugger's int3s, in one step with the breakpoint list, so a
         // breakpoint hit in between cannot leave an int3 in the buffer.
         bool ReadAround(const Target::Process& process, std::uint64_t address, std::uint8_t* buffer, std::size_t size) const;
+        // The region as the program has it: while an int3 is written, its page is writable for that.
+        std::optional<Target::RegionInfo> RegionAround(const Target::Process& process, std::uint64_t address) const
+        {
+            std::lock_guard lock(m_lock);
+            return process.RegionAt(address);
+        }
 
     private:
         struct ThreadState;

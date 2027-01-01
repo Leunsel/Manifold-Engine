@@ -857,7 +857,7 @@ namespace Manifold::UI
         ImGui::SameLine();
         button(ICON_FA_SITEMAP, "Dissect Data", Command::DissectData);
 
-        const auto region = m_engine.Process()->RegionAt(m_selected);
+        const auto region = debugger.RegionAround(*m_engine.Process(), m_selected);
         std::string where = m_engine.Describe(m_selected);
         if (const auto shown = m_engine.Symbols().Rebased(m_selected))
             where += "  ·  shown as " + Hex(*shown);
@@ -2126,7 +2126,7 @@ namespace Manifold::UI
         }
         ImGui::SameLine();
         const std::uint64_t focus = m_hexSelected ? m_hexSelected : m_hexTop;
-        const auto region = process.RegionAt(focus);
+        const auto region = m_engine.Debugger().RegionAround(process, focus);
         std::string info = m_engine.Describe(focus);
         if (region)
             info += "  ·  " + Target::ProtectText(region->Protect) + "  ·  " + Target::RegionTypeText(region->Type) + "  ·  base " + Hex(region->AllocationBase);

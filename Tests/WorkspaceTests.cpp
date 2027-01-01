@@ -3737,33 +3737,47 @@ namespace Manifold::Tests
             CHECK_MSG(box == wanted, "the Assemble box starts with \"" + box + "\" for " + wanted);
         }
 
-        // While a thread runs into a watched instruction again and again, its int3 comes and goes. The viewer shows the code, so no frame differs.
+        // While a thread runs into a watched instruction again and again, its int3 comes and goes, and its page is writable for that each time.
+        // The viewer shows the code as it is, so no frame differs. How often the two meet is chance: of 1000 frames it was 42 and more in the views, and 4 to 7 in the toolbar.
         void ViewerIsSteadyOnWatchedCode(Engine& engine, UiFrames& frames, Workspace& workspace, HANDLE target, std::uint64_t place)
         {
             const std::uint8_t loop[] = { 0x8B, 0x05, 0xFA, 0x00, 0x00, 0x00, 0xEB, 0xF8 };   // mov eax,[place+100]; jmp place
             int watch = 0;
+            DWORD old = 0;
             CHECK(::WriteProcessMemory(target, reinterpret_cast<void*>(place), loop, sizeof(loop), nullptr));
+            CHECK(::VirtualProtectEx(target, reinterpret_cast<void*>(place), sizeof(loop), PAGE_EXECUTE_READ, &old));
             CHECK(engine.Debugger().StartWatch(Debug::WatchKind::InstructionAccesses, place, 1, watch).Ok());
             const HANDLE thread = ::CreateRemoteThread(target, nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(place), nullptr, 0, nullptr);
             CHECK(thread != nullptr);
-            for (const bool hex : { false, true })
+            workspace.OpenMemoryViewer(place, true);
+            workspace.OpenMemoryViewer(place, false);
+            frames.Frames(workspace, 20);
+            struct Part
             {
-                workspace.OpenMemoryViewer(place, hex);
-                frames.Frames(workspace, 20);
-                const ImGuiWindow* area = ImGui::FindWindowByName(InnerWindow(hex ? "##hexarea" : "##codearea").c_str());
-                CHECK(area != nullptr);
-                if (!area)
-                    continue;
-                const auto picture = [&] { return std::string(reinterpret_cast<const char*>(area->DrawList->VtxBuffer.Data), static_cast<std::size_t>(area->DrawList->VtxBuffer.size_in_bytes())); };
-                const std::string first = picture();
-                int different = 0;
-                for (int i = 0; i < 1000; ++i)
+                const char* What;
+                const ImGuiWindow* Window;
+                std::string First;
+                int Different = 0;
+            };
+            const ImGuiWindow* listing = ImGui::FindWindowByName(InnerWindow("##codearea").c_str());
+            CHECK(listing != nullptr);
+            Part parts[] = { { "listing", listing }, { "hex view", ImGui::FindWindowByName(InnerWindow("##hexarea").c_str()) }, { "toolbar", listing ? listing->RootWindow : nullptr } };
+            for (int i = 0; i <= 1000; ++i)
+            {
+                frames.Frames(workspace, 1);
+                for (Part& part : parts)
                 {
-                    frames.Frames(workspace, 1);
-                    different += picture() != first;
+                    if (!part.Window)
+                        continue;
+                    const ImVector<ImDrawVert>& drawn = part.Window->DrawList->VtxBuffer;
+                    const std::string picture(reinterpret_cast<const char*>(drawn.Data), static_cast<std::size_t>(drawn.size_in_bytes()));
+                    if (i == 0)
+                        part.First = picture;
+                    part.Different += picture != part.First;
                 }
-                CHECK_MSG(different == 0, std::to_string(different) + " of 1000 frames of the " + (hex ? "hex view" : "listing") + " differ while the code is watched");
             }
+            for (const Part& part : parts)
+                CHECK_MSG(!part.First.empty() && part.Different == 0, std::to_string(part.Different) + " of 1000 frames of the " + part.What + " differ while the code is watched");
             Debug::Watch copy;
             CHECK_MSG(engine.Debugger().CopyWatch(watch, copy) && copy.Hits > 100, "the watched instruction ran " + std::to_string(copy.Hits) + " times");
             if (thread)
