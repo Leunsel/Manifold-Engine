@@ -93,6 +93,7 @@ namespace Manifold
         bool ScriptEditorTabs = true;
         bool StructureTabs = true;
         bool StructureRtti = true;
+        bool StructureNamedOnly = false;
         int ScriptCallbackLimitMs = 2000;
         bool LuaShowOnPrint = true;
         bool LuaWrapOutput = true;

@@ -5,6 +5,7 @@
 #include "Target/Process.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -485,6 +486,14 @@ namespace Manifold::Table
         return value;
     }
 
+    bool Unnamed(const StructField& field)
+    {
+        if (field.Type != Scan::ValueType::Pointer && !field.ChildStructure.empty())
+            return false;
+        const std::string offset = " " + Hex(static_cast<std::uint64_t>(field.Offset), 4);
+        return field.Name.empty() || std::ranges::any_of(std::array{ "Value", "Float", "Pointer", "String", "Field" }, [&](const char* kind) { return field.Name == kind + offset; });
+    }
+
     std::string RelativeFieldAddress(std::int64_t offset)
     {
         return offset < 0 ? "-" + Hex(static_cast<std::uint64_t>(-offset)) : "+" + Hex(static_cast<std::uint64_t>(offset));
@@ -494,7 +503,7 @@ namespace Manifold::Table
     //   that counts from its own offset, with one record per field of the child structure. It used
     //   to become one AOB record of the whole struct: Terraria's position showed as 8 raw bytes
     //   instead of X and Y.
-    MemoryRecord& AddFieldRecords(AddressList& table, StructureStore& store, const StructField& field, std::string address, MemoryRecord* parent, int depth, int maxDepth)
+    MemoryRecord& AddFieldRecords(AddressList& table, StructureStore& store, const StructField& field, std::string address, MemoryRecord* parent, int depth, int maxDepth, bool namedOnly)
     {
         if (field.Type != Scan::ValueType::Pointer && !field.ChildStructure.empty() && depth < maxDepth)
         {
@@ -505,7 +514,10 @@ namespace Manifold::Table
                 group.AddressGroupHeader = true;
                 group.Address = std::move(address);
                 for (const StructField& inner : child->Fields)
-                    AddFieldRecords(table, store, inner, RelativeFieldAddress(inner.Offset), &group, depth + 1, maxDepth);
+                {
+                    if (!namedOnly || !Unnamed(inner))
+                        AddFieldRecords(table, store, inner, RelativeFieldAddress(inner.Offset), &group, depth + 1, maxDepth, namedOnly);
+                }
                 return group;
             }
         }
