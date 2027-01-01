@@ -1782,6 +1782,11 @@ namespace Manifold::UI
             changed |= ToggleSwitch("##aalog", &settings.AutoAssemblerLog);
             list.EndRow();
         }
+        if (list.Row("New Scripts Start Empty", "Off: a new Auto Assembler window starts with an [ENABLE] and a [DISABLE] section.", toggle))
+        {
+            changed |= ToggleSwitch("##startempty", &settings.ScriptsStartEmpty);
+            list.EndRow();
+        }
 
         list.Section("Tables");
         if (list.Row("Table Lua Script", "When a loaded table has a Lua script.", choice))

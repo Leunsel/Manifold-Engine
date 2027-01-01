@@ -117,6 +117,7 @@ namespace Manifold
             { "Scripts", "ConsoleHex", &Settings::LuaConsoleHex },
             { "Scripts", "DocsPanel", &Settings::LuaDocsPanel },
             { "Scripts", "AutoAssemblerLog", &Settings::AutoAssemblerLog },
+            { "Scripts", "ScriptsStartEmpty", &Settings::ScriptsStartEmpty },
             { "Scripts", "TableScripts", &kTableScripts },
             { "Scripts", "ActiveScriptsOnQuit", &kQuitPolicy },
             { "Backups", "BackupsEnabled", &Settings::BackupsEnabled },

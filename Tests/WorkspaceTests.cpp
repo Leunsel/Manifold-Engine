@@ -17,6 +17,7 @@
 #include "Target/Process.h"
 #include "Target/RemoteCall.h"
 #include "UI/MonoWindow.h"
+#include "UI/ScriptWindow.h"
 #include "UI/Theme.h"
 #include "UI/UnrealWindow.h"
 #include "UI/UiHost.h"
@@ -4613,6 +4614,9 @@ namespace Manifold::Tests
         {
             friend constexpr auto Private(Tag) { return Member; }
         };
+        struct ScriptsTag {};
+        constexpr auto Private(ScriptsTag);
+        template struct Reach<ScriptsTag, &Workspace::m_scripts>;
         struct OpenObjectTag {};
         struct FilterTag {};
         struct FieldsTag {};
@@ -4640,6 +4644,49 @@ namespace Manifold::Tests
         template struct Reach<EditMemberTag, &UI::MonoWindow::m_editMember>;
         template struct Reach<ExpandNodeTag, &Target::UnityExplorer::DoExpandNode>;
         template struct Reach<ExpandSceneTag, &Target::UnityExplorer::DoExpandScene>;
+
+        // A new Auto Assembler window is empty, or starts with the two sections when the setting says so, whichever way it is opened.
+        // A .CEA file opens in one too, not in a Lua window.
+        void NewScriptWindows()
+        {
+            for (const bool empty : { true, false })
+            {
+                Settings settings;
+                CHECK(settings.ScriptsStartEmpty);
+                settings.ScriptsStartEmpty = empty;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                const auto& scripts = workspace.*Private(ScriptsTag{});
+                const auto opened = [&](const char* way, const std::function<void()>& open)
+                    {
+                        const std::size_t count = scripts.size();
+                        open();
+                        frames.Frames(workspace, 3);
+                        CHECK_MSG(scripts.size() == count + 1, std::string(way) + " opened no script window");
+                        if (scripts.size() == count + 1)
+                            CHECK_MSG(scripts.back()->Text() == (empty ? std::string() : Asm::CheatTableTemplate()), std::string(way) + " opened a window with \"" + scripts.back()->Text() + "\"");
+                    };
+                opened("the main window's command", [&] { workspace.Run(Command::OpenAutoAssembler); });
+                opened("a link", [&] { CHECK(workspace.OpenNamed("script")); });
+                opened("a script window", [&] { frames.Press(workspace, scripts.back()->WindowId(), ImGuiKey_N, ImGuiMod_Ctrl); });
+                workspace.OpenMemoryViewer(engine.Process()->MainModule().value().Base + 0x1000, false);
+                frames.Frames(workspace, 5);
+                opened("the memory viewer", [&] { frames.Press(workspace, InnerWindow("##codearea"), ImGuiKey_A, ImGuiMod_Ctrl); });
+
+                const std::filesystem::path file = TestFolder() / L"info.CEA";
+                std::ofstream(file, std::ios::binary) << "{ info }";
+                const UI::ScriptWindow* const window = workspace.OpenScriptFile(file);
+                frames.Frames(workspace, 3);
+                CHECK(window && window->Text() == "{ info }");
+                bool assembler = false;
+                for (const ImGuiWindow* shown : ImGui::GetCurrentContext()->Windows)
+                    assembler = assembler || (window && std::string(shown->Name).ends_with(window->WindowId()) && std::string(shown->Name).starts_with(ICON_FA_CODE));
+                CHECK_MSG(assembler, "a .CEA file does not open in an Auto Assembler window");
+            }
+        }
 
         // The test target as a Unity game, opened with its classes read, and the Mono window over it.
         struct UnityGame
@@ -6566,6 +6613,7 @@ namespace Manifold::Tests
             ScriptModalOfAHiddenWindow();
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             ModulesReadAgainWhileDrawn();
+            NewScriptWindows();
             PatchesOfOneModule(target);
             return Totals().Failures - before;
         }

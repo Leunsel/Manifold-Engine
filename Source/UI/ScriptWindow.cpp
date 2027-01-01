@@ -399,7 +399,12 @@ namespace Manifold::UI
     {
         switch (command)
         {
-        case Command::ScriptNewWindow: m_workspace.OpenScript(m_lua ? std::string() : Asm::CheatTableTemplate(), kNoRecord, m_lua); break;
+        case Command::ScriptNewWindow:
+            if (m_lua)
+                m_workspace.OpenScript({}, kNoRecord, true);
+            else
+                m_workspace.OpenAutoAssembler();
+            break;
         case Command::ScriptOpen: OpenFile(); break;
         case Command::ScriptSave:
             if (m_recordId != kNoRecord)

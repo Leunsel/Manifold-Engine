@@ -101,6 +101,7 @@ namespace Manifold
         bool LuaConsoleHex = false;
         bool LuaDocsPanel = false;
         bool AutoAssemblerLog = false;
+        bool ScriptsStartEmpty = true;
         std::vector<std::string> AutoAttach;
         bool AutoAttachEnabled = false;
         TableScriptPolicy TableScripts = TableScriptPolicy::Ask;
