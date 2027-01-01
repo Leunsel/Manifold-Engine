@@ -24,11 +24,9 @@ namespace Tutorial
         // The lanterns over the range are your magazine: each shot puts one out, and while you load they come back.
         float Lantern(const Fighter& you, int index)
         {
-            if (index < you.Shells)
-                return 1.0f;
-            if (you.Wait > 0.0f)
-                return index == std::max(you.Shells, 0) ? LitPart(you.Wait / kPause) : 0.0f;
-            return you.Shells > 0 ? 0.0f : LitPart(kMagazine * LitPart(-you.Wait / kReload) - static_cast<float>(index));
+            if (you.Shells > 0)
+                return index < you.Shells ? 1.0f : 0.0f;
+            return LitPart(kMagazine * LitPart((kPause - you.Wait) / (kPause + kReload)) - static_cast<float>(index));
         }
 
         // A soft line of hills right across the picture.
@@ -301,7 +299,7 @@ namespace Tutorial
         constexpr ImVec4 kCampCap(0.245f, 0.130f, 0.200f, 1.0f);
         constexpr ImVec4 kCampLeaf(0.265f, 0.150f, 0.115f, 1.0f);
 
-        // The same for a beam with that rim.
+        // A beam of light with that rim, strongest in its middle.
         void CampShine(const Pen& pen, const ImVec2& middle, const ImVec2* rim, int count, const ImVec4& color)
         {
             const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
@@ -481,7 +479,7 @@ namespace Tutorial
 
         // Level 4, the court of King Mumble. He trusts nobody: every door is shut and watched, the moon may only look in through a
         // keyhole, and his throne is a padlock.
-        constexpr float kThrone = 19.5f;
+        constexpr float kThrone = 19.5f;  // where he stands in Main.cpp
         constexpr ImVec4 kCourtDark(0.085f, 0.040f, 0.072f, 1.0f);
         constexpr ImVec4 kCourtWall(0.170f, 0.080f, 0.125f, 1.0f);
         constexpr ImVec4 kCourtBrass(0.420f, 0.290f, 0.190f, 1.0f);
@@ -805,7 +803,7 @@ namespace Tutorial
             {
                 const float in = 1.9f * Scatter(i + 940);
                 const float x = i % 2 == 0 ? in : view.Width - in;
-                const float tip = (0.25f - 0.35f * in) + 0.1f * Scatter(i + 950);
+                const float tip = -0.1f - 0.2f * in + 0.1f * Scatter(i + 950);
                 pen.Tip(x - 0.12f, -view.Depth, x + 0.3f * (Swing(0.12f, x * 0.05f) - 0.5f), tip, x + 0.12f, -view.Depth, kGrass);
             }
         }

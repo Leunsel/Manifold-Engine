@@ -701,7 +701,8 @@ namespace Tutorial
                     crew[kPip + 1].X = kDoor - 1.0f;
                 }
             }
-            world.Owl.At = ImGui::GetFrameCount() * 4 * kReads % std::max(Kept().Size, 1);
+            // As fast as in the game, and at leisure when it is over.
+            world.Owl.At = static_cast<int>(Phase(won ? 0.3f : 2.0f) * static_cast<float>(Kept().Size));
             DrawField(&cast, { .Level = level, .Done = won ? kBothFell : 0, .Won = won, .Code = Kept().Size }, room);
         }
 

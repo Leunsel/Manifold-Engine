@@ -54,6 +54,33 @@ namespace Tutorial
                 break;
             }
         }
+
+        // Two rows of hills, the near ones with trees.
+        void Hills(const Pen& pen, float width, float top, const Air& air, float shift)
+        {
+            for (int row = 0; row < 2; ++row)
+            {
+                const ImVec4 hill = row == 0 ? Mix(air.Low, ManifoldTheme::Text, 0.05f) : Mix(air.Low, air.High, 0.55f);
+                const int count = 4 + row;
+                for (int i = 0; i <= count; ++i)
+                {
+                    const float x = width * (static_cast<float>(i) + 0.4f * Scatter(i + 10 * row)) / static_cast<float>(count) + shift * (row == 0 ? 0.3f : 0.6f);
+                    const float height = top * ((row == 0 ? 0.26f : 0.13f) + 0.12f * Scatter(i + 20 + 10 * row));
+                    const float half = width * 0.2f;
+                    pen.Disc(x, 0.0f, half, hill, height);
+                    if (row == 0)
+                        continue;
+                    for (int tree = 0; tree < 2; ++tree)
+                    {
+                        const float away = half * (0.7f * Scatter(i * 2 + tree) - 0.25f);
+                        const float foot = height * std::sqrt(1.0f - away * away / (half * half)) - 0.05f;
+                        const float size = 0.3f + 0.25f * Scatter(i * 2 + tree + 50);
+                        pen.Box(x + away - 0.05f, foot, x + away + 0.05f, foot + size, Mix(hill, air.High, 0.6f));
+                        pen.Disc(x + away, foot + size * 1.5f, size * 0.8f, Mix(hill, air.High, 0.45f), size);
+                    }
+                }
+            }
+        }
     }
 
     void Pen::Box(float left, float bottom, float right, float top, const ImVec4& color, float round, ImDrawFlags corners) const
@@ -235,10 +262,10 @@ namespace Tutorial
             top.Bow(0.48f, 0.54f, 0.58f, face == Face::Happy ? 0.42f : 0.5f, 0.7f, 0.54f, 0.05f, kInk);
     }
 
-    void Owl(const Pen& pen, float look, bool asleep)
+    void Owl(const Pen& pen, float look, bool asleep, float lamp)
     {
         // By the light of her lamp, and by the moon when she sleeps.
-        const float dim = asleep ? 0.45f : 0.0f;
+        const float dim = 0.5f * (1.0f - lamp);
         constexpr ImVec4 kMoonlit(0.11f, 0.16f, 0.21f, 1.0f);
         const ImVec4 feathers = Mix(ImVec4(0.52f, 0.37f, 0.26f, 1.0f), kMoonlit, dim);
         const ImVec4 down = Mix(ImVec4(0.86f, 0.72f, 0.50f, 1.0f), kMoonlit, dim);
@@ -318,32 +345,6 @@ namespace Tutorial
             pen.Box(x - size * 3.0f, y - size * 0.5f, x + size * 3.0f, y + size * 0.5f, cloud, size * 0.5f);
             pen.Disc(x - size, y + size * 0.4f, size, cloud);
             pen.Disc(x + size * 0.7f, y + size * 0.6f, size * 1.4f, cloud, size * 1.2f);
-        }
-    }
-
-    void Hills(const Pen& pen, float width, float top, const Air& air, float shift, int seed)
-    {
-        for (int row = 0; row < 2; ++row)
-        {
-            const ImVec4 hill = row == 0 ? Mix(air.Low, ManifoldTheme::Text, 0.05f) : Mix(air.Low, air.High, 0.55f);
-            const int count = 4 + row;
-            for (int i = 0; i <= count; ++i)
-            {
-                const float x = width * (static_cast<float>(i) + 0.4f * Scatter(seed + i + 10 * row)) / static_cast<float>(count) + shift * (row == 0 ? 0.3f : 0.6f);
-                const float height = top * ((row == 0 ? 0.26f : 0.13f) + 0.12f * Scatter(seed + i + 20 + 10 * row));
-                const float half = width * 0.2f;
-                pen.Disc(x, 0.0f, half, hill, height);
-                if (row == 0)
-                    continue;
-                for (int tree = 0; tree < 2; ++tree)
-                {
-                    const float away = half * (0.7f * Scatter(seed + i * 2 + tree) - 0.25f);
-                    const float foot = height * std::sqrt(1.0f - away * away / (half * half)) - 0.05f;
-                    const float size = 0.3f + 0.25f * Scatter(seed + i * 2 + tree + 50);
-                    pen.Box(x + away - 0.05f, foot, x + away + 0.05f, foot + size, Mix(hill, air.High, 0.6f));
-                    pen.Disc(x + away, foot + size * 1.5f, size * 0.8f, Mix(hill, air.High, 0.45f), size);
-                }
-            }
         }
     }
 

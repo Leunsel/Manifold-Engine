@@ -11,7 +11,7 @@ namespace Tutorial
         float Width;
         float Top;
         float Depth;  // of the ground
-        float Shift;  // -1 to 1, against the way you walked
+        float Shift;  // against the way you walked, -1 to 1 within the field
         const Scene& Game;
         const World& Field;
         const Fighter& You;

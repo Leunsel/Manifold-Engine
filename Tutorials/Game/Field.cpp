@@ -52,15 +52,21 @@ namespace Tutorial
             pen.List->AddText(ImGui::GetFont(), height, ImVec2(at.x + edge, at.y + edge / 2.0f), ImGui::GetColorU32(color), text);
         }
 
+        // A name over somebody, who may stand or jump before something bright.
+        void Name(const Pen& pen, float x, float y, const char* text)
+        {
+            const float height = TextHeight(pen);
+            const ImVec2 size = ImGui::GetFont()->CalcTextSizeA(height, 1.0e6f, 0.0f, text);
+            const float half = (size.x / 2.0f + height * 0.3f) / pen.Unit.x;
+            pen.Box(x - half, y, x + half, y + size.y / pen.Unit.y, WithAlpha(kInk, 0.7f), 0.3f * height / pen.Unit.y);
+            pen.Text(x, y, height, ManifoldTheme::Text, text);
+        }
+
         void Bar(const Pen& pen, float x, float y, const char* name, int health, const ImVec4& color)
         {
             char text[48];
             std::snprintf(text, sizeof(text), "%s %d", name, health);
-            const float height = TextHeight(pen);
-            const ImVec4 shadow = WithAlpha(kInk, 0.8f);
-            const float dot = 1.0f / pen.Unit.y;
-            pen.Text(x + dot, y + 0.34f - dot, height, shadow, text);
-            pen.Text(x, y + 0.34f, height, ManifoldTheme::Text, text);
+            Name(pen, x, y + 0.34f, text);
             Gauge(pen, x - 1.2f, x + 1.2f, y, Share(health), color);
         }
 
@@ -383,7 +389,7 @@ namespace Tutorial
                 return;
             // Without the number: in a small window it would lie over yours.
             Gauge(pen, pip.X - 1.2f, pip.X + 1.2f, pip.Y + 1.7f, Share(pip.Health), ManifoldTheme::AddressText);
-            pen.Text(pip.X, pip.Y + 2.04f, TextHeight(pen), ManifoldTheme::Text, "Pip");
+            Name(pen, pip.X, pip.Y + 2.04f, "Pip");
         }
 
         constexpr ImVec4 kHoney(0.95f, 0.68f, 0.20f, 1.0f);
@@ -408,8 +414,8 @@ namespace Tutorial
             const float flies = 1.0f - stands;
             const bool down = bug.Health <= 0;
             const float side = bug.Facing < 0.0f ? -1.0f : 1.0f;
-            // It turns round once on the spot, and nobody knows who comes out.
-            const float wide = side * (0.4f + 0.6f * stands);
+            // ∑ Not thinner than that: a shot hits its whole width all the time.
+            const float wide = side * (0.7f + 0.3f * stands);
             const float high = bug.Y + 0.4f * flies;
             const float slack = 1.8f + 0.3f * Swing(0.2f, bug.X * 0.1f);
             if (!down)
@@ -520,7 +526,7 @@ namespace Tutorial
             if (!asleep && at < kTurn)
             {
                 const float x = kX - kHalf + 2.0f * kHalf * over;
-                const ImU32 bright = ImGui::GetColorU32(ImVec4(1.0f, 0.95f, 0.78f, 0.95f));
+                const ImU32 bright = ImGui::GetColorU32(ImVec4(1.0f, 0.95f, 0.78f, 0.6f));
                 const ImU32 none = ImGui::GetColorU32(ImVec4(1.0f, 0.95f, 0.78f, 0.0f));
                 pen.List->AddRectFilledMultiColor(pen.At(std::max(x - 2.6f, kX - kHalf), kMiddle + kTall), pen.At(x, kLow), none, bright, bright, none);
                 pen.List->AddRectFilledMultiColor(pen.At(x, kMiddle + kTall), pen.At(std::min(x + 0.5f, kX + kHalf), kLow), bright, none, none, bright);
@@ -555,7 +561,7 @@ namespace Tutorial
                 pen.Disc(x, y, 0.17f, ManifoldTheme::Text);
             }
 
-            Owl(pen.From(kX, kPerch, 1.45f, 1.45f), look, asleep);
+            Owl(pen.From(kX, kPerch, 1.45f, 1.45f), look, asleep, lamp);
 
             // Her lamp.
             constexpr float kLampX = 23.6f;
