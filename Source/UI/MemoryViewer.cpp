@@ -2016,6 +2016,11 @@ namespace Manifold::UI
         if (instruction.Target)
             item(ICON_FA_ARROW_RIGHT "  Follow", Command::FollowInstruction);
         item(ICON_FA_ARROW_LEFT "  Back", Command::NavigateBack, !m_history.empty());
+        if (instruction.Memory.Absolute && ImGui::MenuItem(ICON_FA_TH "  Show the Operand in the Hex View", instruction.Target ? nullptr : ShortcutText(Command::FollowInstruction)))
+        {
+            m_hexTop = *instruction.Memory.Absolute & ~0xFull;
+            m_hexSelected = *instruction.Memory.Absolute;
+        }
         if (ImGui::BeginMenu(ICON_FA_BOOKMARK "  Bookmarks"))
         {
             for (int slot = 0; slot < 10; ++slot)
@@ -2031,24 +2036,24 @@ namespace Manifold::UI
             ImGui::EndMenu();
         }
         HighlightItems(&instruction);
+        FunctionMenu(instruction);
         ImGui::Separator();
         item(ICON_FA_EDIT "  Assemble", Command::AssembleInstruction);
-        if (ImGui::MenuItem(ICON_FA_EXCHANGE_ALT "  Open in the Opcode Converter", nullptr, false, instruction.Length > 0))
-            m_workspace.OpenOpcodeConverter(instruction.Address, std::span<const std::uint8_t>(instruction.Bytes.data(), std::min<std::size_t>(instruction.Length, instruction.Bytes.size())));
         item(m_nopped.count(instruction.Address) ? ICON_FA_UNDO "  Restore Original Code" : ICON_FA_BAN "  Replace with Code That Does Nothing", Command::NopInstruction);
         item(ICON_FA_UNDO_ALT "  Undo the Last Memory Edit", Command::UndoMemoryEdit, UndoableEdits() > 0);
+        item(ICON_FA_COMMENT "  Comment...", Command::CommentInstruction);
         if (ImGui::BeginMenu(ICON_FA_MAGIC "  Create Script"))
         {
             m_templates.MenuItems(instruction.Address);
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        item(ICON_FA_COMMENT "  Comment...", Command::CommentInstruction);
-        item(ICON_FA_COMMENTS "  Comment List", Command::CommentList);
-        ImGui::Separator();
         item(ICON_FA_CIRCLE "  Toggle Breakpoint", Command::ToggleBreakpoint);
         item(ICON_FA_SLIDERS_H "  Breakpoint with a Condition or Register Change...", Command::EditBreakpoint);
         item(ICON_FA_SHOE_PRINTS "  Break and Trace from Here...", Command::BreakAndTrace);
+        if (broken)
+            item(ICON_FA_MAP_MARKER_ALT "  Set the Instruction Pointer Here", Command::SetInstructionPointer);
+        ImGui::Separator();
         item(ICON_FA_LIST_UL "  Find Out What Addresses This Instruction Accesses", Command::InstructionAccesses, instruction.Memory.Present);
         if (ImGui::MenuItem(ICON_FA_PHONE "  Find Out What Calls This Address"))
             m_workspace.StartWatch(Debug::WatchKind::Calls, instruction.Address, 1);
@@ -2066,20 +2071,8 @@ namespace Manifold::UI
                     m_workspace.OpenCodeDissect(CodeDissectWindow::References, operand);
             }
         }
-        FunctionMenu(instruction);
-        if (broken)
-            item(ICON_FA_MAP_MARKER_ALT "  Set the Instruction Pointer Here", Command::SetInstructionPointer);
         ImGui::Separator();
-        if (instruction.Memory.Absolute && ImGui::MenuItem(ICON_FA_TH "  Show the Operand in the Hex View", instruction.Target ? nullptr : ShortcutText(Command::FollowInstruction)))
-        {
-            m_hexTop = *instruction.Memory.Absolute & ~0xFull;
-            m_hexSelected = *instruction.Memory.Absolute;
-        }
         item(ICON_FA_PLUS "  Add This Address to the Address List", Command::AddInstructionToList);
-        RebaseItems(instruction.Address);
-        item(ICON_FA_FINGERPRINT "  Copy Signature", Command::CopySignature);
-        if (ImGui::MenuItem(ICON_FA_FINGERPRINT "  Signature Maker..."))
-            m_workspace.OpenSignatureMaker(instruction.Address, true);
         if (ImGui::BeginMenu(ICON_FA_COPY "  Copy"))
         {
             item(m_engine.Options().ShowSymbols ? "Selected instructions with names" : "Selected instructions with module offsets", Command::CopyInstructions);
@@ -2096,6 +2089,17 @@ namespace Manifold::UI
                 ImGui::SetClipboardText(instruction.Text().c_str());
             ImGui::EndMenu();
         }
+        item(ICON_FA_FINGERPRINT "  Copy Signature", Command::CopySignature);
+        if (ImGui::BeginMenu(ICON_FA_TOOLS "  Tools"))
+        {
+            if (ImGui::MenuItem(ICON_FA_FINGERPRINT "  Signature Maker..."))
+                m_workspace.OpenSignatureMaker(instruction.Address, true);
+            if (ImGui::MenuItem(ICON_FA_EXCHANGE_ALT "  Open in the Opcode Converter", nullptr, false, instruction.Length > 0))
+                m_workspace.OpenOpcodeConverter(instruction.Address, std::span<const std::uint8_t>(instruction.Bytes.data(), std::min<std::size_t>(instruction.Length, instruction.Bytes.size())));
+            item(ICON_FA_COMMENTS "  Comment List", Command::CommentList);
+            ImGui::EndMenu();
+        }
+        RebaseItems(instruction.Address);
         if (!m_scriptPopup.empty())
         {
             ImGui::Separator();
@@ -2905,8 +2909,22 @@ namespace Manifold::UI
         item(ICON_FA_LOCATION_ARROW "  Go to Address", Command::GotoAddress);
         item(ICON_FA_ARROW_RIGHT "  Follow the Pointer", Command::HexFollow);
         item(ICON_FA_ARROW_LEFT "  Back", Command::HexBack, !m_hexHistory.empty());
+        if (ImGui::BeginMenu(ICON_FA_TH "  Show"))
+        {
+            const Command modes[] = { Command::HexBytes, Command::HexTwoBytes, Command::HexFourBytes, Command::HexEightBytes, Command::HexFourBytesDecimal, Command::HexFloat, Command::HexDouble };
+            for (int i = 0; i < static_cast<int>(std::size(modes)); ++i)
+            {
+                if (CommandItem(kHexModes[i], modes[i], m_hexDisplay == i))
+                    RunCommand(modes[i]);
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
         if (m_hexDisplay != 0)
             item(ICON_FA_EDIT "  Edit the Value", Command::HexEditValue);
+        item(ICON_FA_PASTE "  Paste Bytes", Command::HexPaste);
+        item(ICON_FA_UNDO_ALT "  Undo the Last Memory Edit", Command::UndoMemoryEdit, UndoableEdits() > 0);
+        ImGui::Separator();
         if (ImGui::MenuItem(ICON_FA_CODE "  Disassemble This Address"))
             Navigate(address);
         item(ICON_FA_SITEMAP "  Structure Dissect at This Address", Command::DissectData);
@@ -2921,7 +2939,6 @@ namespace Manifold::UI
         item(ICON_FA_CIRCLE "  Break When Read or Written", Command::HexBreakOnAccess);
         ImGui::Separator();
         item(ICON_FA_PLUS "  Add This Address to the Address List", Command::HexAddToList);
-        RebaseItems(address);
         if (ImGui::BeginMenu(ICON_FA_COPY "  Copy"))
         {
             AddressCopyItems(address);
@@ -2944,18 +2961,7 @@ namespace Manifold::UI
             }
             ImGui::EndMenu();
         }
-        item(ICON_FA_PASTE "  Paste Bytes", Command::HexPaste);
-        item(ICON_FA_UNDO_ALT "  Undo the Last Memory Edit", Command::UndoMemoryEdit, UndoableEdits() > 0);
-        if (ImGui::BeginMenu(ICON_FA_TH "  Show"))
-        {
-            const Command modes[] = { Command::HexBytes, Command::HexTwoBytes, Command::HexFourBytes, Command::HexEightBytes, Command::HexFourBytesDecimal, Command::HexFloat, Command::HexDouble };
-            for (int i = 0; i < static_cast<int>(std::size(modes)); ++i)
-            {
-                if (CommandItem(kHexModes[i], modes[i], m_hexDisplay == i))
-                    RunCommand(modes[i]);
-            }
-            ImGui::EndMenu();
-        }
+        RebaseItems(address);
     }
 
     void MemoryViewer::GotoDialog()
