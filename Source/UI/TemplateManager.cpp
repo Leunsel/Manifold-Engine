@@ -1266,6 +1266,8 @@ namespace Manifold::UI
         std::string signature = draft.Script + '\x1f' + draft.SettingsText + '\x1f' + (live ? Hex(m_workspace.LastCodeAddress) : "sample") + (m_preview14 ? "w" : "n");
         for (const auto& [name, value] : m_previewInputs)
             signature += '\x1f' + name + '=' + value;
+        const Templates::GenerationOptions options = TemplateOptions(m_engine.Options());
+        signature += '\x1f' + std::to_string(options.CodeContextLines) + '/' + std::to_string(options.InjectionInfoLines) + (options.ScriptInfo ? "s" : "") + (options.InjectionInfo ? "i" : "") + (options.InjectionInfoRemoveSpaces ? "" : " ");
         const double now = ImGui::GetTime();
         if (signature != m_seenSignature)
         {
@@ -1300,6 +1302,7 @@ namespace Manifold::UI
         request.SampleValues = true;
         request.Address = live ? m_workspace.LastCodeAddress : 0;
         request.Use14ByteJump = m_preview14;
+        request.Options = options;
         request.Script = draft.Script;
         for (const Templates::InputDefinition& input : parsed->Inputs)
         {

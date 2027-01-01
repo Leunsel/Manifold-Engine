@@ -221,6 +221,8 @@ return setmetatable(env, { __index = index })
             if (overrides.DefaultHookName)
                 options.DefaultHookName = *overrides.DefaultHookName;
             options.AllocationSize = overrides.AllocationSize ? NormalizeAllocationSize(Value(*overrides.AllocationSize)).value_or(global) : global;
+            if (options.UseSelection)
+                options.AskForInjectionAddress = false;
             return options;
         }
 
@@ -338,6 +340,10 @@ return setmetatable(env, { __index = index })
             }
 
             bool Resolve(const std::string& name, Value& value);
+            bool SwitchedOff(const std::string& name) const
+            {
+                return name == "Header" ? !m_options.ScriptInfo : (name == "InjectionInfo" || name == "CodeContext") && !m_options.InjectionInfo;
+            }
             void Downgrade(const std::string& name) { m_memo[name] = std::monostate{}; }
 
             std::string Text(const char* name) { Value value; Resolve(name, value); return ValueText(value); }
@@ -567,8 +573,8 @@ return setmetatable(env, { __index = index })
                 const std::uint64_t address = static_cast<std::uint64_t>(Integer("AddressValue"));
                 const std::uint64_t done = address + static_cast<std::uint64_t>(Integer("JumpSize"));
                 const auto& disassembler = m_engine.Disassembler();
-                const std::uint64_t start = disassembler.BackUp(Process(), address, 8, m_engine.CodeMap());
-                const int count = 16 + static_cast<int>(Span().size());
+                const std::uint64_t start = disassembler.BackUp(Process(), address, m_options.CodeContextLines, m_engine.CodeMap());
+                const int count = 2 * m_options.CodeContextLines + static_cast<int>(Span().size());
                 std::vector<std::string> out;
                 for (const Disasm::Instruction& instruction : disassembler.ReadMany(Process(), start, count, &m_engine.Symbols(), m_engine.CodeMap()))
                 {
@@ -656,8 +662,11 @@ return setmetatable(env, { __index = index })
                 else if (name == "CodeContext")
                 {
                     std::vector<std::string> out;
+                    const std::size_t around = static_cast<std::size_t>(m_options.CodeContextLines);
                     for (std::size_t index = 0; index < std::size(kLines); ++index)
                     {
+                        if (index + around < kAt || index >= kAt + spanCount + around)
+                            continue;
                         if (index == kAt)
                             out.push_back("// ---------- INJECTING HERE ----------");
                         if (index == kAt + spanCount)
@@ -961,6 +970,11 @@ return setmetatable(env, { __index = index })
             const Variable* variable = FindVariable(name);
             if (!variable)
                 return false;
+            if (SwitchedOff(name))
+            {
+                value = std::string();
+                return true;
+            }
             if (m_request.SampleValues && !Live() && Sample(name, value))
             {
                 m_memo[name] = value;
@@ -1247,7 +1261,7 @@ return setmetatable(env, { __index = index })
                         throw Fail(ErrorCode::TemplateRequirement, "Required context variable '" + name + "' is not provided by any registered provider.", {}, name);
                     Value value;
                     context.Resolve(name, value);
-                    if (Empty(value))
+                    if (Empty(value) && !context.SwitchedOff(name))
                         throw Fail(ErrorCode::TemplateRequirement, "Required context variable '" + name + "' could not be resolved.", variable->Hint ? variable->Hint : "", name);
                 }
             }
@@ -1275,6 +1289,8 @@ return setmetatable(env, { __index = index })
                 }
             }
             std::string text = render.Render(*source);
+            if (!options.ScriptInfo)
+                text.erase(0, text.find_first_not_of("\r\n"));   // the lines the script info left empty
             if (text.empty())
             {
                 Failure failure = Fail(ErrorCode::TemplateRender, "The template rendered no text");

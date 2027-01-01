@@ -465,7 +465,7 @@ Tools → Opcode Converter (`Ctrl+Alt+O`; also in the memory viewer's Tools menu
 
 ## Script templates
 
-AOB injection, code injection, full injection, pointer hook, conditional hook (cases by the state of a flag), byte patch and more, as files in the `templates` folder, sorted into categories by folder or by their settings, with inputs, includes and a preview. Templates of the Manifold Template Loader for Cheat Engine work unchanged. See [TEMPLATES.md](TEMPLATES.md).
+AOB injection, code injection, full injection, pointer hook, conditional hook (cases by the state of a flag), byte patch and more, as files in the `templates` folder, sorted into categories by folder or by their settings, with inputs, includes and a preview. Templates of the Manifold Template Loader for Cheat Engine work unchanged. Settings → Scripts → Templates decides whether they ask for the address and what script info and injection info they add. See [TEMPLATES.md](TEMPLATES.md).
 
 ## Pointer scan
 

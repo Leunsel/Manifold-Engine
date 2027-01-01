@@ -30,6 +30,20 @@ Templates that declare architectures are greyed out while a process of another a
 
 All three find the place by a unique byte pattern, as AOB injection does.
 
+## Settings for all templates
+
+Settings → Scripts → Templates:
+
+- **Ask for the Address**: off, templates never ask and always use the instruction selected in the memory viewer.
+- **Script Info**: the comment at the top of a script, `<< Header >>` in a template. *Edit* opens its text, `Header.CEA` in the template folder, in an Auto Assembler window; the first time the file is made from the built-in text. Delete the file to get that back.
+- **Injection Info**: the original code around the injection point, `<< CodeContext >>` and `<< InjectionInfo >>` in a template.
+- **Injection Info Lines**: how many instructions it shows on each side. *Default* is 8 for `CodeContext` and 1 for `InjectionInfo`.
+- **Spaces Between Bytes**: `48 8B 03` instead of `488B03` in `InjectionInfo`.
+
+Of the built-in templates, AOB injection, pointer hook, conditional hook and byte patch have the script info, and AOB injection has the injection info.
+
+Script info and injection info that are switched off are empty values. A template that lists them in `Requires` still generates.
+
 ## The Templates window
 
 Template → Manage Templates... opens a window for all templates. Template → Save Script as Template... in an Auto Assembler window starts a new template from the script in it.
@@ -49,7 +63,7 @@ A template is a `.CEA` file. Next to it, a `.Settings.lua` file with the same na
 
 ```
 templates/
-├── Header.CEA                        rendered by << Header >>
+├── Header.CEA                        the script info, rendered by << Header >>
 ├── Partials/                         fragments for include(), not listed in the menu
 │   └── Notes.CEA
 ├── Pointer Hook.CEA

@@ -309,6 +309,18 @@ namespace Manifold::Templates
         return Status::Success();
     }
 
+    Status CreateHeader(const Library& library, const std::filesystem::path& root, std::filesystem::path& file)
+    {
+        file = root / L"Header.CEA";
+        std::error_code error;
+        if (std::filesystem::exists(file, error))
+            return Status::Success();
+        const auto header = library.Header();
+        if (!header || !WriteFile(file, header->Text))
+            return Failed("Could not write " + PathText(file));
+        return Status::Success();
+    }
+
     Status SaveScript(const TemplateInfo& info, const std::string& script)
     {
         if (info.BuiltIn || info.ScriptPath.empty())

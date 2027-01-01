@@ -7,12 +7,7 @@ namespace Manifold::Templates
     namespace
     {
         constexpr std::array<std::string_view, 1> kFile0 = {
-            std::string_view(R"MTPL({ Game   : << Process >>
-  Date   : << Date >>
-  Author :
-
-  Describe what this script changes.
-}
+            std::string_view(R"MTPL(<< Header >>
 
 [ENABLE]
 

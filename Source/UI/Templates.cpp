@@ -65,6 +65,21 @@ namespace Manifold::UI
         return Folder();
     }
 
+    Templates::GenerationOptions TemplateOptions(const Settings& settings)
+    {
+        Templates::GenerationOptions options;
+        options.UseSelection = !settings.TemplateAskAddress;
+        options.ScriptInfo = settings.TemplateScriptInfo;
+        options.InjectionInfo = settings.TemplateInjectionInfo;
+        options.InjectionInfoRemoveSpaces = !settings.TemplateInjectionSpaces;
+        if (settings.TemplateInjectionLines > 0)
+        {
+            options.CodeContextLines = settings.TemplateInjectionLines;
+            options.InjectionInfoLines = 2 * settings.TemplateInjectionLines + 1;
+        }
+        return options;
+    }
+
     TemplateRunner::TemplateRunner(Workspace& workspace) : m_workspace(workspace), m_engine(workspace.Core()),
         m_inputs("templateinputs", ICON_FA_MAGIC, "Template inputs"),
         m_previewDialog("templatepreview", ICON_FA_EYE, "Template Preview", ImVec2(760.0f, 540.0f)),
@@ -267,6 +282,7 @@ namespace Manifold::UI
         Templates::GenerationRequest request;
         request.Address = m_address;
         request.Use14ByteJump = g_use14ByteJump;
+        request.Options = TemplateOptions(m_engine.Options());
         request.Inputs = std::move(inputs);
         request.Ask.Ask = [](const std::string& title, const std::string& message, const std::string& value) -> std::optional<std::string>
         {

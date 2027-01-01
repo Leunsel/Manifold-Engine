@@ -18,6 +18,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -516,6 +517,15 @@ namespace Manifold::Tests
             library.Load(state);
             CHECK(library.Find("manifold.builtin.call-lua") && library.Find("manifold.builtin.call-lua")->BuiltIn);
 
+            // the script info to edit: a copy of the built-in one, and never written over once it is there
+            std::filesystem::path header;
+            CHECK(CreateHeader(library, folder, header).Ok() && header == folder / "Header.CEA");
+            CHECK_MSG(ReadBack(folder / "Header.CEA").find("<< Process >>") != std::string::npos, "the script info to edit does not start as the built-in one");
+            WriteText(folder / "Header.CEA", "{ mine }");
+            CHECK(CreateHeader(library, folder, header).Ok());
+            CHECK_EQ(ReadBack(folder / "Header.CEA"), std::string("{ mine }"));
+            std::filesystem::remove(folder / "Header.CEA");
+
             const std::filesystem::path source = root / "import";
             WriteText(source / "One.CEA", "1");
             WriteText(source / "One.Settings.lua", "return { Caption = \"One\" }");
@@ -691,6 +701,64 @@ namespace Manifold::Tests
                     const Asm::AaResult check = engine.AutoAssemble(*result.Text, true);
                     CHECK_MSG(check.Ok(), check.Error.Text + "\n" + *result.Text);
                 }
+            }
+            engine.CloseProcess();
+        }
+
+        // The program's switches for what a template asks and adds. They hold for every template, also for one that says it needs the value.
+        void InfoOptions(Engine& engine, const std::filesystem::path& folder)
+        {
+            WriteText(folder / "Info.CEA", "<< Header >>\n\n[ENABLE]\n{\n<< InjectionInfo >>\n}\n");
+            WriteText(folder / "Info.Settings.lua", "return { SchemaVersion = 2, Id = \"test.info\", Requires = { \"Header\", \"InjectionInfo\", \"CodeContext\" } }");
+            Library library(folder);
+            library.Load(engine.Lua().State());
+            GenerationRequest request;
+            request.SampleValues = true;
+            const auto text = [&](const char* id)
+                {
+                    const GenerationResult result = Run(engine, library, id, request);
+                    return result.Text.value_or(Describe(result.Failure, id));
+                };
+            const auto has = [](const std::string& all, const char* part) { return all.find(part) != std::string::npos; };
+            const std::string plain = text("manifold.builtin.aob-injection");
+            CHECK_MSG(plain.starts_with("{\n   Process : Game.exe\n") && has(plain, "INJECTING HERE") && has(plain, "Game.exe+1255B50: ") && has(plain, "Game.exe+1255B6B: "), plain);
+
+            request.Options.CodeContextLines = 1;
+            const std::string narrow = text("manifold.builtin.aob-injection");
+            CHECK_MSG(has(narrow, "Game.exe+1255B59: ") && has(narrow, "INJECTING HERE") && has(narrow, "Game.exe+1255B62: ") && !has(narrow, "Game.exe+1255B56: ") && !has(narrow, "Game.exe+1255B67: "), narrow);
+
+            request.Options.ScriptInfo = false;
+            CHECK_MSG(text("manifold.builtin.aob-injection").starts_with("[ENABLE]\n"), "without the script info a script does not start with its first line:\n" + text("manifold.builtin.aob-injection"));
+            request.Options.InjectionInfo = false;
+            const std::string bare = text("manifold.builtin.aob-injection");
+            CHECK_MSG(!has(bare, "INJECTING HERE") && !has(bare, "INJECTION POINT") && !has(bare, "{"), bare);
+            CHECK_EQ(text("test.info"), std::string("[ENABLE]\n{\n\n}\n"));
+
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            request = {};
+            request.Address = reinterpret_cast<std::uint64_t>(&RunTemplateTests);
+            int asked = 0;
+            request.Ask.Ask = [&](const std::string& title, const std::string&, const std::string& value) -> std::optional<std::string>
+                {
+                    asked += title == "Injection Address";
+                    return value;
+                };
+            CHECK(Run(engine, library, "manifold.builtin.code-injection", request).Ok());
+            CHECK_EQ(asked, 1);
+            request.Options.UseSelection = true;
+            const GenerationResult selected = Run(engine, library, "manifold.builtin.code-injection", request);
+            CHECK_MSG(selected.Ok(), Describe(selected.Failure, "Code injection"));
+            CHECK_EQ(asked, 1);
+            request.Options.CodeContextLines = 2;
+            const std::string live = Run(engine, library, "manifold.builtin.aob-injection", request).Text.value_or("");
+            const std::size_t from = live.find("// ORIGINAL CODE");
+            const std::size_t here = live.find("// ---------- INJECTING HERE");
+            const std::size_t done = live.find("// ---------- DONE INJECTING");
+            CHECK_MSG(from != std::string::npos && here != std::string::npos && done != std::string::npos, live);
+            if (from != std::string::npos && here != std::string::npos && done != std::string::npos)
+            {
+                CHECK_EQ(std::count(live.begin() + static_cast<std::ptrdiff_t>(from), live.begin() + static_cast<std::ptrdiff_t>(here), '\n'), std::ptrdiff_t(2 + 2));  // its title, an empty line and two instructions
+                CHECK_EQ(std::count(live.begin() + static_cast<std::ptrdiff_t>(done), live.end(), '\n'), std::ptrdiff_t(1 + 2 + 1));                                 // the marker, two instructions and the bracket
             }
             engine.CloseProcess();
         }
@@ -1021,6 +1089,7 @@ namespace Manifold::Tests
         Manager(engine, root);
         BuiltIns(engine);
         Live(engine);
+        InfoOptions(engine, root / "info");
         HookTemplates(engine);
         CallsOfNamedFunctions(engine);
         CallsOutsideTheModules(engine);
