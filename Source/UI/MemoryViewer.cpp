@@ -1605,7 +1605,7 @@ namespace Manifold::UI
         case Command::SymbolsAndModules: m_workspace.OpenSymbols(); break;
         case Command::DissectCode: m_workspace.OpenCodeDissect(); break;
         case Command::DissectData: m_workspace.OpenStructure(hexCell); break;
-        case Command::ViewerAutoAssemble: m_workspace.OpenScript(Asm::CheatTableTemplate()); break;
+        case Command::ViewerAutoAssemble: m_workspace.OpenAutoAssembler(); break;
         case Command::ViewerLuaEngine: m_workspace.OpenLua(); break;
         case Command::InjectLibrary: m_injectOpen = true; break;
         case Command::AllocateMemory: m_allocateOpen = true; break;

@@ -45,6 +45,8 @@ namespace Manifold::Templates
     std::filesystem::path SettingsPathOf(const TemplateInfo& info);
 
     Status CreateTemplate(const std::filesystem::path& root, const SettingsForm& form, const std::string& script, std::filesystem::path* created = nullptr);
+    // The script info of the folder; written from the one in use when the folder has none yet.
+    Status CreateHeader(const Library& library, const std::filesystem::path& root, std::filesystem::path& file);
     Status SaveScript(const TemplateInfo& info, const std::string& script);
     Status SaveSettingsText(const TemplateInfo& info, const std::string& text);
     Status DuplicateTemplate(const Library& library, const TemplateInfo& info, const std::filesystem::path& root, bool keepId, std::string* newId = nullptr);

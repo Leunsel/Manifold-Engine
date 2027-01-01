@@ -7,6 +7,7 @@
 #include "Core/RuntimeLog.h"
 #include "Core/Text.h"
 #include "Layout/Layout.h"
+#include "Lua/InputBox.h"
 #include "Lua/LuaEngine.h"
 #include "Table/CheatTable.h"
 #include "Target/Mono.h"
@@ -17,6 +18,9 @@
 #include "Target/Process.h"
 #include "Target/RemoteCall.h"
 #include "UI/MonoWindow.h"
+#include "UI/ScriptWindow.h"
+#include "UI/TemplateManager.h"
+#include "UI/Templates.h"
 #include "UI/Theme.h"
 #include "UI/UnrealWindow.h"
 #include "UI/UiHost.h"
@@ -4923,6 +4927,18 @@ namespace Manifold::Tests
         {
             friend constexpr auto Private(Tag) { return Member; }
         };
+        struct ScriptsTag {};
+        constexpr auto Private(ScriptsTag);
+        template struct Reach<ScriptsTag, &Workspace::m_scripts>;
+        struct TemplateManagerTag {};
+        struct DraftTag {};
+        struct PreviewTag {};
+        constexpr auto Private(TemplateManagerTag);
+        constexpr auto Private(DraftTag);
+        constexpr auto Private(PreviewTag);
+        template struct Reach<TemplateManagerTag, &Workspace::m_templateManager>;
+        template struct Reach<DraftTag, &UI::TemplateManager::m_draft>;
+        template struct Reach<PreviewTag, &UI::TemplateManager::m_previewText>;
         struct OpenObjectTag {};
         struct FilterTag {};
         struct FieldsTag {};
@@ -4950,6 +4966,104 @@ namespace Manifold::Tests
         template struct Reach<EditMemberTag, &UI::MonoWindow::m_editMember>;
         template struct Reach<ExpandNodeTag, &Target::UnityExplorer::DoExpandNode>;
         template struct Reach<ExpandSceneTag, &Target::UnityExplorer::DoExpandScene>;
+
+        // A new Auto Assembler window is empty, or starts with the two sections when the setting says so, whichever way it is opened.
+        // A .CEA file opens in one too, not in a Lua window.
+        void NewScriptWindows()
+        {
+            for (const bool empty : { true, false })
+            {
+                Settings settings;
+                CHECK(settings.ScriptsStartEmpty);
+                settings.ScriptsStartEmpty = empty;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                const auto& scripts = workspace.*Private(ScriptsTag{});
+                const auto opened = [&](const char* way, const std::function<void()>& open)
+                    {
+                        const std::size_t count = scripts.size();
+                        open();
+                        frames.Frames(workspace, 3);
+                        CHECK_MSG(scripts.size() == count + 1, std::string(way) + " opened no script window");
+                        if (scripts.size() == count + 1)
+                            CHECK_MSG(scripts.back()->Text() == (empty ? std::string() : Asm::CheatTableTemplate()), std::string(way) + " opened a window with \"" + scripts.back()->Text() + "\"");
+                    };
+                opened("the main window's command", [&] { workspace.Run(Command::OpenAutoAssembler); });
+                opened("a link", [&] { CHECK(workspace.OpenNamed("script")); });
+                opened("a script window", [&] { frames.Press(workspace, scripts.back()->WindowId(), ImGuiKey_N, ImGuiMod_Ctrl); });
+                workspace.OpenMemoryViewer(engine.Process()->MainModule().value().Base + 0x1000, false);
+                frames.Frames(workspace, 5);
+                opened("the memory viewer", [&] { frames.Press(workspace, InnerWindow("##codearea"), ImGuiKey_A, ImGuiMod_Ctrl); });
+
+                const std::filesystem::path file = TestFolder() / L"info.CEA";
+                std::ofstream(file, std::ios::binary) << "{ info }";
+                const UI::ScriptWindow* const window = workspace.OpenScriptFile(file);
+                frames.Frames(workspace, 3);
+                CHECK(window && window->Text() == "{ info }");
+                bool assembler = false;
+                for (const ImGuiWindow* shown : ImGui::GetCurrentContext()->Windows)
+                    assembler = assembler || (window && std::string(shown->Name).ends_with(window->WindowId()) && std::string(shown->Name).starts_with(ICON_FA_CODE));
+                CHECK_MSG(assembler, "a .CEA file does not open in an Auto Assembler window");
+            }
+        }
+
+        // What the settings mean for the templates; without a number of lines each comment keeps the one it always had.
+        void TemplateSettings()
+        {
+            Settings settings;
+            Templates::GenerationOptions options = UI::TemplateOptions(settings);
+            CHECK(!options.UseSelection && options.ScriptInfo && options.InjectionInfo && options.InjectionInfoRemoveSpaces);
+            CHECK(options.InjectionInfoLines == 3 && options.CodeContextLines == 8);
+            settings.TemplateAskAddress = settings.TemplateScriptInfo = settings.TemplateInjectionInfo = false;
+            settings.TemplateInjectionSpaces = true;
+            settings.TemplateInjectionLines = 2;
+            options = UI::TemplateOptions(settings);
+            CHECK(options.UseSelection && !options.ScriptInfo && !options.InjectionInfo && !options.InjectionInfoRemoveSpaces);
+            CHECK(options.InjectionInfoLines == 5 && options.CodeContextLines == 2);
+
+            // the program generates with them, and the Templates window shows the same and follows a change
+            settings = {};
+            settings.TemplateAskAddress = settings.TemplateScriptInfo = false;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            int asked = 0;
+            Lua::DialogProvider user;
+            user.AskText = [&](const std::string& title, const std::string&, const std::string& value) -> std::optional<std::string>
+                {
+                    asked += title == "Injection Address";
+                    return value;
+                };
+            Lua::SetDialogProvider(user);
+            workspace.OpenTemplateManager("manifold.builtin.aob-injection");
+            frames.Frames(workspace, 40);
+            UI::TemplateManager& manager = *(workspace.*Private(TemplateManagerTag{}));
+            const std::string& preview = manager.*Private(PreviewTag{});
+            CHECK_MSG(preview.starts_with("[ENABLE]"), preview);
+            CHECK((manager.*Private(DraftTag{})).has_value());
+            if (auto& draft = manager.*Private(DraftTag{}))
+                draft->Script = "<< InjectionInfo >>";
+            frames.Frames(workspace, 40);
+            CHECK_EQ(std::count(preview.begin(), preview.end(), '\n'), std::ptrdiff_t(2));
+            engine.Options().TemplateInjectionLines = 8;
+            frames.Frames(workspace, 40);
+            CHECK_MSG(std::count(preview.begin(), preview.end(), '\n') > 2, "the preview does not follow the number of lines:\n" + preview);
+            engine.Options().TemplateInjectionSpaces = true;
+            frames.Frames(workspace, 40);
+            CHECK_MSG(preview.find("48 8B 81") != std::string::npos, "the preview does not follow the spaces:\n" + preview);
+
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UI::TemplateRunner runner(workspace);
+            CHECK(runner.Choose("manifold.builtin.aob-injection", reinterpret_cast<std::uint64_t>(&Asm::CheatTableTemplate)));
+            frames.Frame([&] { runner.Draw(); });
+            const std::string made = runner.TakeText().value_or("");
+            CHECK_MSG(made.starts_with("[ENABLE]") && asked == 0, "the settings do not reach a generated script, asked for " + std::to_string(asked) + " addresses:\n" + made);
+            Lua::ClearDialogProvider();
+        }
 
         // The test target as a Unity game, opened with its classes read, and the Mono window over it.
         struct UnityGame
@@ -6879,6 +6993,8 @@ namespace Manifold::Tests
             ScriptModalOfAHiddenWindow();
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             ModulesReadAgainWhileDrawn();
+            NewScriptWindows();
+            TemplateSettings();
             PatchesOfOneModule(target);
             return Totals().Failures - before;
         }

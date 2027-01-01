@@ -18,9 +18,13 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <sstream>
 
 namespace Manifold::Tests
@@ -513,6 +517,15 @@ namespace Manifold::Tests
             library.Load(state);
             CHECK(library.Find("manifold.builtin.call-lua") && library.Find("manifold.builtin.call-lua")->BuiltIn);
 
+            // the script info to edit: a copy of the built-in one, and never written over once it is there
+            std::filesystem::path header;
+            CHECK(CreateHeader(library, folder, header).Ok() && header == folder / "Header.CEA");
+            CHECK_MSG(ReadBack(folder / "Header.CEA").find("<< Process >>") != std::string::npos, "the script info to edit does not start as the built-in one");
+            WriteText(folder / "Header.CEA", "{ mine }");
+            CHECK(CreateHeader(library, folder, header).Ok());
+            CHECK_EQ(ReadBack(folder / "Header.CEA"), std::string("{ mine }"));
+            std::filesystem::remove(folder / "Header.CEA");
+
             const std::filesystem::path source = root / "import";
             WriteText(source / "One.CEA", "1");
             WriteText(source / "One.Settings.lua", "return { Caption = \"One\" }");
@@ -562,7 +575,8 @@ namespace Manifold::Tests
             Library library;
             library.Load(engine.Lua().State());
             CHECK(library.Problems().empty());
-            for (const char* id : { "manifold.builtin.aob-injection", "manifold.builtin.code-injection", "manifold.builtin.full-injection", "manifold.builtin.cheat-table-framework", "manifold.builtin.call-lua" })
+            for (const char* id : { "manifold.builtin.aob-injection", "manifold.builtin.code-injection", "manifold.builtin.full-injection", "manifold.builtin.cheat-table-framework", "manifold.builtin.call-lua",
+                "manifold.builtin.pointer-hook", "manifold.builtin.conditional-hook", "manifold.builtin.byte-patch" })
             {
                 const TemplateInfo* info = library.Find(id);
                 CHECK_MSG(info && info->BuiltIn && !info->InSubMenu && info->Category == "Manifold Engine", id);
@@ -690,6 +704,213 @@ namespace Manifold::Tests
             }
             engine.CloseProcess();
         }
+
+        // The program's switches for what a template asks and adds. They hold for every template, also for one that says it needs the value.
+        void InfoOptions(Engine& engine, const std::filesystem::path& folder)
+        {
+            WriteText(folder / "Info.CEA", "<< Header >>\n\n[ENABLE]\n{\n<< InjectionInfo >>\n}\n");
+            WriteText(folder / "Info.Settings.lua", "return { SchemaVersion = 2, Id = \"test.info\", Requires = { \"Header\", \"InjectionInfo\", \"CodeContext\" } }");
+            Library library(folder);
+            library.Load(engine.Lua().State());
+            GenerationRequest request;
+            request.SampleValues = true;
+            const auto text = [&](const char* id)
+                {
+                    const GenerationResult result = Run(engine, library, id, request);
+                    return result.Text.value_or(Describe(result.Failure, id));
+                };
+            const auto has = [](const std::string& all, const char* part) { return all.find(part) != std::string::npos; };
+            const std::string plain = text("manifold.builtin.aob-injection");
+            CHECK_MSG(plain.starts_with("{\n   Process : Game.exe\n") && has(plain, "INJECTING HERE") && has(plain, "Game.exe+1255B50: ") && has(plain, "Game.exe+1255B6B: "), plain);
+
+            request.Options.CodeContextLines = 1;
+            const std::string narrow = text("manifold.builtin.aob-injection");
+            CHECK_MSG(has(narrow, "Game.exe+1255B59: ") && has(narrow, "INJECTING HERE") && has(narrow, "Game.exe+1255B62: ") && !has(narrow, "Game.exe+1255B56: ") && !has(narrow, "Game.exe+1255B67: "), narrow);
+
+            request.Options.ScriptInfo = false;
+            CHECK_MSG(text("manifold.builtin.aob-injection").starts_with("[ENABLE]\n"), "without the script info a script does not start with its first line:\n" + text("manifold.builtin.aob-injection"));
+            request.Options.InjectionInfo = false;
+            const std::string bare = text("manifold.builtin.aob-injection");
+            CHECK_MSG(!has(bare, "INJECTING HERE") && !has(bare, "INJECTION POINT") && !has(bare, "{"), bare);
+            CHECK_EQ(text("test.info"), std::string("[ENABLE]\n{\n\n}\n"));
+
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            request = {};
+            request.Address = reinterpret_cast<std::uint64_t>(&RunTemplateTests);
+            int asked = 0;
+            request.Ask.Ask = [&](const std::string& title, const std::string&, const std::string& value) -> std::optional<std::string>
+                {
+                    asked += title == "Injection Address";
+                    return value;
+                };
+            CHECK(Run(engine, library, "manifold.builtin.code-injection", request).Ok());
+            CHECK_EQ(asked, 1);
+            request.Options.UseSelection = true;
+            const GenerationResult selected = Run(engine, library, "manifold.builtin.code-injection", request);
+            CHECK_MSG(selected.Ok(), Describe(selected.Failure, "Code injection"));
+            CHECK_EQ(asked, 1);
+            request.Options.CodeContextLines = 2;
+            const std::string live = Run(engine, library, "manifold.builtin.aob-injection", request).Text.value_or("");
+            const std::size_t from = live.find("// ORIGINAL CODE");
+            const std::size_t here = live.find("// ---------- INJECTING HERE");
+            const std::size_t done = live.find("// ---------- DONE INJECTING");
+            CHECK_MSG(from != std::string::npos && here != std::string::npos && done != std::string::npos, live);
+            if (from != std::string::npos && here != std::string::npos && done != std::string::npos)
+            {
+                CHECK_EQ(std::count(live.begin() + static_cast<std::ptrdiff_t>(from), live.begin() + static_cast<std::ptrdiff_t>(here), '\n'), std::ptrdiff_t(2 + 2));  // its title, an empty line and two instructions
+                CHECK_EQ(std::count(live.begin() + static_cast<std::ptrdiff_t>(done), live.end(), '\n'), std::ptrdiff_t(1 + 2 + 1));                                 // the marker, two instructions and the bracket
+            }
+            engine.CloseProcess();
+        }
+
+        // The pointer, conditional and byte patch templates, switched on for real over a function of this program: the code around the place
+        // keeps working in every state of the flag, and the bytes are back once the script is off.
+        void HookTemplates(Engine& engine)
+        {
+            struct Object
+            {
+                std::uint8_t Head[16];
+                std::uint32_t Value;
+            };
+            // Twice the same code but for the number in the cmp, so only the instruction before the place tells where it is.
+            static std::uint8_t code[2][128];
+            for (std::uint8_t i = 0; i < 2; ++i)
+            {
+                // cmp edx,5 / mov [rcx+10],edx / mov eax,[rcx+10] / sete al / movzx eax,al / ret
+                const std::uint8_t body[] = { 0x83, 0xFA, static_cast<std::uint8_t>(5 + i), 0x89, 0x51, 0x10, 0x8B, 0x41, 0x10, 0x0F, 0x94, 0xC0, 0x0F, 0xB6, 0xC0, 0xC3 };
+                std::memset(code[i], 0x90, sizeof(code[i]));
+                std::memcpy(code[i] + 32, body, sizeof(body));
+            }
+            std::uint8_t before[sizeof(code)];
+            std::memcpy(before, code, sizeof(code));
+            const std::uint8_t* const site = code[0] + 35;
+            DWORD protection = 0;
+            CHECK(::VirtualProtect(code, sizeof(code), PAGE_EXECUTE_READWRITE, &protection));
+            const auto call = reinterpret_cast<std::uint32_t (*)(Object*, std::uint32_t)>(code[0] + 32);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            Library library;
+            library.Load(engine.Lua().State());
+
+            const auto symbol = [&](const char* name) { return reinterpret_cast<std::uint8_t*>(engine.Symbols().Resolve(name).value_or(0)); };
+            bool wide = false;
+            const auto whileOn = [&](const std::string& id, std::map<std::string, Value> inputs, const std::function<void(std::string&)>& edit, const std::function<void()>& check)
+                {
+                    GenerationRequest request;
+                    request.Address = reinterpret_cast<std::uint64_t>(site);
+                    request.Use14ByteJump = wide;
+                    request.Inputs = std::move(inputs);
+                    request.Ask.Ask = [](const std::string& title, const std::string&, const std::string& value) -> std::optional<std::string> { return title == "Hook Name" ? "Player" : value; };
+                    const GenerationResult result = Run(engine, library, id, request);
+                    CHECK_MSG(result.Ok(), Describe(result.Failure, id));
+                    if (!result.Text)
+                        return;
+                    std::string script = *result.Text;
+                    CHECK_MSG(script.find("\nPlayerHook+3:\n") != std::string::npos || script.find("\nPlayerPatch+3:\n") != std::string::npos, "the place was found without the instruction before it, so its offset is not tested");
+                    edit(script);
+                    // All Auto Assembler windows share one memory: what the script of another one holds stays.
+                    Asm::AaMemory memory;
+                    CHECK(engine.AutoAssemble("alloc(other,$100)\nregistersymbol(other)\n", Asm::AaSection::Whole, memory, false, "other").Ok());
+                    const Asm::AaResult on = engine.AutoAssemble(script, Asm::AaSection::Enable, memory, false, "test");
+                    CHECK_MSG(on.Ok() && on.Warnings.empty(), id + ": " + (on.Warnings.empty() ? on.Error.Text : on.Warnings.front().Text) + "\n" + script);
+                    if (on.Ok())
+                    {
+                        CHECK_MSG(std::memcmp(code, before, sizeof(code)) != 0, id + " changes nothing");
+                        check();
+                        const Asm::AaResult off = engine.AutoAssemble(script, Asm::AaSection::Disable, memory, false, "test");
+                        CHECK_MSG(off.Ok(), id + ": " + off.Error.Text + "\n" + script);
+                        const std::vector<Target::UserSymbol> left = engine.Symbols().Registered();
+                        CHECK_MSG(memory.Allocations.size() == 1 && memory.Allocations.front().Name == "other" && left.size() == 1 && left.front().Name == "other",
+                            id + " switched off leaves " + std::to_string(memory.Allocations.size()) + " blocks and " + std::to_string(left.size()) + " symbols, not the one of another script");
+                    }
+                    (void)engine.AutoAssemble("dealloc(*)\nunregistersymbol(*)\n", Asm::AaSection::Whole, memory, false, "other");
+                    CHECK_MSG(std::memcmp(code, before, sizeof(code)) == 0, id + " leaves other bytes than it found: " + HexBytes(std::span<const std::uint8_t>(site, 16)));
+                    std::memcpy(code, before, sizeof(code));
+                };
+            const auto asIs = [](std::string&) {};
+
+            constexpr int kCases = 16;
+            Object object{};
+            for (const bool longJump : { false, true })
+            {
+                wide = longJump;
+                whileOn("manifold.builtin.pointer-hook", {}, asIs, [&]
+                    {
+                        CHECK_EQ(call(&object, 5), 1u);
+                        CHECK_EQ(call(&object, 6), 0u);
+                        CHECK_EQ(object.Value, 6u);
+                        const std::uint8_t* const pointer = symbol("PlayerPtr");
+                        CHECK(pointer && *reinterpret_cast<Object* const*>(pointer) == &object);
+                    });
+
+                // each case writes a number of its own, so the value shows which one ran
+                const auto fillCases = [](std::string& script)
+                    {
+                        for (int number = 1; number <= kCases; ++number)
+                        {
+                            const std::string line = "// your code here";
+                            const std::size_t at = script.find(line);
+                            CHECK_MSG(at != std::string::npos, "no place for the code of case " + std::to_string(number) + "\n" + script);
+                            if (at != std::string::npos)
+                                script.replace(at, line.size(), "mov edx,#" + std::to_string(number * 111));
+                        }
+                        CHECK_MSG(script.find("// your code here") == std::string::npos, "more cases than asked for\n" + script);
+                    };
+                whileOn("manifold.builtin.conditional-hook", { { "Cases", std::int64_t(kCases) } }, fillCases, [&]
+                    {
+                        std::uint8_t* const flag = symbol("PlayerFlag");
+                        const std::uint8_t* const pointer = symbol("PlayerPtr");
+                        CHECK(flag && pointer);
+                        if (!flag || !pointer)
+                            return;
+                        CHECK_EQ(*flag, std::uint8_t(0));
+                        for (std::uint8_t state = 0; state <= kCases + 1; ++state)
+                        {
+                            for (const std::uint32_t value : { 5u, 6u })
+                            {
+                                *flag = state;
+                                object.Value = 0;
+                                // the game compares before the hook and uses the result behind it
+                                CHECK_MSG(call(&object, value) == (value == 5), "flag " + std::to_string(state) + " changes what the game compared");
+                                CHECK_EQ(object.Value, state == 0 || state > kCases ? value : state * 111u);
+                                CHECK_EQ(*flag, state > kCases ? std::uint8_t(0) : state);   // a state without a case switches itself off
+                            }
+                        }
+                        CHECK(*reinterpret_cast<Object* const*>(pointer) == &object);
+                    });
+            }
+            wide = false;
+
+            const auto written = [&](std::size_t count) { return HexBytes(std::span<const std::uint8_t>(site, count)); };
+            whileOn("manifold.builtin.byte-patch", {}, asIs, [&]
+                {
+                    CHECK_EQ(written(6), std::string("90 90 90 8B 41 10"));   // the instruction picked and nothing behind it
+                    object.Value = 77;
+                    CHECK_EQ(call(&object, 5), 1u);
+                    CHECK_EQ(object.Value, 77u);
+                });
+            whileOn("manifold.builtin.byte-patch", { { "Bytes", std::string("c3") } }, asIs, [&] { CHECK_EQ(written(6), std::string("C3 90 90 8B 41 10")); });
+            for (const char* bytes : { "B8 2A 00 00 00 C3", "b82a000000c3", " B8 2a 0 0 0 C3 ", "B8,2A,00,00,00,C3", "B8, 2A, 0, 0, 0, C3" })
+                whileOn("manifold.builtin.byte-patch", { { "Bytes", std::string(bytes) } }, asIs, [&]
+                    {
+                        const std::string now = written(6);
+                        CHECK_MSG(now == "B8 2A 00 00 00 C3", std::string("\"") + bytes + "\" became " + now);
+                        if (now == "B8 2A 00 00 00 C3")
+                            CHECK_EQ(call(&object, 5), 42u);
+                    });
+            // longer than the instructions a hook would replace: all of it comes back too
+            whileOn("manifold.builtin.byte-patch", { { "Bytes", std::string("90 90 90 B8 2A 00 00 00 C3") } }, asIs, [&] { CHECK_EQ(call(&object, 5), 42u); });
+            {
+                GenerationRequest request;
+                request.Address = reinterpret_cast<std::uint64_t>(site);
+                request.Inputs = { { "Bytes", std::string("B8 ZZ") } };
+                const std::string script = Run(engine, library, "manifold.builtin.byte-patch", request).Text.value_or("");
+                Asm::AaMemory memory;
+                CHECK_MSG(!script.empty() && !engine.AutoAssemble(script, Asm::AaSection::Enable, memory, false, "test").Ok() && std::memcmp(code, before, sizeof(code)) == 0, "bytes that are none were written\n" + script);
+            }
+            ::VirtualProtect(code, sizeof(code), protection, &protection);
+            engine.CloseProcess();
+        }
+
         // A PDB names functions like a label of the script (exit), or two functions alike. The code of a template means the function that is
         // called there; a name of a class stays when the assembler reads it as one word, and the comment about the place keeps every name.
         void CallsOfNamedFunctions(Engine& engine)
@@ -868,6 +1089,8 @@ namespace Manifold::Tests
         Manager(engine, root);
         BuiltIns(engine);
         Live(engine);
+        InfoOptions(engine, root / "info");
+        HookTemplates(engine);
         CallsOfNamedFunctions(engine);
         CallsOutsideTheModules(engine);
         Folder(engine);

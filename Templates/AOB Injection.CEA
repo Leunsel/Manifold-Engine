@@ -1,9 +1,4 @@
-{ Game   : << Process >>
-  Date   : << Date >>
-  Author :
-
-  Describe what this script changes.
-}
+<< Header >>
 
 [ENABLE]
 

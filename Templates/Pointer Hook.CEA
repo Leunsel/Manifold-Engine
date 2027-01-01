@@ -1,0 +1,36 @@
+<< Header >>
+
+[ENABLE]
+
+<< ScanModule >>
+<< AssertBytes >>
+<< Alloc >>
+
+label(o_<< HookName >> r_<< HookName >>)
+label(<< HookName >>Ptr)
+
+n_<< HookName >>:
+  mov [<< HookName >>Ptr],<< BaseAddressRegister >>
+
+o_<< HookName >>:
+<< OriginalOpcodes >>
+  jmp r_<< HookName >>
+
+<< HookName >>Ptr:
+  << PointerType >> 0
+
+<< HookNameParsed >><< AoBOffset >>:
+  << JumpType >> n_<< HookName >>
+<% if NopPadding ~= "" then %>
+  << trim(NopPadding) >>
+<% end %>
+r_<< HookName >>:
+registersymbol(<< HookNameParsed >> << HookName >>Ptr)
+
+[DISABLE]
+
+<< HookNameParsed >><< AoBOffset >>:
+  db << OriginalBytes >>
+
+unregisterSymbol(<< HookNameParsed >> << HookName >>Ptr)
+dealloc(n_<< HookName >>)

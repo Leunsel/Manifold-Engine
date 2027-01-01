@@ -18,6 +18,7 @@ namespace Manifold::UI
 
     Templates::Library& TemplateLibrary(Engine& engine);
     std::filesystem::path TemplateFolder();
+    Templates::GenerationOptions TemplateOptions(const Settings& settings);
 
     class TemplateRunner
     {

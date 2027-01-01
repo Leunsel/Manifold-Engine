@@ -135,7 +135,7 @@ namespace Manifold::UI
         else if (window == "structure")
             OpenStructure(0);
         else if (window == "script")
-            OpenScript(Asm::CheatTableTemplate());
+            OpenAutoAssembler();
         else if (window == "lua")
             OpenLua();
         else if (window == "mono")
@@ -435,7 +435,7 @@ namespace Manifold::UI
         case Command::OpenShortcuts: OpenShortcuts(); break;
         case Command::OpenMemoryViewer: OpenMemoryViewer(0); break;
         case Command::OpenStructureDissect: OpenStructure(0); break;
-        case Command::OpenAutoAssembler: OpenScript(Asm::CheatTableTemplate()); break;
+        case Command::OpenAutoAssembler: OpenAutoAssembler(); break;
         case Command::OpenLuaEngine: OpenLua(); break;
         case Command::OpenMono: OpenMono(); break;
         case Command::OpenUnreal: OpenUnreal(); break;
@@ -679,6 +679,11 @@ namespace Manifold::UI
         StartAtTop(m_scripts.back()->WindowId());
     }
 
+    void Workspace::OpenAutoAssembler()
+    {
+        OpenScript(m_engine.Options().ScriptsStartEmpty ? std::string() : Asm::CheatTableTemplate());
+    }
+
     ScriptWindow* Workspace::ScriptFile(const std::filesystem::path& path)
     {
         std::error_code error;
@@ -702,7 +707,7 @@ namespace Manifold::UI
                 return nullptr;
             std::stringstream content;
             content << file.rdbuf();
-            m_scripts.push_back(std::make_unique<ScriptWindow>(*this, FreeNumber(m_scripts), content.str(), kNoRecord, true));
+            m_scripts.push_back(std::make_unique<ScriptWindow>(*this, FreeNumber(m_scripts), content.str(), kNoRecord, !EqualsNoCase(WideToUtf8(path.extension().wstring()), ".cea")));
             window = m_scripts.back().get();
             StartAtTop(window->WindowId());
             window->SetFile(path);

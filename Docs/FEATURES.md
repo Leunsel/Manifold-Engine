@@ -443,6 +443,7 @@ Cheat Engine's script language with `[ENABLE]`/`[DISABLE]`, `alloc`, `label`, `d
 - A new Auto Assembler or Lua script editor opens as a tab beside the editors already open, each tab with its own menus, keys and buttons.
 - With Shift held a tab can be dragged out into a window of its own.
 - Settings → Scripts → Script Editors → Open as Tabs switches back to one window per editor.
+- A new Auto Assembler window is empty; Settings → Scripts → New Scripts Start Empty, switched off, starts it with an `[ENABLE]` and a `[DISABLE]` section.
 - Optional step log: with Settings → Scripts → Log Auto Assembler Steps, or `{$log}` in one script, every command writes what it did to the Log window, such as where an AOB was found, where `alloc` put its memory, what `assert` compared and which bytes a write replaced. See [Step log](AUTO-ASSEMBLER.md#step-log).
 
 ### Code editor
@@ -467,7 +468,7 @@ Tools → Opcode Converter (`Ctrl+Alt+O`; also in the memory viewer's Tools menu
 
 ## Script templates
 
-AOB injection, code injection, full injection and more, as files in the `templates` folder, sorted into categories by folder or by their settings, with inputs, includes and a preview. Templates of the Manifold Template Loader for Cheat Engine work unchanged. See [TEMPLATES.md](TEMPLATES.md).
+AOB injection, code injection, full injection, pointer hook, conditional hook (cases by the state of a flag), byte patch and more, as files in the `templates` folder, sorted into categories by folder or by their settings, with inputs, includes and a preview. Templates of the Manifold Template Loader for Cheat Engine work unchanged. Settings → Scripts → Templates decides whether they ask for the address and what script info and injection info they add. See [TEMPLATES.md](TEMPLATES.md).
 
 ## Pointer scan
 

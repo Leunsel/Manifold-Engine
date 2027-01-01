@@ -1,0 +1,31 @@
+<%
+-- "B8 01 C3", "B801C3" and "B8,1,C3" are the same bytes; NOPs fill up to the end of the instruction.
+local patch = {}
+for token in Bytes:gmatch("[^%s,]+") do
+    for pair in (#token % 2 == 1 and "0" .. token or token):gmatch("..") do patch[#patch + 1] = pair:upper() end
+end
+while #patch < SelectionSize do patch[#patch + 1] = "90" end
+%>
+<< Header >>
+
+[ENABLE]
+
+<< ScanModule >>
+assert(<< HookNameParsed >><< AoBOffset >>,<< bytesPrefix(OriginalBytes, #patch) >>)
+alloc(z_<< HookName >>,<< #patch >>)
+
+z_<< HookName >>:
+  readMem(<< HookNameParsed >><< AoBOffset >>,<< #patch >>)
+
+<< HookNameParsed >><< AoBOffset >>:
+  db << table.concat(patch, " ") >>
+
+registersymbol(<< HookNameParsed >> z_<< HookName >>)
+
+[DISABLE]
+
+<< HookNameParsed >><< AoBOffset >>:
+  readMem(z_<< HookName >>,<< #patch >>)
+
+unregisterSymbol(<< HookNameParsed >> z_<< HookName >>)
+dealloc(z_<< HookName >>)

@@ -102,6 +102,12 @@ namespace Manifold
         bool LuaConsoleHex = false;
         bool LuaDocsPanel = false;
         bool AutoAssemblerLog = false;
+        bool ScriptsStartEmpty = true;
+        bool TemplateAskAddress = true;
+        bool TemplateScriptInfo = true;
+        bool TemplateInjectionInfo = true;
+        int TemplateInjectionLines = 0;  // on each side of the injection point, 0: as many as the templates show by default
+        bool TemplateInjectionSpaces = false;
         std::vector<std::string> AutoAttach;
         bool AutoAttachEnabled = false;
         TableScriptPolicy TableScripts = TableScriptPolicy::Ask;
