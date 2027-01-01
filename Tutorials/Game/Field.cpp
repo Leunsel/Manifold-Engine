@@ -195,8 +195,11 @@ namespace Tutorial
             const bool hit = pip.Flash > 0.0f;
             pen.Disc(pip.X, std::min(pip.Y, 0.0f), 0.5f, WithAlpha(kInk, 0.35f), 0.07f);
             Chip(Stretched(pen, pip).From(0.0f, 0.0f, 0.78f, 0.78f), hit ? Face::Hurt : won ? Face::Happy : Face::Calm, Step(pip), hit, ManifoldTheme::AddressText);
-            if (!won)
-                Bar(pen, pip.X, pip.Y + 1.7f, "Pip", pip.Health, ManifoldTheme::AddressText);
+            if (won)
+                return;
+            // Without the number: in a small window it would lie over yours.
+            Gauge(pen, pip.X - 1.2f, pip.X + 1.2f, pip.Y + 1.7f, Share(pip.Health), ManifoldTheme::AddressText);
+            pen.Text(pip.X, pip.Y + 2.04f, TextHeight(pen), ManifoldTheme::Text, "Pip");
         }
 
         // One of the hive: how healthy it is, is its secret.

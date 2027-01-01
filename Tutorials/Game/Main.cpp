@@ -173,7 +173,8 @@ namespace Tutorial
 
             static void Place(Fighter& fighter, int side, float x, float facing)
             {
-                fighter = { .X = x, .Health = kFull, .Shells = side == kYou ? kMagazine : 0, .Side = side, .Facing = facing, .Walk = 8.0f, .Jump = kJump, .Gravity = kGravity };
+                // ∑ Alone in a ring: the script of the hive may still run when somebody else is hit.
+                fighter = { .X = x, .Health = kFull, .Shells = side == kYou ? kMagazine : 0, .Side = side, .Facing = facing, .Walk = 8.0f, .Jump = kJump, .Gravity = kGravity, .Next = &fighter };
             }
 
             // Who stands where and how healthy they are is new every time.
@@ -252,7 +253,11 @@ namespace Tutorial
             void Swarm(Cast cast)
             {
                 for (Fighter*& bug : cast.Others)
+                {
+                    // ∑ Whoever freezes the way to the old addresses finds nobody there who is still hurt.
+                    bug->Health = kMostInHive;
                     bug = m_hive.Place<Fighter>();
+                }
                 Settle(cast);
             }
 
@@ -395,7 +400,7 @@ namespace Tutorial
                     return Restart(at, kFriendHit);
                 const Original& kept = Kept();
                 for (int i = 0; i < kReads; ++i)
-                    Task<Inspect>::Call(cast.Field->Owl, kept.Code, kept.Bytes, kept.Size);
+                    Task<Inspect>::Call(cast.Field->Owl, kept.Code, kept.Turned, kept.Size);
                 if (cast.Field->Owl.Found != 0)
                 {
                     Restore();
@@ -406,7 +411,7 @@ namespace Tutorial
                 Task<Walk>::Call(pip, direction, FieldWidth(kOwl));
                 if (direction != 0.0f)
                     Task<Turn>::Call(pip, direction);
-                const bool there = std::fabs(cast.You->X - kDoor) < kDoorHalf && std::fabs(pip.X - kDoor) < kDoorHalf + kBehind;
+                const bool there = std::fabs(cast.You->X - kDoor) < kDoorHalf && std::fabs(pip.X - kDoor) < kDoorHalf + kBehind && cast.You->Y < kBodyHeight && pip.Y < kBodyHeight;
                 return DoneOf(at) == kBothFell && there && m_ledger.Move(at, kEnd) ? kEnd : at;
             }
 
@@ -424,10 +429,12 @@ namespace Tutorial
                     shot.Side = 0;
                     if (level == kBoss)
                         return HitBoss(at, other);
+                    const int before = other.Health;
                     Task<Damage>::Call(other, kShot);
                     if (level == kHive)
                         return HitHive(at, cast);
-                    if (other.Health <= 0 && m_ledger.Move(at, at + (1u << i)))
+                    // ∑ Code that does nothing to them wins nothing either, also when their health was typed in.
+                    if (other.Health < before && other.Health <= 0 && m_ledger.Move(at, at + (1u << i)))
                         at += 1u << i;
                 }
                 return at;
@@ -438,9 +445,11 @@ namespace Tutorial
                 const unsigned shield = ShieldOf(boss);
                 if (DoneOf(at) != 0 || shield > kFull)
                     return at;
-                Task<Scramble>::Call(boss, std::max(static_cast<int>(shield) - kShot, 0), std::random_device()());
+                const int left = std::max(static_cast<int>(shield) - kShot, 0);
+                Task<Scramble>::Call(boss, left, std::random_device()());
                 Task<Rest>::Call(boss, kMend);
-                const std::uint32_t to = ShieldOf(boss) == 0 ? kText[kBoss] : at + 1;
+                // ∑ Code that makes the shield small before it is mixed does so with what is left as well.
+                const std::uint32_t to = left == 0 || ShieldOf(boss) == 0 ? kText[kBoss] : at + 1;
                 return m_ledger.Move(at, to) ? to : at;
             }
 
@@ -462,7 +471,8 @@ namespace Tutorial
                 const float x = victim.X - shot.X;
                 const float y = victim.Y + kBodyHeight / 2.0f - shot.Y;
                 const float away = std::sqrt(x * x + y * y);
-                const float reach = kShotSpeed * kStep;
+                // ∑ Nobody is out of their reach: from farther away than a field is wide a shot gets as fast as it takes.
+                const float reach = (away > FieldWidth(kOwl) ? away * 3.0f : kShotSpeed) * kStep;
                 if (away > reach + kBodyHalf)
                 {
                     shot.X += x / away * reach;
@@ -587,7 +597,7 @@ namespace Tutorial
                     "Value type 4 bytes, scan type Unknown initial value. Shoot once, wait a moment and scan for Changed value. Do nothing and scan for Unchanged value. After six rounds or so only about ten addresses are left. Two of them lie close together and, shown as hexadecimal, are almost the same number: you have found them.",
                     "Find Out What Writes to This Address shows the instruction that writes the number. Look at what happens to it just above: xor mixes it with the key, and the key goes to the other address.",
                     "The same xor takes the key away again: number xor key is the shield. So key xor 10 is a shield of 10, and the next hit takes it all. What fits no key at all he notices, and mends.",
-                    "Or stay with the code: above the xor the shield is still a plain number in a register. There it can become any other number before he mixes it." } },
+                    "Or stay with the code: above the xor the shield is still a plain number in a register. There it can become a small number before he mixes it." } },
             { "Level 5: The Hive",
                 "Five bugs live in one hive and look after each other: whoever falls is up again at once as long as one of them is awake. After every hit, and every second anyway, they swap their places and are healthy again. How healthy that is, is their secret.",
                 "Bring all five down with a single shot, and do it three times.",
@@ -596,7 +606,7 @@ namespace Tutorial
                     "Find Out What Addresses This Instruction Accesses at that code shows where a bug lay when you hit it. Nobody cleans up there: Tools > Structure Dissect still shows what it was made of. One of the numbers looks like an address.",
                     "That number is the address of the next bug. Follow it from bug to bug, and after the fifth you are back at the first.",
                     "So one bug leads to all of them. A script at the instruction can go round the ring: set the health of a bug to 0, load the address of the next one, and go on until it is the one you started with.",
-                    "It works without a script as well: the world of the game knows the first bug. Add five addresses with the checkbox Pointer, every one with one step more along the ring, and freeze the health of all five at 0." } },
+                    "It works without a script as well. Pointer Scan for the address of your shells with 2 levels finds the world of the game: a pointer that begins with Manifold-Tutorial-Game.exe leads there, and 8 bytes after the pointer to you stands the one to the first bug. Add five addresses with Pointer Offsets, each with one step more along the ring, and freeze the health of all five at 0." } },
             { "Level 6: The Watchful Owl",
                 "Your friend Pip comes along. The two bugs before the door answer each of your shots with one at you and one at Pip, and a single hit takes all the health there is. Above them sits an owl. She does not look at you: she reads the code of the game, round after round. What is not as it was, she puts back, and everyone starts again.",
                 "Shoot both bugs down and bring Pip to the open door.",
@@ -684,6 +694,7 @@ namespace Tutorial
             {
                 shown = page;
                 Arrange(cast, level);
+                world.Swap = kSwapTime / 2.0f;
                 if (won)
                 {
                     crew[0].X = kDoor + 0.4f;

@@ -200,14 +200,15 @@ namespace Tutorial
     TASK_CODE void Land(Fighter& fighter, float top);
     TASK_CODE void Patrol(Guard& guard, float left, float right);
     TASK_CODE void Scramble(Fighter& boss, int shield, unsigned key);
-    TASK_CODE void Inspect(Reader& owl, const std::byte* code, const std::byte* original, int size);
+    TASK_CODE void Inspect(Reader& owl, const std::byte* code, const std::byte* turned, int size);
 
     // All of that code as the program was started with it.
+    // ∑ Every bit is turned round: a script that looks for code by its bytes must not find the same code twice.
     struct Original
     {
         std::byte* Code;
         int Size;
-        std::byte Bytes[8192];
+        std::byte Turned[8192];
     };
     const Original& Kept();
     // Puts the code back.

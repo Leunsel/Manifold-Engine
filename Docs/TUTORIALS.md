@@ -28,7 +28,7 @@ What this does not stop: someone who takes the ledger apart and calls it, or reb
 | 1 Out of Shells | a magazine never empties the target | freeze the shells, or the code that takes one does nothing |
 | 2 The Locked Door | the last platform is higher than any jump | another place, a stronger jump, guards who do nothing |
 | 3 Two Against One | an angry hit takes all health at once, sooner than a frozen value is written back | the damage looks at who is hit |
-| 4 The Scrambled Shield | the shield is whole again before the next shot | write number xor key, or change the code before the xor |
+| 4 The Scrambled Shield | the shield is whole again before the next shot | write number xor key, or make the shield small before the xor |
 | 5 The Hive | only a hit that finds all five down counts, and after every hit and every second they lie elsewhere | a script goes round the ring, or five pointers along it |
 | 6 The Watchful Owl | every shot of yours is answered with one at you and one at your friend, each deadly | stop the owl, then the damage looks for the third side too |
 
@@ -38,7 +38,7 @@ What a level relies on must not be a value the learner can hold still:
 - **Level 5:** whether all are down is asked at the moment of a hit and nowhere kept. The ring has to lead through five different bugs and back, or the level starts again.
 - **Level 6:** the bugs have no pause that could be frozen, your own shot brings the answer. The owl is the learner's code like the damage is, so she may be changed. The comparison is hers, putting the code back is a rule.
 
-In all three, values alone can win too, for example by taking the shots of the bugs out of the air. That takes more insight than the intended way.
+In all three, values alone can win too, in level 6 for example by taking the shots of the bugs out of the air. That takes more steps than the intended way.
 
 ## Without a window
 

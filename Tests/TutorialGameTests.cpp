@@ -3,6 +3,7 @@
 #include "App/Engine.h"
 #include "Core/Text.h"
 #include "Debug/Debugger.h"
+#include "Scan/PointerScan.h"
 #include "Basics/Stage.h"
 #include "Common/Shell.h"
 #include "Game/Field.h"
@@ -746,6 +747,8 @@ namespace Manifold::Tests
             return script;
         }
 
+        constexpr const char* kRound = "  mov rax,rcx\nnext:\n  mov dword ptr [rax+10],0\n  mov rax,[rax+38]\n  cmp rax,rcx\n  jne next\n";
+
         // The hive, two ways: a script goes round the ring, or five pointers hold the health of all.
         void LearnHive(const std::filesystem::path& program)
         {
@@ -771,7 +774,7 @@ namespace Manifold::Tests
                     CHECK(hero.Game.Read(next + kSide, &side, 4) && side == 2 && hero.Game.Read(next + kNext, &next, 8));
                 } while (++count < 10 && next != bug);
                 CHECK_EQ(count, 5);
-                Hook(learner, "the whole ring", "  mov rax,rcx\nnext:\n  mov dword ptr [rax+" + Hex(kHealth) + "],0\n  mov rax,[rax+" + Hex(kNext) + "]\n  cmp rax,rcx\n  jne next\n");
+                Hook(learner, "the whole ring", kRound);
                 hero.Tick(4000);
                 for (int round = 1; round <= 3; ++round)
                 {
@@ -784,6 +787,19 @@ namespace Manifold::Tests
             Learner learner(program);
             Player& hero = learner.Hero;
             hero.GoTo(kHive);
+            // The hint: the shells lead to the pointer to the world.
+            Scan::PointerResults paths;
+            const Status scanned = Scan::ScanPointers(Scan::ProcessPointerSource(learner.Core().Process(), {}), { .Target = hero.Fighter(0) + kMagazine, .MaxLevel = 2 }, paths);
+            CHECK_MSG(scanned.Ok(), scanned.Text);
+            const auto module = learner.Core().Process()->FindModule("Manifold-Tutorial-Game.exe");
+            CHECK(module.has_value());
+            bool world = false;
+            for (std::uint64_t i = 0; i < std::min<std::uint64_t>(paths.Count(), 100); ++i)
+            {
+                Scan::PointerPath path;
+                world = world || (paths.Read(i, path) && path.Count == 2 && path.Offsets[0] == 0 && path.Offsets[1] == kMagazine && module && module->Base + path.ModuleOffset == hero.Anchor());
+            }
+            CHECK_MSG(world, std::to_string(paths.Count()) + " paths to the shells");
             std::vector<std::string> offsets{ Hex(kFirst) };
             for (int bug = 0; bug < 5; ++bug)
             {
@@ -1070,6 +1086,8 @@ namespace Manifold::Tests
                 {
                     hero.Game.Say("restart");
                     CHECK(hero.Set(hero.Fighter(1) + kHealth, plain));
+                    hero.Tick(20);
+                    CHECK_MSG(plain == 100 || hero.Shown("shield") == 100, "he does not notice " + std::to_string(plain));
                     hero.Game.Say("shoot");
                     hero.Tick(1500);
                     boss(hero, "a number without the key");
@@ -1167,6 +1185,131 @@ namespace Manifold::Tests
                     fell += hero.Fighter(3) != pip;
                 }
                 CHECK_MSG(hero.Place() == kPlayOwl && fell >= 10, "Pip was hit " + std::to_string(fell) + " times, " + hero.Game.Say("state"));
+            }
+        }
+
+        // Ways that would be simpler than what the levels teach, and scripts of a learner that have to go on working.
+        void SimplerWaysLose(const std::filesystem::path& program)
+        {
+            {
+                // Scripts look for code by its bytes: the owl's copy must not be a second place.
+                Player hero(program);
+                hero.GoTo(kShells);
+                std::uint8_t damage[10] = {};
+                CHECK(hero.Game.Read(hero.Function(kDamage), damage, sizeof(damage)));
+                int places = 0;
+                for (const TutorialProcess::Section& section : hero.Game.Sections())
+                    places += hero.Game.Find(section.Name, damage, sizeof(damage)) != 0;
+                CHECK_EQ(places, 1);
+            }
+            for (const std::uint8_t shield : { 10, 1 })
+            {
+                // A shield that is made small before the xor is gone with a hit, whatever small number it is.
+                Learner learner(program);
+                Player& hero = learner.Hero;
+                hero.GoTo(kBoss);
+                const std::uint64_t scramble = hero.Function(kScramble);
+                const std::uint64_t cave = learner.Core().Process()->Allocate(0x1000, PAGE_EXECUTE_READWRITE, scramble).ValueOr(0);
+                std::vector<std::uint8_t> code = { 0xBA, shield, 0, 0, 0, 0x44, 0x89, 0x41, 0x34, 0x44, 0x31, 0xC2, 0x89, 0x51, 0x10, 0xC3 };
+                hero.Patch(cave, code);
+                const auto away = static_cast<std::int32_t>(cave - (scramble + 5));
+                code = { 0xE9, 0, 0, 0, 0 };
+                std::memcpy(&code[1], &away, 4);
+                hero.Patch(scramble, code);
+                hero.Game.Say("hold shoot");
+                hero.Tick(2500);
+                CHECK_MSG(hero.Place() == kAfterBoss, "a shield of " + std::to_string(shield) + ": " + hero.Game.Say("state"));
+            }
+            {
+                // Who freezes the pointer to the first bug comes back to an old hive. Nobody there is still hurt.
+                Player hero(program);
+                hero.GoTo(kHive);
+                const std::vector<std::uint64_t> ring = hero.Ring();
+                for (const std::uint64_t bug : ring)
+                    CHECK(hero.Set(bug + kHealth, 16));
+                hero.Game.Say("shoot");
+                hero.Tick(300);
+                CHECK(hero.Ring() != ring);
+                for (const std::uint64_t bug : ring)
+                {
+                    int health = 0;
+                    CHECK(hero.Game.Read(bug + kHealth, &health, 4));
+                    CHECK_MSG(health >= 60, "a bug of the old hive has " + std::to_string(health));
+                }
+                // It moves without a hit too, and a ring that does not come back to its first bug is no hive.
+                const std::vector<std::uint64_t> now = hero.Ring();
+                hero.Tick(1100);
+                CHECK(hero.Ring() != now);
+                const std::vector<std::uint64_t> last = hero.Ring();
+                const std::uint64_t you = hero.Fighter(0);
+                CHECK(last.size() == 5 && hero.Set(last.at(4) + kNext, last.at(1)));
+                hero.Tick(20);
+                CHECK(hero.Fighter(0) != you);
+            }
+            for (const int level : { kTwo, kOwl })
+            {
+                // Damage that does nothing protects everyone, also those whose health is typed in.
+                Player hero(program);
+                hero.GoTo(level);
+                if (level == kOwl)
+                    hero.Patch(hero.Function(kInspect), { 0xC3 });
+                hero.Patch(hero.Function(kDamage), { 0x90, 0x90, 0x90 });
+                for (const int bug : { 1, 2 })
+                    CHECK(hero.Set(hero.Fighter(bug) + kHealth, 0));
+                ShootFor(hero, 2000);
+                hero.Hold("left", 20);
+                ShootFor(hero, 2000);
+                CHECK_MSG(hero.Place() == kPlays[level], hero.Game.Say("state"));
+            }
+            {
+                // Nobody is out of the reach of their shots, and the door is on the ground.
+                Player hero(program);
+                hero.GoTo(kOwl);
+                for (const int bug : { 1, 2 })
+                    CHECK(hero.Set(hero.Fighter(bug) + kHealth, 10));
+                CHECK(hero.Set(hero.Fighter(3) + kY, 900.0f));
+                hero.Hold("shoot", 400);
+                CHECK(hero.Set(hero.Fighter(0) + kY, 900.0f));
+                hero.Hold("right", 6000);
+                CHECK_MSG(hero.Place() == kPlayOwl, hero.Game.Say("state"));
+                // Two bugs answer, each with a shot at both of you. One who fell does not.
+                const auto answers = [&] {
+                    hero.Game.Say("restart");
+                    for (const int bug : { 1, 2 })
+                        CHECK(hero.Set(hero.Fighter(bug) + kHealth, 10));
+                    int count[2] = {};
+                    for (int& shots : count)
+                    {
+                        hero.Game.Say("shoot");
+                        hero.Tick(10);
+                        for (std::uint64_t i = 0; i < Tutorial::kShots; ++i)
+                        {
+                            int side = 0;
+                            shots += hero.Game.Read(hero.World() + kShotList + i * kShotSize + kShotSide, &side, 4) && side == 2;
+                        }
+                        hero.DropTheirs();
+                        hero.Tick(1500);
+                    }
+                    return count[0] * 10 + count[1];
+                };
+                CHECK_EQ(answers(), 42);
+                CHECK_EQ(hero.Place(), kPlayOwl + 3);
+                // The door waits for Pip.
+                CHECK(hero.Set(hero.Fighter(3) + kX, 3.0f) && hero.Set(hero.Fighter(0) + kX, 37.0f));
+                hero.Tick(500);
+                CHECK_EQ(hero.Place(), kPlayOwl + 3);
+                hero.Tick(5000);
+                CHECK_EQ(hero.Place(), kEnd);
+            }
+            {
+                // The script of the hive is still in the list when the owl sleeps.
+                Learner learner(program);
+                Player& hero = learner.Hero;
+                hero.GoTo(kOwl);
+                hero.Patch(hero.Function(kInspect), { 0xC3 });
+                Hook(learner, "the whole ring", kRound);
+                ShootFor(hero, 4000);
+                CHECK_MSG(hero.Place() >= kPlayOwl, hero.Game.Say("state"));
             }
         }
 
@@ -1322,21 +1465,19 @@ namespace Manifold::Tests
                 std::vector<Disasm::Instruction> after;
                 for (std::size_t at = i + 5; after.size() < 20; at += static_cast<std::size_t>(after.back().Length))
                     after.push_back(disassembler.Decode(text->Base + at, &code[at], code.size() - at));
-                const bool compares = after[0].Mnemonic == "cmp" && after[0].Memory.Present;
-                const bool health = compares || (after[1].Mnemonic == "cmp" && after[1].Memory.Present);
-                if (level == kBoss)
-                {
-                    const auto first = std::find_if(after.begin(), after.end(), [](const Disasm::Instruction& instruction) { return instruction.Mnemonic == "cmovz"; });
-                    if (first != after.end())
-                        jumps.emplace_back(first->Address, static_cast<std::size_t>(first->Length));
+                const auto asks = [](const Disasm::Instruction& instruction) { return instruction.Mnemonic == "cmp" && instruction.Memory.Present; };
+                const bool one = after[0].Memory.Present && after[0].Memory.Displacement == static_cast<std::int64_t>(kHealth);
+                if (!(level == kBoss || (level == kHive ? !one && asks(after[1]) : level == kOwl ? asks(after[0]) : one)))
                     continue;
-                }
-                if (!(level == kHive ? health && !compares : compares))
-                    continue;
-                for (std::size_t j = 1; j < (level == kHive ? after.size() : 2); ++j)
+                for (const Disasm::Instruction& instruction : after)
                 {
-                    if (after[j].Mnemonic == (level == kOwl ? "jz" : "jnle"))
-                        jumps.emplace_back(after[j].Address, static_cast<std::size_t>(after[j].Length));
+                    const bool jump = instruction.Mnemonic[0] == 'j' && instruction.Mnemonic != "jmp";
+                    if (level == kBoss ? instruction.Mnemonic == "cmovz" : jump && (level != kHive || instruction.Mnemonic == "jnle"))
+                    {
+                        jumps.emplace_back(instruction.Address, static_cast<std::size_t>(instruction.Length));
+                        if (level != kHive)
+                            break;
+                    }
                 }
             }
             return jumps;
@@ -1488,8 +1629,11 @@ namespace Manifold::Tests
                 if (level != kOwl)
                     return;
                 // The owl compares with a copy, so that gets the same change.
+                // Every bit of the copy is turned round.
                 std::vector<std::uint8_t> changed(task->Size);
                 CHECK(learner->Hero.Game.Read(task->Base, changed.data(), changed.size()));
+                for (std::vector<std::uint8_t>* bytes : { &changed, &original })
+                    std::transform(bytes->begin(), bytes->end(), bytes->begin(), [](std::uint8_t byte) { return static_cast<std::uint8_t>(~byte); });
                 int copies = 0;
                 for (const TutorialProcess::Section& section : learner->Hero.Game.Sections())
                 {
@@ -2004,6 +2148,7 @@ namespace Manifold::Tests
             timed("fair play", [&] { FairPlayLoses(program); });
             timed("half ways", [&] { HalfWaysLose(program); });
             timed("old tricks", [&] { OldTricksLose(program); });
+            timed("simpler ways", [&] { SimplerWaysLose(program); });
             for (int level = 1; level <= kLevels; ++level)
             {
                 timed("flips", [&] { FlipsDoNotWin(program, level); });

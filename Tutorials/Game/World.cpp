@@ -133,10 +133,10 @@ namespace Tutorial
         boss.Health = static_cast<int>(static_cast<unsigned>(shield) ^ key);
     }
 
-    void Inspect(Reader& owl, const std::byte* code, const std::byte* original, int size)
+    void Inspect(Reader& owl, const std::byte* code, const std::byte* turned, int size)
     {
         const int at = static_cast<unsigned>(owl.At) < static_cast<unsigned>(size) ? owl.At : 0;
-        if (code[at] != original[at])
+        if (code[at] != ~turned[at])
             owl.Found = 1;
         owl.At = at + 1;
     }
@@ -153,8 +153,8 @@ namespace Tutorial
                 if (std::memcmp(section->Name, ".task", sizeof(".task")) != 0)
                     continue;
                 original.Code = base + section->VirtualAddress;
-                original.Size = static_cast<int>(std::min<std::size_t>(section->Misc.VirtualSize, sizeof(original.Bytes)));
-                std::memcpy(original.Bytes, original.Code, static_cast<std::size_t>(original.Size));
+                original.Size = static_cast<int>(std::min<std::size_t>(section->Misc.VirtualSize, sizeof(original.Turned)));
+                std::transform(original.Code, original.Code + original.Size, original.Turned, [](std::byte byte) { return ~byte; });
             }
             return original;
         }();
@@ -168,7 +168,7 @@ namespace Tutorial
         DWORD before = 0;
         if (!::VirtualProtect(kept.Code, size, PAGE_EXECUTE_READWRITE, &before))
             return;
-        std::memcpy(kept.Code, kept.Bytes, size);
+        std::transform(kept.Turned, kept.Turned + size, kept.Code, [](std::byte byte) { return ~byte; });
         ::VirtualProtect(kept.Code, size, before, &before);
         ::FlushInstructionCache(::GetCurrentProcess(), kept.Code, size);
     }
