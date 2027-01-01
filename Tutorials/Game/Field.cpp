@@ -418,7 +418,7 @@ namespace Tutorial
             const float tall = 1.0f + 0.08f * flies;
             Bug(down ? pen.From(bug.X, high + 1.25f, wide, -1.0f) : pen.From(bug.X, high, wide, tall), down ? Face::Down : Face::Calm, Step(bug), bug.Flash > 0.0f);
             const float share = std::clamp(static_cast<float>(bug.Health) / kMostInHive, 0.0f, 1.0f);
-            Gauge(pen, bug.X - 0.9f, bug.X + 0.9f, bug.Y + 2.0f, share + (0.72f - share) * flies, ManifoldTheme::Warning);
+            Gauge(pen, bug.X - 0.9f, bug.X + 0.9f, bug.Y + 2.0f, share, ManifoldTheme::Warning);
             pen.Text(bug.X, bug.Y + 2.3f, TextHeight(pen), ManifoldTheme::Label, down ? "down" : "?");
         }
 
@@ -541,15 +541,13 @@ namespace Tutorial
             pen.Text(x, y + tall - size.y / pen.Unit.y / 2.0f, height, ManifoldTheme::Text, text);
         }
 
-        void Opponent(const Pen& pen, const Fighter& other, bool fell, bool angry)
+        void Opponent(const Pen& pen, const Fighter& other, bool fell, bool angry, bool leaf)
         {
             if (!Visible(other.X, other.Y))
                 return;
             const bool hit = other.Flash > 0.0f;
             const float age = HitAge(other);
             const float side = other.Facing < 0.0f ? -1.0f : 1.0f;
-            // ∑ Nobody says here which of the two it is. This gives each level one of both, and the one far to the right in the last level is the one from the left.
-            const bool leaf = other.Facing < 0.0f && other.X < 26.5f;
             // Between two shots it breathes in, and the shot pushes it back.
             const float breath = !fell && other.Wait > 0.0f && other.Wait < 0.3f ? 1.0f - other.Wait / 0.3f : 0.0f;
             const float kick = !fell && other.Wait > 0.85f && other.Wait < 1.0f ? (other.Wait - 0.85f) / 0.15f : 0.0f;
@@ -756,8 +754,7 @@ namespace Tutorial
             const auto arch = [&pen](float half, float top, const ImVec4& color) { pen.Box(kDoor - half, 0.0f, kDoor + half, top, color, half, ImDrawFlags_RoundCornersTop); };
             if (open)
             {
-                for (const float glow : { 4.2f, 3.1f, 2.2f })
-                    pen.Disc(kDoor, 1.6f, glow, WithAlpha(kLight, 0.06f));
+                Glow(pen, kDoor, 1.6f, 4.4f, 4.4f, WithAlpha(kLight, 0.34f));
                 // The light falls out on the ground.
                 pen.List->AddQuadFilled(pen.At(kDoor - kDoorHalf, 0.0f), pen.At(kDoor + kDoorHalf, 0.0f), pen.At(kDoor + kDoorHalf + 0.9f, -0.9f), pen.At(kDoor - kDoorHalf - 1.9f, -0.9f), ImGui::GetColorU32(WithAlpha(kLight, 0.3f)));
             }
@@ -974,7 +971,7 @@ namespace Tutorial
                 else if (scene.Level == kOwl && i == kPip)
                     Friend(pen, other, scene.Won);
                 else
-                    Opponent(pen, other, (scene.Done >> i & 1) != 0, scene.Angry);
+                    Opponent(pen, other, (scene.Done >> i & 1) != 0, scene.Angry, i == (scene.Level == kTwo ? 1 : 0));
             }
             You(pen, you, scene);
             DrawFront(pen, view);

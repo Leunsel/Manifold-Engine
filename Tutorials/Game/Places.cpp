@@ -31,27 +31,6 @@ namespace Tutorial
             return you.Shells > 0 ? 0.0f : LitPart(kMagazine * LitPart(-you.Wait / kReload) - static_cast<float>(index));
         }
 
-        // Light that gets weaker to all sides.
-        void Lamplight(const Pen& pen, float x, float y, float wide, float tall, const ImVec4& color)
-        {
-            constexpr int kCorners = 24;
-            const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
-            pen.List->PrimReserve(kCorners * 3, kCorners + 1);
-            const unsigned middle = pen.List->_VtxCurrentIdx;
-            for (int i = 0; i < kCorners; ++i)
-            {
-                pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(middle));
-                pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(middle + 1 + i));
-                pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(middle + 1 + (i + 1) % kCorners));
-            }
-            pen.List->PrimWriteVtx(pen.At(x, y), white, ImGui::GetColorU32(color));
-            for (int i = 0; i < kCorners; ++i)
-            {
-                const float angle = 6.2831853f * static_cast<float>(i) / kCorners;
-                pen.List->PrimWriteVtx(pen.At(x + wide * std::cos(angle), y + tall * std::sin(angle)), white, ImGui::GetColorU32(WithAlpha(color, 0.0f)));
-            }
-        }
-
         // A soft line of hills right across the picture.
         void RangeHills(const Pen& pen, float width, float height, float swell, float shift, const ImVec4& color)
         {
@@ -174,7 +153,7 @@ namespace Tutorial
                 const float x = hook(i) + 0.14f * (Swing(0.13f, static_cast<float>(i) * 0.17f) - 0.5f);
                 const float glow = light[i];
                 pen.List->AddQuadFilled(pen.At(x - 0.3f, y - 0.9f), pen.At(x + 0.3f, y - 0.9f), pen.At(hook(i) + 2.0f, 0.0f), pen.At(hook(i) - 2.0f, 0.0f), ImGui::GetColorU32(WithAlpha(kGlow, 0.035f * glow)));
-                Lamplight(pen, x, y - 0.8f, 2.4f, 2.4f, WithAlpha(kGlow, 0.30f * glow));
+                Glow(pen, x, y - 0.8f, 2.4f, 2.4f, WithAlpha(kGlow, 0.30f * glow));
                 pen.Line(hook(i), y, x, y - 0.35f, 0.05f, kWood);
                 pen.Box(x - 0.27f, y - 1.25f, x + 0.27f, y - 0.35f, Mix(Mix(kHigh, kGlow, 0.14f), kGlow, glow), 0.27f);
                 pen.Box(x - 0.13f, y - 1.08f, x + 0.13f, y - 0.5f, WithAlpha(ManifoldTheme::Text, 0.5f * glow), 0.13f);
@@ -188,7 +167,7 @@ namespace Tutorial
             }
             Ground(pen, width, view.Depth);
             for (int i = 0; i < kMagazine; ++i)
-                Lamplight(pen, hook(i), 0.0f, 2.4f, 0.55f, WithAlpha(kGlow, 0.22f * light[i]));
+                Glow(pen, hook(i), 0.0f, 2.4f, 0.55f, WithAlpha(kGlow, 0.22f * light[i]));
             // The lane is measured out in chalk.
             for (float x = 1.0f; x < width; x += 1.0f)
             {
@@ -330,7 +309,7 @@ namespace Tutorial
         constexpr ImVec4 kCampCap(0.245f, 0.130f, 0.200f, 1.0f);
         constexpr ImVec4 kCampLeaf(0.265f, 0.150f, 0.115f, 1.0f);
 
-        // Light that is strongest in its middle and gone at the rim.
+        // The same for a beam with that rim.
         void CampShine(const Pen& pen, const ImVec2& middle, const ImVec2* rim, int count, const ImVec4& color)
         {
             const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
@@ -344,14 +323,6 @@ namespace Tutorial
             pen.List->PrimWriteVtx(pen.At(middle.x, middle.y), white, ImGui::GetColorU32(color));
             for (int i = 0; i < count; ++i)
                 pen.List->PrimWriteVtx(pen.At(rim[i].x, rim[i].y), white, ImGui::GetColorU32(WithAlpha(color, 0.0f)));
-        }
-
-        void CampGlow(const Pen& pen, float x, float y, float wide, float tall, const ImVec4& color)
-        {
-            ImVec2 rim[33];
-            for (int i = 0; i < 33; ++i)
-                rim[i] = ImVec2(x + wide * std::cos(static_cast<float>(i) * kCampPi / 16.0f), y + tall * std::sin(static_cast<float>(i) * kCampPi / 16.0f));
-            CampShine(pen, ImVec2(x, y), rim, 33, color);
         }
 
         // Grass as high as trees on both sides, bent towards the middle.
@@ -401,7 +372,7 @@ namespace Tutorial
                     pen.Line(at - kRadius, y, at + kRadius, y, 0.07f, kCampDark);
                     pen.Line(at, y - kRadius, at, y + kRadius, 0.07f, kCampDark);
                 }
-                CampGlow(pen, at, y, 1.1f, 1.1f, WithAlpha(kCampLight, mood == CampMood::Calm ? 0.12f : 0.2f));
+                Glow(pen, at, y, 1.1f, 1.1f, WithAlpha(kCampLight, mood == CampMood::Calm ? 0.12f : 0.2f));
             }
         }
 
@@ -472,7 +443,7 @@ namespace Tutorial
             const ImVec2 rim[] = { part(0.4f, 0.0f), part(length, wide), part(length * 1.2f, 0.0f), part(length, -wide), part(0.4f, 0.0f) };
             CampShine(pen, part(0.4f + length * 0.2f, 0.0f), rim, 5, WithAlpha(light, looks ? 0.29f : 0.24f));
             const ImVec2 mouth = part(0.52f, 0.0f);
-            CampGlow(pen, mouth.x, mouth.y, 1.5f, 1.5f, WithAlpha(light, 0.3f));
+            Glow(pen, mouth.x, mouth.y, 1.5f, 1.5f, WithAlpha(light, 0.3f));
             pen.Disc(mouth.x, mouth.y, 0.25f, kCampLight);
             const ImVec2 bell[] = { part(0.0f, -0.24f), part(0.0f, 0.24f), part(0.5f, 0.33f), part(0.5f, -0.33f) };
             pen.List->AddQuadFilled(pen.At(bell[0].x, bell[0].y), pen.At(bell[1].x, bell[1].y), pen.At(bell[2].x, bell[2].y), pen.At(bell[3].x, bell[3].y), ImGui::GetColorU32(kBell));
@@ -491,14 +462,14 @@ namespace Tutorial
             const ImVec2 you = seen ? ImVec2(view.You.X, view.You.Y + 0.8f) : ImVec2(middle, 0.8f);
             Sky(pen, view.Width, view.Top, kAir, view.Shift, ImVec2(0.5f, 0.68f), 0.105f);
             CampGrass(pen, view, 26, 1.2f, 6.0f, Mix(kAir.Low, ManifoldTheme::Text, 0.03f), 900, view.Shift * 0.3f);
-            CampGlow(pen, middle, 0.0f, 8.5f, 4.5f, WithAlpha(kMoonlight, 0.22f));
+            Glow(pen, middle, 0.0f, 8.5f, 4.5f, WithAlpha(kMoonlight, 0.22f));
             CampGrass(pen, view, 18, -0.6f, 6.5f, Mix(kAir.Low, kAir.High, 0.6f), 960, view.Shift * 0.6f);
             CampToadstool(pen, 2.1f, mood(0));
             CampTent(pen, 21.7f, mood(1));
             CampLamp(pen, 5.3f, 3.45f, you, mood(0));
             CampLamp(pen, 18.7f, 4.45f, you, mood(1));
             Ground(pen, view.Width, view.Depth);
-            CampGlow(pen, middle, -0.07f, 5.0f, 0.1f, WithAlpha(kMoonlight, 0.5f));
+            Glow(pen, middle, -0.07f, 5.0f, 0.1f, WithAlpha(kMoonlight, 0.5f));
             if (!view.Game.Angry)
             {
                 Fireflies(pen, view.Width, view.Top);
@@ -539,8 +510,7 @@ namespace Tutorial
             constexpr float kX = 10.6f;
             constexpr float kY = 8.6f;
             constexpr ImVec4 kNight(0.060f, 0.110f, 0.170f, 1.0f);
-            for (const float halo : { 1.5f, 1.28f })
-                pen.Disc(kX, kY, 2.1f * halo, WithAlpha(kCourtMoon, 0.025f));
+            Glow(pen, kX, kY, 4.0f, 4.0f, WithAlpha(kCourtMoon, 0.14f));
             CourtKeyhole(pen, kX, kY, 2.36f, 4.0f, Mix(kCourtWall, kCourtMoon, 0.12f));
             CourtKeyhole(pen, kX, kY, 2.1f, 3.8f, kNight);
             for (int i = 0; i < 9; ++i)
@@ -706,28 +676,6 @@ namespace Tutorial
         // Level 5, the meadow of the hive. Everybody is small here: the flowers are the trees and the hive is the castle.
         constexpr ImVec4 kHiveAmber(0.95f, 0.66f, 0.22f, 1.0f);
 
-        // Light that fades towards its edge.
-        void HiveLight(const Pen& pen, float x, float y, float radius, const ImVec4& color)
-        {
-            constexpr int kSides = 28;
-            const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
-            const ImU32 edge = ImGui::GetColorU32(WithAlpha(color, 0.0f));
-            pen.List->PrimReserve(kSides * 3, kSides + 1);
-            const auto first = static_cast<ImDrawIdx>(pen.List->_VtxCurrentIdx);
-            for (int i = 0; i < kSides; ++i)
-            {
-                pen.List->PrimWriteIdx(first);
-                pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(first + 1 + i));
-                pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(first + 1 + (i + 1) % kSides));
-            }
-            pen.List->PrimWriteVtx(pen.At(x, y), uv, ImGui::GetColorU32(color));
-            for (int i = 0; i < kSides; ++i)
-            {
-                const float angle = 6.2831853f * static_cast<float>(i) / kSides;
-                pen.List->PrimWriteVtx(pen.At(x + radius * std::cos(angle), y + radius * std::sin(angle)), uv, edge);
-            }
-        }
-
         // A hive of straw rings around the middle of the pen, 15 wide and 10 high. Every round it loses lets it lean a little more.
         void Skep(const Pen& pen, float lean, const ImVec4& low, const ImVec4& high)
         {
@@ -814,10 +762,10 @@ namespace Tutorial
             const float light = (1.0f - 0.27f * lost) * (0.88f + 0.12f * hum);
             const float lean = 0.008f * lost;
             const float middle = kHive + lean * 38.0f;
-            HiveLight(pen, middle, 6.5f, 12.0f, WithAlpha(kHiveAmber, 0.34f * light));
+            Glow(pen, middle, 6.5f, 12.0f, 12.0f, WithAlpha(kHiveAmber, 0.34f * light));
             const Pen hive = pen.From(kHive, 0.0f);
             Skep(hive, lean, kShade, ImVec4(0.37f, 0.25f, 0.11f, 1.0f));
-            HiveLight(pen, middle, 6.4f, 5.6f, WithAlpha(kHiveAmber, 0.42f * light));
+            Glow(pen, middle, 6.4f, 5.6f, 5.6f, WithAlpha(kHiveAmber, 0.42f * light));
             // Honey over its top, and the loop it was carried by.
             const ImVec4 honey = Mix(kShade, kHiveAmber, 0.55f);
             const Pen cap = hive.From(lean * 75.0f, 8.35f);

@@ -72,6 +72,8 @@ namespace Tutorial
     void Night(const Pen& pen, float width, float top, float depth, int mood, float shift);
     // Age runs from 0 to 1.
     void Sparks(const Pen& pen, float x, float y, float age, const ImVec4& color);
+    // Light that is strongest in its middle and gone at its edge.
+    void Glow(const Pen& pen, float x, float y, float wide, float tall, const ImVec4& color);
     void Dizzy(const Pen& pen, float x, float y);
     void Confetti(const Pen& pen, float width, float top);
     // A rounded bar that is filled as far as `share` says.

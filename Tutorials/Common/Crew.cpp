@@ -294,8 +294,7 @@ namespace Tutorial
         const ImVec4 pale(0.93f, 0.92f, 0.82f, 1.0f);
         const float moonX = width * moonAt.x + shift * 0.1f;
         const float moonY = top * moonAt.y;
-        for (const float halo : { 1.9f, 1.6f, 1.3f })
-            pen.Disc(moonX, moonY, moon * halo, WithAlpha(pale, 0.035f));
+        Glow(pen, moonX, moonY, moon * 2.4f, moon * 2.4f, WithAlpha(pale, 0.22f));
         pen.Disc(moonX, moonY, moon, pale);
         pen.Disc(moonX - moon * 0.3f, moonY + moon * 0.25f, moon * 0.2f, Mix(pale, air.High, 0.18f));
         pen.Disc(moonX + moon * 0.35f, moonY - moon * 0.2f, moon * 0.28f, Mix(pale, air.High, 0.18f));
@@ -404,6 +403,27 @@ namespace Tutorial
             const float near = 0.5f + 0.7f * age;
             const float far = near + 0.28f * (1.0f - age);
             pen.Line(x + near * std::cos(angle), y + near * std::sin(angle), x + far * std::cos(angle), y + far * std::sin(angle), 0.09f, fading);
+        }
+    }
+
+    void Glow(const Pen& pen, float x, float y, float wide, float tall, const ImVec4& color)
+    {
+        constexpr int kCorners = 28;
+        const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+        const ImU32 edge = ImGui::GetColorU32(WithAlpha(color, 0.0f));
+        pen.List->PrimReserve(kCorners * 3, kCorners + 1);
+        const unsigned middle = pen.List->_VtxCurrentIdx;
+        for (int i = 0; i < kCorners; ++i)
+        {
+            pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(middle));
+            pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(middle + 1 + i));
+            pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(middle + 1 + (i + 1) % kCorners));
+        }
+        pen.List->PrimWriteVtx(pen.At(x, y), white, ImGui::GetColorU32(color));
+        for (int i = 0; i < kCorners; ++i)
+        {
+            const float angle = 2.0f * kPi * static_cast<float>(i) / kCorners;
+            pen.List->PrimWriteVtx(pen.At(x + wide * std::cos(angle), y + tall * std::sin(angle)), white, edge);
         }
     }
 
