@@ -277,24 +277,10 @@ namespace Tutorial
         pen.Tip(-0.1f, 1.5f, 0.1f, 1.5f, 0.0f, 1.26f, ManifoldTheme::Warning);
     }
 
-    void Night(const Pen& pen, float width, float top, float depth, int mood, float shift)
+    void Sky(const Pen& pen, float width, float top, const Air& air, float shift, const ImVec2& moonAt, float moonSize)
     {
-        struct Colors
-        {
-            ImVec4 High;
-            ImVec4 Low;
-        };
-        constexpr Colors kMoods[] = {
-            { ImVec4(0.035f, 0.055f, 0.090f, 1.0f), ImVec4(0.080f, 0.170f, 0.190f, 1.0f) },
-            { ImVec4(0.060f, 0.045f, 0.105f, 1.0f), ImVec4(0.215f, 0.125f, 0.205f, 1.0f) },
-            { ImVec4(0.035f, 0.045f, 0.100f, 1.0f), ImVec4(0.105f, 0.140f, 0.270f, 1.0f) },
-            { ImVec4(0.075f, 0.035f, 0.070f, 1.0f), ImVec4(0.245f, 0.110f, 0.130f, 1.0f) },
-            { ImVec4(0.060f, 0.050f, 0.040f, 1.0f), ImVec4(0.235f, 0.165f, 0.075f, 1.0f) },
-            { ImVec4(0.020f, 0.045f, 0.060f, 1.0f), ImVec4(0.060f, 0.155f, 0.215f, 1.0f) },
-        };
-        const Colors& colors = kMoods[std::clamp(mood, 0, static_cast<int>(std::size(kMoods)) - 1)];
-        const ImU32 high = ImGui::GetColorU32(colors.High);
-        const ImU32 low = ImGui::GetColorU32(colors.Low);
+        const ImU32 high = ImGui::GetColorU32(air.High);
+        const ImU32 low = ImGui::GetColorU32(air.Low);
         pen.List->AddRectFilledMultiColor(pen.At(0.0f, top), pen.At(width, 0.0f), high, high, low, low);
         const int stars = static_cast<int>(width * 1.6f);
         for (int i = 0; i < stars; ++i)
@@ -304,16 +290,16 @@ namespace Tutorial
             const float size = 0.025f + 0.03f * Scatter(i + 200);
             pen.Box(x - size, y - size, x + size, y + size, WithAlpha(ManifoldTheme::Text, 0.15f + 0.55f * Scatter(i + 300) * Swing(0.13f + 0.1f * Scatter(i), Scatter(i + 400))));
         }
-        const float moon = top * 0.075f;
+        const float moon = top * moonSize;
         const ImVec4 pale(0.93f, 0.92f, 0.82f, 1.0f);
-        const float moonX = width * 0.76f + shift * 0.1f;
-        const float moonY = top * 0.80f;
+        const float moonX = width * moonAt.x + shift * 0.1f;
+        const float moonY = top * moonAt.y;
         for (const float halo : { 1.9f, 1.6f, 1.3f })
             pen.Disc(moonX, moonY, moon * halo, WithAlpha(pale, 0.035f));
         pen.Disc(moonX, moonY, moon, pale);
-        pen.Disc(moonX - moon * 0.3f, moonY + moon * 0.25f, moon * 0.2f, Mix(pale, colors.High, 0.18f));
-        pen.Disc(moonX + moon * 0.35f, moonY - moon * 0.2f, moon * 0.28f, Mix(pale, colors.High, 0.18f));
-        pen.Disc(moonX - moon * 0.15f, moonY - moon * 0.5f, moon * 0.13f, Mix(pale, colors.High, 0.18f));
+        pen.Disc(moonX - moon * 0.3f, moonY + moon * 0.25f, moon * 0.2f, Mix(pale, air.High, 0.18f));
+        pen.Disc(moonX + moon * 0.35f, moonY - moon * 0.2f, moon * 0.28f, Mix(pale, air.High, 0.18f));
+        pen.Disc(moonX - moon * 0.15f, moonY - moon * 0.5f, moon * 0.13f, Mix(pale, air.High, 0.18f));
 
         // Clouds on their way over.
         for (int i = 0; i < 3; ++i)
@@ -321,39 +307,44 @@ namespace Tutorial
             const float size = top * (0.05f + 0.025f * Scatter(i + 800));
             const float x = (width + size * 10.0f) * Phase(0.004f + 0.002f * Scatter(i + 810), Scatter(i + 820)) - size * 5.0f;
             const float y = top * (0.52f + 0.13f * static_cast<float>(i));
-            const ImVec4 cloud = Mix(Mix(colors.High, colors.Low, 0.75f), ManifoldTheme::Text, 0.05f);
+            const ImVec4 cloud = Mix(Mix(air.High, air.Low, 0.75f), ManifoldTheme::Text, 0.05f);
             pen.Box(x - size * 3.0f, y - size * 0.5f, x + size * 3.0f, y + size * 0.5f, cloud, size * 0.5f);
             pen.Disc(x - size, y + size * 0.4f, size, cloud);
             pen.Disc(x + size * 0.7f, y + size * 0.6f, size * 1.4f, cloud, size * 1.2f);
         }
+    }
 
-        // Two rows of hills, the near ones with trees.
+    void Hills(const Pen& pen, float width, float top, const Air& air, float shift, int seed)
+    {
         for (int row = 0; row < 2; ++row)
         {
-            const ImVec4 hill = row == 0 ? Mix(colors.Low, ManifoldTheme::Text, 0.05f) : Mix(colors.Low, colors.High, 0.55f);
+            const ImVec4 hill = row == 0 ? Mix(air.Low, ManifoldTheme::Text, 0.05f) : Mix(air.Low, air.High, 0.55f);
             const int count = 4 + row;
             for (int i = 0; i <= count; ++i)
             {
-                const float x = width * (static_cast<float>(i) + 0.4f * Scatter(i + 10 * row)) / static_cast<float>(count) + shift * (row == 0 ? 0.3f : 0.6f);
-                const float height = top * ((row == 0 ? 0.26f : 0.13f) + 0.12f * Scatter(i + 20 + 10 * row));
+                const float x = width * (static_cast<float>(i) + 0.4f * Scatter(seed + i + 10 * row)) / static_cast<float>(count) + shift * (row == 0 ? 0.3f : 0.6f);
+                const float height = top * ((row == 0 ? 0.26f : 0.13f) + 0.12f * Scatter(seed + i + 20 + 10 * row));
                 const float half = width * 0.2f;
                 pen.Disc(x, 0.0f, half, hill, height);
                 if (row == 0)
                     continue;
                 for (int tree = 0; tree < 2; ++tree)
                 {
-                    const float away = half * (0.7f * Scatter(i * 2 + tree) - 0.25f);
+                    const float away = half * (0.7f * Scatter(seed + i * 2 + tree) - 0.25f);
                     const float foot = height * std::sqrt(1.0f - away * away / (half * half)) - 0.05f;
-                    const float size = 0.3f + 0.25f * Scatter(i * 2 + tree + 50);
-                    pen.Box(x + away - 0.05f, foot, x + away + 0.05f, foot + size, Mix(hill, colors.High, 0.6f));
-                    pen.Disc(x + away, foot + size * 1.5f, size * 0.8f, Mix(hill, colors.High, 0.45f), size);
+                    const float size = 0.3f + 0.25f * Scatter(seed + i * 2 + tree + 50);
+                    pen.Box(x + away - 0.05f, foot, x + away + 0.05f, foot + size, Mix(hill, air.High, 0.6f));
+                    pen.Disc(x + away, foot + size * 1.5f, size * 0.8f, Mix(hill, air.High, 0.45f), size);
                 }
             }
         }
+    }
 
-        // The ground is a board: grass on top, tracks with a spark that runs along below.
+    void Ground(const Pen& pen, float width, float depth, const ImVec4& color)
+    {
+        // Grass on top, tracks with a spark that runs along below.
         const ImVec4 earth(0.085f, 0.095f, 0.115f, 1.0f);
-        const ImVec4 grass = Mix(earth, ManifoldTheme::Accent, 0.34f);
+        const ImVec4 grass = Mix(earth, color, 0.34f);
         pen.Box(0.0f, -depth, width, 0.0f, earth);
         const ImVec4 track = Mix(earth, ManifoldTheme::Accent, 0.22f);
         const float upper = -depth * 0.45f;
@@ -376,7 +367,10 @@ namespace Tutorial
             const float x = width * Scatter(i + 500);
             pen.Tip(x - 0.06f, -0.02f, x + 0.02f + 0.05f * Swing(0.2f, x * 0.1f), 0.1f + 0.12f * Scatter(i + 600), x + 0.06f, -0.02f, grass);
         }
-        // Fireflies.
+    }
+
+    void Fireflies(const Pen& pen, float width, float top)
+    {
         for (int i = 0; i < 5; ++i)
         {
             const float x = width * (0.1f + 0.8f * Scatter(i + 700)) + 0.8f * (Swing(0.05f, Scatter(i)) - 0.5f);
@@ -385,6 +379,20 @@ namespace Tutorial
             pen.Disc(x, y, 0.16f, WithAlpha(ManifoldTheme::CodeLabel, 0.12f * glow));
             pen.Disc(x, y, 0.045f, WithAlpha(ManifoldTheme::CodeLabel, 0.2f + 0.7f * glow));
         }
+    }
+
+    void Night(const Pen& pen, float width, float top, float depth, int mood, float shift)
+    {
+        constexpr Air kMoods[] = {
+            { ImVec4(0.035f, 0.055f, 0.090f, 1.0f), ImVec4(0.080f, 0.170f, 0.190f, 1.0f) },
+            { ImVec4(0.060f, 0.045f, 0.105f, 1.0f), ImVec4(0.215f, 0.125f, 0.205f, 1.0f) },
+            { ImVec4(0.035f, 0.045f, 0.100f, 1.0f), ImVec4(0.105f, 0.140f, 0.270f, 1.0f) },
+        };
+        const Air& air = kMoods[std::clamp(mood, 0, static_cast<int>(std::size(kMoods)) - 1)];
+        Sky(pen, width, top, air, shift);
+        Hills(pen, width, top, air, shift);
+        Ground(pen, width, depth);
+        Fireflies(pen, width, top);
     }
 
     void Sparks(const Pen& pen, float x, float y, float age, const ImVec4& color)

@@ -392,7 +392,7 @@ def main():
                     and os.path.basename(p) not in TEST_EXCLUDED_FILES]
     test_sources += [p for p in collect(os.path.join(ROOT, "Tests"), {".cpp"}) if "Target" not in p and "Syscalls" not in p]
     # The pictures of the tutorials, for a test with odd values.
-    test_sources += ["Tutorials/Common/Crew.cpp", "Tutorials/Basics/Stage.cpp", "Tutorials/Game/Field.cpp"]
+    test_sources += ["Tutorials/Common/Crew.cpp", "Tutorials/Basics/Stage.cpp", "Tutorials/Game/Field.cpp", "Tutorials/Game/Places.cpp"]
     test_headers = collect(os.path.join(ROOT, "Tests"), {".h"})
     tests = common_head("Manifold-Engine.Tests", "Application", "Tests")
     tests += config_groups(True, "Console", True)

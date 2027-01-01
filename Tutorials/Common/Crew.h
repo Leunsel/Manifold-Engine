@@ -55,7 +55,20 @@ namespace Tutorial
     // An owl, 2 wide and 2.4 high. It looks from -1 (left) to 1, asleep it does not look at all.
     void Owl(const Pen& pen, float look, bool asleep);
 
-    // Night, hills and trees up to `top`, and the ground below. Shift moves the hills, the far ones less.
+    struct Air
+    {
+        ImVec4 High;
+        ImVec4 Low;
+    };
+
+    // Stars, clouds and a moon of that size at a share of the picture.
+    void Sky(const Pen& pen, float width, float top, const Air& air, float shift, const ImVec2& moon = ImVec2(0.76f, 0.80f), float size = 0.075f);
+    // Two rows of hills with trees. Another seed puts them somewhere else.
+    void Hills(const Pen& pen, float width, float top, const Air& air, float shift, int seed = 0);
+    // A board with grass on it.
+    void Ground(const Pen& pen, float width, float depth, const ImVec4& grass = ManifoldTheme::Accent);
+    void Fireflies(const Pen& pen, float width, float top);
+    // All of that up to `top`, and the ground below. Shift moves the hills, the far ones less.
     void Night(const Pen& pen, float width, float top, float depth, int mood, float shift);
     // Age runs from 0 to 1.
     void Sparks(const Pen& pen, float x, float y, float age, const ImVec4& color);

@@ -1,6 +1,7 @@
 #include "Game/Field.h"
 
 #include "Common/Crew.h"
+#include "Game/Places.h"
 #include "Generated/IconsFontAwesome5.h"
 #include "UI/Theme.h"
 
@@ -554,7 +555,8 @@ namespace Tutorial
         const bool lethal = scene.Angry || scene.Level == kOwl;
         list->PushClipRect(corner, end, true);
         const bool seen = cast && Visible(you.X, you.Y);
-        Night(pen, width, top, kGroundHeight, scene.Level - 1, seen ? (0.5f - you.X / width) * 2.0f : 0.0f);
+        const View view{ width, top, kGroundHeight, seen ? (0.5f - you.X / width) * 2.0f : 0.0f, scene, world, you };
+        DrawBehind(pen, view);
         if (scene.Level == kDoorLevel)
         {
             Platforms(pen, scene.Done);
@@ -585,6 +587,7 @@ namespace Tutorial
                     Opponent(pen, other, (scene.Done >> i & 1) != 0, scene.Angry);
             }
             You(pen, you, scene);
+            DrawFront(pen, view);
             Shots(pen, world, you, pip, lethal);
             if (scene.Level != kDoorLevel && !scene.Won)
                 Magazine(pen, top, you);
