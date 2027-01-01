@@ -10,9 +10,11 @@
 #include "Scan/ScanStore.h"
 #include "Table/AddressList.h"
 #include "Target/Process.h"
+#include "Templates/TemplateFiles.h"
 #include "Layout/Layout.h"
 #include "UI/Fonts.h"
 #include "UI/Shortcuts.h"
+#include "UI/Templates.h"
 #include "UI/UpdateDialog.h"
 #include "UI/UiScale.h"
 #include "UI/Widgets.h"
@@ -1780,6 +1782,56 @@ namespace Manifold::UI
         if (list.Row("Log Auto Assembler Steps", "Each command writes what it did to the Log window; {$log} in a script does it for that script only.", toggle))
         {
             changed |= ToggleSwitch("##aalog", &settings.AutoAssemblerLog);
+            list.EndRow();
+        }
+        if (list.Row("New Scripts Start Empty", "Off: a new Auto Assembler window starts with an [ENABLE] and a [DISABLE] section.", toggle))
+        {
+            changed |= ToggleSwitch("##startempty", &settings.ScriptsStartEmpty);
+            list.EndRow();
+        }
+
+        list.Section("Templates");
+        if (list.Row("Ask for the Address", "Off: templates always use the instruction selected in the memory viewer.", toggle))
+        {
+            changed |= ToggleSwitch("##askaddress", &settings.TemplateAskAddress);
+            list.EndRow();
+        }
+        if (list.Row("Script Info", "The comment at the top of a script: game, module, address, date, author.", toggle))
+        {
+            changed |= ToggleSwitch("##scriptinfo", &settings.TemplateScriptInfo);
+            list.EndRow();
+        }
+        if (list.Row("Script Info Text", WideToUtf8((TemplateFolder() / L"Header.CEA").wstring()), folder))
+        {
+            Layout::ButtonStyle edit;
+            edit.Width = Layout::Size::Fixed(130.0f);
+            if (Layout::Button(ICON_FA_EDIT "  Edit", edit))
+            {
+                std::filesystem::path file;
+                const Status made = Templates::CreateHeader(TemplateLibrary(m_workspace.Core()), TemplateFolder(), file);
+                if (!made)
+                    m_workspace.Core().Notify(LogLevel::Error, made.Text);
+                else if (!m_workspace.OpenScriptFile(file))
+                    m_workspace.Core().Notify(LogLevel::Error, "Could not read " + WideToUtf8(file.wstring()));
+            }
+            list.EndRow();
+        }
+        if (list.Row("Injection Info", "The original code around the injection point, as a comment.", toggle))
+        {
+            changed |= ToggleSwitch("##injectioninfo", &settings.TemplateInjectionInfo);
+            list.EndRow();
+        }
+        if (list.Row("Injection Info Lines", "Instructions shown on each side of the injection point.", choice))
+        {
+            BeginFillSlider("##injectionlines", static_cast<float>(settings.TemplateInjectionLines) / 32.0f, choice);
+            ImGui::SliderInt("##injectionlines", &settings.TemplateInjectionLines, 0, 32, settings.TemplateInjectionLines == 0 ? "Default" : "%d", ImGuiSliderFlags_AlwaysClamp);
+            EndFillSlider();
+            changed |= ImGui::IsItemDeactivatedAfterEdit();
+            list.EndRow();
+        }
+        if (list.Row("Spaces Between Bytes", "48 8B 03 instead of 488B03 where a template writes << InjectionInfo >>.", toggle))
+        {
+            changed |= ToggleSwitch("##injectionspaces", &settings.TemplateInjectionSpaces);
             list.EndRow();
         }
 

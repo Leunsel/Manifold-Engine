@@ -376,7 +376,7 @@ The **Comment List** (Table menu, the memory viewer's Tools and context menus, `
 - what addresses an instruction accesses,
 - what calls an address.
 
-Each runs in its own window with hit counts and the registers of the last hit. `Ctrl`, `Shift` and `Ctrl+A` select several rows, and Enter (the key of the scan results) or **Add Selected** puts them into the address list.
+Each runs in its own window with hit counts and the registers of the last hit. `Ctrl`, `Shift` and `Ctrl+A` select several rows, and Enter (the key of the scan results) or **Add Selected** puts them into the address list. `Del` (the key of the address list) or *Remove Selected from the List* in the right-click menu takes them off; they stay away, also when they are hit again, until Watch → Clear the List.
 
 ## Structure Dissect
 
@@ -387,7 +387,9 @@ Each runs in its own window with hit counts and the registers of the last hit. `
 - A pointer is any aligned value that points into committed memory, and a string stops before the next pointer.
 - The **Address** column shows where each field lies: the first address plus the offset and, below an expanded pointer, the address it points to plus the offset. View → Address Column hides it; a double-click browses the memory there, and the tooltip lists the address in every compared column.
 - The arrow keys move through the fields like a tree (Right opens a pointer, Left closes it).
-- A double-click on a value edits it at the address of its column. The right-click menu of a value works there too: changing it, copying the address, browsing, adding to the address list, finding out what accesses or writes to it. The menu of the other columns and the keys (Enter edits) take Value 1.
+- A double-click on a value edits it at the address of its column. The right-click menu of a value works there too: changing it, copying the address, browsing, adding to the address list, finding out what accesses or writes to it. The menu of the other columns and the keys (Enter edits) take Value 1, except `A`.
+- `A` adds the selected fields to the address list. With several addresses each field becomes a header with its value at every one of them (Value 1, Value 2, ...); the right-click menu also adds just the value that was clicked.
+- The whole structure goes to the address list with the list button or Structures → Add to the Address List. *Leave Out Unnamed Fields* (in that menu, or right-click the button) then skips the fields that have no name, or still the automatic one with their offset (Value 0010), also inside embedded structures; an embedded structure itself always stays, as a header. The choice is saved with the settings.
 - A pointer is not overwritten by accident: Enter without a change leaves it alone, and a new one that points to no readable memory (0 too) is written only after a question.
 - The line below the fields shows the pointer path of the selected field, `[[base+50]+28]+10`, which a click copies (right-click for the field names or the address).
 - Structures are saved in the table.
@@ -441,6 +443,7 @@ Cheat Engine's script language with `[ENABLE]`/`[DISABLE]`, `alloc`, `label`, `d
 - A new Auto Assembler or Lua script editor opens as a tab beside the editors already open, each tab with its own menus, keys and buttons.
 - With Shift held a tab can be dragged out into a window of its own.
 - Settings → Scripts → Script Editors → Open as Tabs switches back to one window per editor.
+- A new Auto Assembler window is empty; Settings → Scripts → New Scripts Start Empty, switched off, starts it with an `[ENABLE]` and a `[DISABLE]` section.
 - Optional step log: with Settings → Scripts → Log Auto Assembler Steps, or `{$log}` in one script, every command writes what it did to the Log window, such as where an AOB was found, where `alloc` put its memory, what `assert` compared and which bytes a write replaced. See [Step log](AUTO-ASSEMBLER.md#step-log).
 
 ### Code editor
@@ -465,7 +468,7 @@ Tools → Opcode Converter (`Ctrl+Alt+O`; also in the memory viewer's Tools menu
 
 ## Script templates
 
-AOB injection, code injection, full injection and more, as files in the `templates` folder, sorted into categories by folder or by their settings, with inputs, includes and a preview. Templates of the Manifold Template Loader for Cheat Engine work unchanged. See [TEMPLATES.md](TEMPLATES.md).
+AOB injection, code injection, full injection, pointer hook, conditional hook (cases by the state of a flag), byte patch and more, as files in the `templates` folder, sorted into categories by folder or by their settings, with inputs, includes and a preview. Templates of the Manifold Template Loader for Cheat Engine work unchanged. Settings → Scripts → Templates decides whether they ask for the address and what script info and injection info they add. See [TEMPLATES.md](TEMPLATES.md).
 
 ## Pointer scan
 

@@ -7,6 +7,7 @@
 #include "Core/RuntimeLog.h"
 #include "Core/Text.h"
 #include "Layout/Layout.h"
+#include "Lua/InputBox.h"
 #include "Lua/LuaEngine.h"
 #include "Table/CheatTable.h"
 #include "Target/Mono.h"
@@ -17,6 +18,9 @@
 #include "Target/Process.h"
 #include "Target/RemoteCall.h"
 #include "UI/MonoWindow.h"
+#include "UI/ScriptWindow.h"
+#include "UI/TemplateManager.h"
+#include "UI/Templates.h"
 #include "UI/Theme.h"
 #include "UI/UnrealWindow.h"
 #include "UI/UiHost.h"
@@ -3216,6 +3220,196 @@ namespace Manifold::Tests
             CHECK_MSG(ImGui::GetIO().WantTextInput, "after a double click on the value at no address, Enter no longer edits Value 1");
         }
 
+        // The address list as text: each record's name and where it is, what lies in a group in brackets.
+        std::string RecordTree(Engine& engine, const std::vector<std::unique_ptr<Table::MemoryRecord>>& records)
+        {
+            std::string text;
+            for (const auto& record : records)
+            {
+                text += (text.empty() ? "" : ", ") + record->Description;
+                if (record->Kind != Table::RecordKind::Group)
+                    text += record->AddressOk ? " " + Hex(record->ResolvedAddress) : " ??";
+                else
+                    text += " (" + RecordTree(engine, record->Children) + ")";
+            }
+            return text;
+        }
+
+        // With several addresses, A adds the value at each of them under a header; the menu of a value still adds just that one.
+        void DissectAddsEveryValue()
+        {
+            static std::int32_t values[3][2] = { { 1, 10 }, { 2, 20 }, { 3, 30 } };
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.LoadTable(WritePlayer("every-value.CT", "<Element Offset=\"0\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"team\"/>"
+                "<Element Offset=\"4\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"health\"/>"), false).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&values[0]), "Player");
+            frames.Frames(workspace, 5);
+            const auto at = [](int object, int field) { return Hex(reinterpret_cast<std::uintptr_t>(&values[object][field])); };
+            const auto adds = [&](const std::string& what, const std::string& expected) {
+                frames.Frames(workspace, 2);
+                const std::string now = RecordTree(engine, engine.Table().Roots());
+                CHECK_MSG(now == expected, what + " added " + now + "\n    not " + expected);
+                engine.Table().Clear();
+                frames.Frames(workspace, 1);
+            };
+            const auto address = [&](int column, const std::string& text) {
+                frames.Frame([&] {
+                    ImGuiWindow* window = ImGui::FindWindowByName(InnerWindow("Structure Dissect").c_str())->RootWindow;
+                    ImGui::FocusWindow(window);
+                    ImGui::ActivateItemByID(ImHashStr("##address", 0, ImHashData(&column, sizeof(column), window->ID)));
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 2);
+                TypeOver(frames, workspace, text.c_str());
+            };
+            const auto compare = [&](int column, const std::string& text) {
+                frames.Press(workspace, InnerWindow("Structure Dissect"), ImGuiKey_A, ImGuiMod_Ctrl);
+                address(column, text);
+            };
+            // The right-click menu of the first field, over its value at the second address.
+            const auto openMenu = [&] {
+                const ImGuiTable* table = ImGui::TableFindByID(ImHashStr("##fields", 0, ImGui::FindWindowByName(InnerWindow("Structure Dissect").c_str())->RootWindow->ID));
+                CHECK(table && table->ColumnsCount > 5);
+                if (!table || table->ColumnsCount <= 5)
+                    return;
+                ImGuiIO& io = ImGui::GetIO();
+                io.AddMousePosEvent((table->Columns[5].WorkMinX + table->Columns[5].WorkMaxX) / 2.0f,
+                    table->OuterRect.Min.y + ImGui::TableGetInstanceData(const_cast<ImGuiTable*>(table), 0)->LastFrozenHeight + ImGui::GetFontSize() / 2.0f);
+                for (const bool down : { true, false })
+                {
+                    io.AddMouseButtonEvent(ImGuiMouseButton_Right, down);
+                    frames.Frames(workspace, 2);
+                }
+            };
+            const char* const every = ICON_FA_PLUS "  Add All Values to the Address List";
+
+            frames.Key(workspace, ImGuiKey_End, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            adds("A with one address", "health " + at(0, 1));
+
+            compare(1, Hex(reinterpret_cast<std::uintptr_t>(&values[1])));
+            compare(2, Hex(reinterpret_cast<std::uintptr_t>(&values[2])));
+            const std::string team = "team (Value 1 " + at(0, 0) + ", Value 2 " + at(1, 0) + ", Value 3 " + at(2, 0) + ")";
+            const std::string health = "health (Value 1 " + at(0, 1) + ", Value 2 " + at(1, 1) + ", Value 3 " + at(2, 1) + ")";
+            frames.Key(workspace, ImGuiKey_End, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            adds("A with three addresses", health);
+            openMenu();
+            CHECK_MSG(frames.Activate(workspace, "##Popup_", every), "the menu does not offer to add all values");
+            adds("Add All Values", team);
+            openMenu();
+            CHECK(frames.Activate(workspace, "##Popup_", ICON_FA_PLUS "  Add to the Address List"));
+            adds("Add to the Address List in the menu of Value 2", "team " + at(1, 0));
+
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+            frames.Key(workspace, ImGuiKey_DownArrow, "Structure Dissect");
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            adds("A with two fields selected", team + ", " + health);
+
+            compare(3, "");   // an address that is not filled in yet adds nothing
+            frames.Key(workspace, ImGuiKey_Home, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_End, "Structure Dissect");
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            adds("A with a fourth, empty address", health);
+            address(1, "nowhere");
+            frames.Key(workspace, ImGuiKey_A, "Structure Dissect");
+            adds("A without the second address", "health (Value 1 " + at(0, 1) + ", Value 3 " + at(2, 1) + ")");
+        }
+
+        // Add the whole structure can leave out the fields nobody named, and the choice is kept with the settings.
+        void DissectLeavesOutUnnamedFields()
+        {
+            static std::int32_t object[6] = {};
+            const std::filesystem::path file = TestFolder() / "unnamed-fields.ini";
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            const auto element = [](int offset, const char* name) {
+                return "<Element Offset=\"" + std::to_string(offset) + "\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"" + name + "\"/>";
+            };
+            CHECK(engine.LoadTable(WritePlayer("unnamed-fields.CT", element(0, "Value 0000") + element(4, "health") + element(8, "Float 0008") + element(12, "Value 0010") + element(16, "") +
+                element(20, "Field 0014")), false).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&object[0]), "Player");
+            frames.Frames(workspace, 5);
+            const auto at = [](int field) { return " " + Hex(reinterpret_cast<std::uintptr_t>(&object[field])); };
+            const auto menu = [&](const char* entry) {
+                frames.Frame([&] {
+                    ImGuiWindow* window = ImGui::FindWindowByName(InnerWindow("Structure Dissect").c_str())->RootWindow;
+                    ImGui::FocusWindow(window);
+                    ImGui::ActivateItemByID(ImHashStr("Structures", 0, ImHashStr("##MenuBar", 0, window->ID)));
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 2);
+                CHECK_MSG(frames.Activate(workspace, "##Menu_", entry), std::string("the Structures menu has no ") + entry);
+                frames.Frames(workspace, 2);
+            };
+            const auto adds = [&](const std::string& what, const std::string& expected) {
+                menu(ICON_FA_LIST "  Add to the Address List");
+                const std::string now = RecordTree(engine, engine.Table().Roots());
+                CHECK_MSG(now == expected, what + ": " + now + "\n    not " + expected);
+                engine.Table().Clear();
+                frames.Frames(workspace, 1);
+            };
+            adds("the whole structure", "Player (Value 0000" + at(0) + ", health" + at(1) + ", Float 0008" + at(2) + ", Value 0010" + at(3) + ", " + at(4) + ", Field 0014" + at(5) + ")");
+            menu("Leave Out Unnamed Fields");
+            // Value 0010 is at 000C, so it may be a name somebody gave it
+            adds("without unnamed fields", "Player (health" + at(1) + ", Value 0010" + at(3) + ")");
+            // an embedded structure stays as a header, and of the fields in it only the named ones, also one level further down
+            Table::StructDefinition& inner = engine.Structures().Add("Inner");
+            inner.Fields.push_back({ 0, "Value 0000", Scan::ValueType::FourBytes, 4 });
+            inner.Fields.push_back({ 4, "mana", Scan::ValueType::FourBytes, 4 });
+            Table::StructDefinition& part = engine.Structures().Add("Part");
+            part.Fields.push_back({ 0, "Value 0000", Scan::ValueType::FourBytes, 4 });
+            part.Fields.push_back({ 0, "stats", Scan::ValueType::ByteArray, 8 });
+            part.Fields.back().ChildStructure = "Inner";
+            Table::StructField& embedded = engine.Structures().Find("Player")->Fields[4];
+            embedded = { 16, "Field 0010", Scan::ValueType::ByteArray, 8 };
+            embedded.ChildStructure = "Part";
+            adds("without unnamed fields, one of them an embedded structure", "Player (health" + at(1) + ", Value 0010" + at(3) + ", Field 0010 (stats (mana" + at(5) + ")))");
+            CHECK(settings.Save(file).Ok());
+            Settings later;
+            later.Load(file);
+            CHECK_MSG(later.StructureNamedOnly, "the choice is not kept with the settings");
+
+            CHECK(engine.LoadTable(WritePlayer("unnamed-only.CT", element(0, "Value 0000") + element(4, "")), false).Ok());
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&object[0]), "Player");
+            frames.Frames(workspace, 5);
+            adds("a structure where nothing is named", "");
+            menu("Leave Out Unnamed Fields");
+            adds("a structure where nothing is named, with every field", "Player (Value 0000" + at(0) + ", " + at(1) + ")");
+
+            // the right-click menu of the button, with the mouse on it until its tooltip shows
+            const ImGuiWindow* window = ImGui::FindWindowByName(InnerWindow("Structure Dissect").c_str())->RootWindow;
+            const ImGuiID button = ImHashStr(ICON_FA_LIST, 0, ImHashStr("Add the whole structure to the address list: a group header at the base, one entry per field at its offset. "
+                "Right-click to leave out unnamed fields", 0, window->ID));
+            for (float y = 0.0f; y < 200.0f && ImGui::GetCurrentContext()->HoveredId != button; y += 8.0f)
+            {
+                for (float x = 0.0f; x < window->Size.x && ImGui::GetCurrentContext()->HoveredId != button; x += 12.0f)
+                {
+                    ImGui::GetIO().AddMousePosEvent(window->Pos.x + x, window->Pos.y + y);
+                    frames.Frames(workspace, 1);
+                }
+            }
+            CHECK_MSG(ImGui::GetCurrentContext()->HoveredId == button, "the button for the whole structure was not found");
+            frames.Frames(workspace, 90);
+            for (const bool down : { true, false })
+            {
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, down);
+                frames.Frames(workspace, 2);
+            }
+            CHECK_MSG(frames.Activate(workspace, "##Popup_", "Leave Out Unnamed Fields") && settings.StructureNamedOnly, "a right-click on the button does not offer to leave out unnamed fields");
+        }
+
         // A pointer is not overwritten by accident: Enter without a change leaves it alone, and one that points to no memory asks first.
         void DissectGuardsPointers()
         {
@@ -4018,6 +4212,50 @@ namespace Manifold::Tests
                 frames.Key(workspace, ImGuiKey_Enter);
                 same(added(), rows({ 1 }, " 4 Bytes No description\n"));
 
+                // Rows taken off the list stay away while the instruction goes on, until the list is cleared
+                const auto listed = [&]
+                    {
+                        engine.Table().Clear();
+                        selectAll();
+                        frames.Key(workspace, ImGuiKey_Enter);
+                        return added();
+                    };
+                const auto pick = [&](int row, int last, ImGuiKey held = ImGuiKey_None, ImGuiMouseButton button = ImGuiMouseButton_Left)
+                    {
+                        frames.Frames(workspace, 30); // not a double click with the one before
+                        click(row, held, button, "###watch1", last);
+                    };
+                pick(1, 4);
+                pick(3, 4, ImGuiMod_Ctrl);
+                frames.Key(workspace, ImGuiKey_Delete);
+                hitAgain(5);
+                frames.Frames(workspace, 2);
+                pick(0, 2);
+                same(listed(), rows({ 0, 2, 4 }, " 4 Bytes No description\n"));
+                pick(1, 2); // listed left every row selected
+                pick(1, 2, ImGuiKey_None, ImGuiMouseButton_Right);
+                CHECK_MSG(frames.Activate(workspace, "##Popup_", ICON_FA_TRASH "  Remove Selected from the List"), "the menu of a row removes nothing");
+                hitAgain(5);
+                frames.Frames(workspace, 2);
+                pick(0, 1);
+                same(listed(), rows({ 0, 4 }, " 4 Bytes No description\n"));
+                pick(0, 1);
+                selectAll();
+                frames.Key(workspace, ImGuiKey_Delete);
+                frames.Frames(workspace, 2);
+                frames.Frame([&] {
+                    ImGui::ActivateItemByID(ImHashStr("Watch", 0, ImHashStr("##MenuBar", 0, ImGui::FindWindowByName("###watch1")->ID)));
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 2);
+                CHECK_MSG(frames.Activate(workspace, "##Menu_", ICON_FA_ERASER "  Clear the List"), "a list with every row removed cannot be cleared");
+                hitAgain(5);
+                frames.Frames(workspace, 2);
+                pick(0, 4);
+                same(listed(), rows({ 0, 1, 2, 3, 4 }, " 4 Bytes No description\n"));
+
+                frames.Frames(workspace, 30);
+
                 // Enter on a button that the keyboard is on presses it
                 frames.Frame([&] {
                     ImGuiWindow* window = ImGui::FindWindowByName("###watch1");
@@ -4689,6 +4927,18 @@ namespace Manifold::Tests
         {
             friend constexpr auto Private(Tag) { return Member; }
         };
+        struct ScriptsTag {};
+        constexpr auto Private(ScriptsTag);
+        template struct Reach<ScriptsTag, &Workspace::m_scripts>;
+        struct TemplateManagerTag {};
+        struct DraftTag {};
+        struct PreviewTag {};
+        constexpr auto Private(TemplateManagerTag);
+        constexpr auto Private(DraftTag);
+        constexpr auto Private(PreviewTag);
+        template struct Reach<TemplateManagerTag, &Workspace::m_templateManager>;
+        template struct Reach<DraftTag, &UI::TemplateManager::m_draft>;
+        template struct Reach<PreviewTag, &UI::TemplateManager::m_previewText>;
         struct OpenObjectTag {};
         struct FilterTag {};
         struct FieldsTag {};
@@ -4716,6 +4966,104 @@ namespace Manifold::Tests
         template struct Reach<EditMemberTag, &UI::MonoWindow::m_editMember>;
         template struct Reach<ExpandNodeTag, &Target::UnityExplorer::DoExpandNode>;
         template struct Reach<ExpandSceneTag, &Target::UnityExplorer::DoExpandScene>;
+
+        // A new Auto Assembler window is empty, or starts with the two sections when the setting says so, whichever way it is opened.
+        // A .CEA file opens in one too, not in a Lua window.
+        void NewScriptWindows()
+        {
+            for (const bool empty : { true, false })
+            {
+                Settings settings;
+                CHECK(settings.ScriptsStartEmpty);
+                settings.ScriptsStartEmpty = empty;
+                Engine engine(settings);
+                CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                const auto& scripts = workspace.*Private(ScriptsTag{});
+                const auto opened = [&](const char* way, const std::function<void()>& open)
+                    {
+                        const std::size_t count = scripts.size();
+                        open();
+                        frames.Frames(workspace, 3);
+                        CHECK_MSG(scripts.size() == count + 1, std::string(way) + " opened no script window");
+                        if (scripts.size() == count + 1)
+                            CHECK_MSG(scripts.back()->Text() == (empty ? std::string() : Asm::CheatTableTemplate()), std::string(way) + " opened a window with \"" + scripts.back()->Text() + "\"");
+                    };
+                opened("the main window's command", [&] { workspace.Run(Command::OpenAutoAssembler); });
+                opened("a link", [&] { CHECK(workspace.OpenNamed("script")); });
+                opened("a script window", [&] { frames.Press(workspace, scripts.back()->WindowId(), ImGuiKey_N, ImGuiMod_Ctrl); });
+                workspace.OpenMemoryViewer(engine.Process()->MainModule().value().Base + 0x1000, false);
+                frames.Frames(workspace, 5);
+                opened("the memory viewer", [&] { frames.Press(workspace, InnerWindow("##codearea"), ImGuiKey_A, ImGuiMod_Ctrl); });
+
+                const std::filesystem::path file = TestFolder() / L"info.CEA";
+                std::ofstream(file, std::ios::binary) << "{ info }";
+                const UI::ScriptWindow* const window = workspace.OpenScriptFile(file);
+                frames.Frames(workspace, 3);
+                CHECK(window && window->Text() == "{ info }");
+                bool assembler = false;
+                for (const ImGuiWindow* shown : ImGui::GetCurrentContext()->Windows)
+                    assembler = assembler || (window && std::string(shown->Name).ends_with(window->WindowId()) && std::string(shown->Name).starts_with(ICON_FA_CODE));
+                CHECK_MSG(assembler, "a .CEA file does not open in an Auto Assembler window");
+            }
+        }
+
+        // What the settings mean for the templates; without a number of lines each comment keeps the one it always had.
+        void TemplateSettings()
+        {
+            Settings settings;
+            Templates::GenerationOptions options = UI::TemplateOptions(settings);
+            CHECK(!options.UseSelection && options.ScriptInfo && options.InjectionInfo && options.InjectionInfoRemoveSpaces);
+            CHECK(options.InjectionInfoLines == 3 && options.CodeContextLines == 8);
+            settings.TemplateAskAddress = settings.TemplateScriptInfo = settings.TemplateInjectionInfo = false;
+            settings.TemplateInjectionSpaces = true;
+            settings.TemplateInjectionLines = 2;
+            options = UI::TemplateOptions(settings);
+            CHECK(options.UseSelection && !options.ScriptInfo && !options.InjectionInfo && !options.InjectionInfoRemoveSpaces);
+            CHECK(options.InjectionInfoLines == 5 && options.CodeContextLines == 2);
+
+            // the program generates with them, and the Templates window shows the same and follows a change
+            settings = {};
+            settings.TemplateAskAddress = settings.TemplateScriptInfo = false;
+            Engine engine(settings);
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            int asked = 0;
+            Lua::DialogProvider user;
+            user.AskText = [&](const std::string& title, const std::string&, const std::string& value) -> std::optional<std::string>
+                {
+                    asked += title == "Injection Address";
+                    return value;
+                };
+            Lua::SetDialogProvider(user);
+            workspace.OpenTemplateManager("manifold.builtin.aob-injection");
+            frames.Frames(workspace, 40);
+            UI::TemplateManager& manager = *(workspace.*Private(TemplateManagerTag{}));
+            const std::string& preview = manager.*Private(PreviewTag{});
+            CHECK_MSG(preview.starts_with("[ENABLE]"), preview);
+            CHECK((manager.*Private(DraftTag{})).has_value());
+            if (auto& draft = manager.*Private(DraftTag{}))
+                draft->Script = "<< InjectionInfo >>";
+            frames.Frames(workspace, 40);
+            CHECK_EQ(std::count(preview.begin(), preview.end(), '\n'), std::ptrdiff_t(2));
+            engine.Options().TemplateInjectionLines = 8;
+            frames.Frames(workspace, 40);
+            CHECK_MSG(std::count(preview.begin(), preview.end(), '\n') > 2, "the preview does not follow the number of lines:\n" + preview);
+            engine.Options().TemplateInjectionSpaces = true;
+            frames.Frames(workspace, 40);
+            CHECK_MSG(preview.find("48 8B 81") != std::string::npos, "the preview does not follow the spaces:\n" + preview);
+
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            UI::TemplateRunner runner(workspace);
+            CHECK(runner.Choose("manifold.builtin.aob-injection", reinterpret_cast<std::uint64_t>(&Asm::CheatTableTemplate)));
+            frames.Frame([&] { runner.Draw(); });
+            const std::string made = runner.TakeText().value_or("");
+            CHECK_MSG(made.starts_with("[ENABLE]") && asked == 0, "the settings do not reach a generated script, asked for " + std::to_string(asked) + " addresses:\n" + made);
+            Lua::ClearDialogProvider();
+        }
 
         // The test target as a Unity game, opened with its classes read, and the Mono window over it.
         struct UnityGame
@@ -6596,6 +6944,8 @@ namespace Manifold::Tests
             DissectAddressesStayInTheWindow();
             DissectEditsTheClickedValue();
             DissectGuardsPointers();
+            DissectAddsEveryValue();
+            DissectLeavesOutUnnamedFields();
             DissectEditorKeepsTheRow();
             AssembleBoxMeansTheSame();
             AssembleBoxOnABreakpoint(target);
@@ -6643,6 +6993,8 @@ namespace Manifold::Tests
             ScriptModalOfAHiddenWindow();
             ScriptWindowsWithOneName(target); // behind the count of windows: its notices take numbers that start again in every engine
             ModulesReadAgainWhileDrawn();
+            NewScriptWindows();
+            TemplateSettings();
             PatchesOfOneModule(target);
             return Totals().Failures - before;
         }

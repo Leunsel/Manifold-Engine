@@ -147,6 +147,7 @@ namespace Manifold::UI
         void OpenStructImport(bool clipboard, const std::filesystem::path& file = {});
         void OpenPointerScan(std::uint64_t address = 0);
         void OpenScript(std::string script, int recordId = kNoRecord, bool lua = false);
+        void OpenAutoAssembler();
         ScriptWindow* ScriptFile(const std::filesystem::path& path);
         ScriptWindow* OpenScriptFile(const std::filesystem::path& path, int line = 0);
         std::uint32_t ScriptEditorDock(const ScriptWindow& opening);

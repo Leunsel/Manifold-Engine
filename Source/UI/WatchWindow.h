@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 
 namespace Manifold::UI
@@ -23,6 +24,8 @@ namespace Manifold::UI
     private:
         void EntryMenu(const Debug::WatchEntry& entry);
         void AddSelected();
+        void RemoveSelected();
+        std::uint64_t Shown(const Debug::WatchEntry& entry) const;
         void CopyList() const;
 
         Workspace& m_workspace;
@@ -37,5 +40,6 @@ namespace Manifold::UI
         ImGuiSelectionBasicStorage m_selection;
         int m_selected = -1; // the row of the selection that was clicked last
         std::map<std::uint64_t, std::string> m_text;
+        std::set<std::uint64_t> m_removed; // the addresses of the rows taken off the list
     };
 }

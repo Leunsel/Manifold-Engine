@@ -33,6 +33,10 @@ namespace Manifold::Templates
         int InjectionInfoLines = 3;
         bool InjectionInfoRemoveSpaces = true;
         bool InjectionInfoAddTabs = true;
+        bool UseSelection = false;   // never ask for the address, whatever the template says
+        bool ScriptInfo = true;      // off: Header is empty
+        bool InjectionInfo = true;   // off: InjectionInfo and CodeContext are empty
+        int CodeContextLines = 8;    // on each side of the injection point
     };
 
     struct GenerationRequest

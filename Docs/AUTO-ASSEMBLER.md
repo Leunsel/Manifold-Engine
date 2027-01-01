@@ -134,6 +134,9 @@ The memory viewer's context menu (Create script) and the Template menu of the Au
 - **AOB injection**: finds the code by a unique byte pattern, so it survives most game updates.
 - **Code injection** and **Full injection**: inject at a fixed `module+offset`; the full form checks the original bytes with `assert` and restores them on disable.
 - **Cheat table framework** and **Call Lua**: empty `[ENABLE]`/`[DISABLE]` skeletons.
+- **Pointer hook**, **Conditional hook** and **Byte patch**: keep a base address, run code by the state of a flag, or overwrite bytes. See [TEMPLATES.md](TEMPLATES.md#pointer-hook-conditional-hook-and-byte-patch).
+
+A new Auto Assembler window is empty, so a template is the whole script. With Settings → Scripts → New Scripts Start Empty off, it starts with the cheat table framework.
 
 ## Example
 
