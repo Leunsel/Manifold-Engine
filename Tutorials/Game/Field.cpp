@@ -106,6 +106,41 @@ namespace Tutorial
                 Sparks(pen, you.X, you.Y + 0.8f, HitAge(you), ManifoldTheme::Text);
         }
 
+        // The bubble of the target: a crack for every hit, and while it is mended a plaster on each of them.
+        void TargetBubble(const Pen& pen, float shield, float age, bool mends)
+        {
+            constexpr int kCorners = 40;
+            constexpr float kRadius = 0.98f;
+            constexpr float kCracks[] = { 0.42f, -0.55f, 1.35f, -1.5f, 2.45f };
+            const ImVec4 glass = Mix(ManifoldTheme::Text, ManifoldTheme::AddressText, age);
+            // The thinner it is the softer it gets, and a hit leaves a dent for a moment.
+            const float soft = 0.01f + 0.025f * (1.0f - shield) + 0.03f * (1.0f - age);
+            const float turn = Phase(0.4f) * 2.0f * kPi;
+            pen.Disc(0.0f, 0.0f, kRadius - 2.0f * soft, WithAlpha(glass, 0.05f + 0.10f * shield));
+            for (int i = 0; i < kCorners; ++i)
+            {
+                const float angle = 2.0f * kPi * static_cast<float>(i) / kCorners;
+                const float dent = 0.16f * (1.0f - age) * std::pow(std::max(std::cos(angle), 0.0f), 6.0f);
+                const float radius = kRadius - soft * (1.0f + std::sin(3.0f * angle + turn)) - dent;
+                pen.List->PathLineTo(pen.At(radius * std::cos(angle), radius * std::sin(angle)));
+            }
+            pen.List->PathStroke(ImGui::GetColorU32(WithAlpha(glass, 0.9f)), std::max((0.04f + 0.08f * shield) * std::fabs(pen.Unit.x), 1.0f), ImDrawFlags_Closed);
+            pen.Bow(-0.74f, 0.2f, -0.64f, 0.62f, -0.22f, 0.76f, 0.07f, WithAlpha(ManifoldTheme::Text, 0.55f));
+            const int cracks = std::min(static_cast<int>((1.0f - shield) * kFull / kShot + 0.5f), static_cast<int>(std::size(kCracks)));
+            for (int i = 0; i < cracks; ++i)
+            {
+                const auto at = [&pen, angle = kCracks[i]](float radius, float side) { return pen.At(radius * std::cos(angle + side), radius * std::sin(angle + side)); };
+                const ImVec2 line[] = { at(0.97f, 0.0f), at(0.84f, 0.1f), at(0.77f, -0.06f), at(0.62f, 0.05f) };
+                const ImVec2 branch[] = { line[1], at(0.78f, 0.3f) };
+                const ImU32 color = ImGui::GetColorU32(WithAlpha(ManifoldTheme::Text, 0.85f));
+                const float thick = std::max(0.045f * std::fabs(pen.Unit.x), 1.0f);
+                pen.List->AddPolyline(line, 4, color, thick);
+                pen.List->AddPolyline(branch, 2, color, thick);
+                if (mends)
+                    pen.List->AddLine(at(0.88f, -0.22f), at(0.88f, 0.24f), ImGui::GetColorU32(ImVec4(0.93f, 0.78f, 0.60f, 1.0f)), 0.17f * std::fabs(pen.Unit.x));
+            }
+        }
+
         // A smug practice target in a bubble. It mends the bubble while you load.
         void Target(const Pen& pen, const Fighter& target, bool mends)
         {
@@ -113,45 +148,78 @@ namespace Tutorial
                 return;
             const float middle = target.Y + 1.0f;
             const bool hit = target.Flash > 0.0f;
+            const float age = HitAge(target);
             const float shield = Share(target.Health);
-            const Pen body = Stretched(pen, target);
+            const bool worried = shield < 0.5f && !mends;
+            const float side = target.Facing < 0.0f ? -1.0f : 1.0f;
+            const ImVec4 shade = Mix(ManifoldTheme::Error, kInk, 0.45f);
             pen.Disc(target.X, target.Y, 0.8f, WithAlpha(kInk, 0.35f), 0.08f);
-            body.Box(-0.1f, 0.1f, 0.1f, 0.5f, ManifoldTheme::Muted);
-            body.Box(-0.5f, 0.0f, 0.5f, 0.16f, ManifoldTheme::Muted, 0.08f);
-            body.Disc(0.0f, 1.0f, 0.72f, ManifoldTheme::Error);
-            body.Disc(0.0f, 1.0f, 0.56f, ManifoldTheme::Text);
-            body.Disc(0.0f, 1.0f, 0.42f, ManifoldTheme::Error);
-            // The face, a little to the side you come from. Facing turns the pen, so that is to the right.
-            for (const float x : { -0.12f, 0.22f })
+            const Pen foot = Stretched(pen, target);
+            foot.Box(-0.08f, 0.1f, 0.08f, 0.5f, ManifoldTheme::Muted);
+            foot.Box(-0.5f, 0.0f, 0.5f, 0.16f, ManifoldTheme::Muted, 0.08f);
+            // Facing turns the pen: you come from the right of it.
+            const Pen body = foot.From((worried && shield < 0.3f ? 0.02f * std::sin(Phase(2.5f) * 2.0f * kPi) : 0.0f) - 0.06f * (1.0f - age), hit ? 0.0f : 0.02f * Swing(0.5f));
+            body.Disc(0.0f, 0.97f, 0.72f, shade);
+            body.Disc(0.0f, 1.0f, 0.71f, ManifoldTheme::Error);
+            body.Disc(0.0f, 1.0f, 0.60f, ManifoldTheme::Text);
+            body.Disc(0.0f, 1.0f, 0.50f, ManifoldTheme::Error);
+
+            // Hands on the hips, up in the air, or at the cheeks.
+            for (const float arm : { -1.0f, 1.0f })
+            {
+                const bool works = mends && !hit && arm > 0.0f;
+                const ImVec2 hand = hit ? ImVec2(0.68f, 1.5f) : works ? ImVec2(0.84f, 0.8f + 0.2f * Swing(1.1f)) : worried ? ImVec2(0.46f, 0.84f) : ImVec2(0.52f, 0.5f);
+                body.Bow(arm * 0.66f, 0.92f, arm * (works ? 0.7f : 0.95f), hit ? 1.1f : 0.66f, arm * hand.x, hand.y, 0.08f, shade);
+                body.Disc(arm * hand.x, hand.y, 0.11f, ManifoldTheme::Text);
+            }
+            const float glance = 0.045f * (2.0f * Swing(0.12f) - 1.0f);
+            const bool blinks = Phase(0.23f) < 0.03f;
+            for (const float eye : { -0.15f, 0.21f })
             {
                 if (hit)
                 {
-                    body.Line(x - 0.08f, 1.14f, x + 0.08f, 1.02f, 0.06f, kInk);
-                    body.Line(x - 0.08f, 1.02f, x + 0.08f, 1.14f, 0.06f, kInk);
-                    continue;
+                    body.Disc(eye, 1.11f, 0.16f, ManifoldTheme::Text);
+                    body.Disc(eye, 1.11f, 0.05f, kInk);
                 }
-                const bool worried = shield < 0.5f && !mends;
-                body.Disc(x, 1.08f, 0.12f, ManifoldTheme::Text);
-                body.Disc(x + 0.03f, 1.07f, 0.06f, kInk);
-                if (!worried)
-                    body.Box(x - 0.13f, 1.1f, x + 0.13f, 1.22f, Mix(ManifoldTheme::Error, kInk, 0.2f), 0.03f);
-            }
-            if (hit || (shield < 0.5f && !mends))
-                body.Disc(0.05f, 0.84f, 0.07f, kInk);
-            else
-                body.Bow(-0.08f, 0.86f, 0.06f, 0.76f, 0.24f, 0.9f, 0.05f, kInk);
-            if (target.Health > 0)
-            {
-                const ImVec4 glass = hit ? ManifoldTheme::Text : ManifoldTheme::AddressText;
-                pen.Disc(target.X, middle, 0.98f, WithAlpha(glass, 0.04f + 0.09f * shield));
-                pen.Ring(target.X, middle, 0.98f, 0.03f + 0.1f * shield, WithAlpha(glass, 0.9f));
-                pen.Bow(target.X - 0.72f, middle + 0.2f, target.X - 0.62f, middle + 0.62f, target.X - 0.2f, middle + 0.74f, 0.07f, WithAlpha(ManifoldTheme::Text, 0.6f));
+                else if (mends || blinks)
+                    body.Bow(eye - 0.11f, 1.06f, eye, mends ? 1.22f : 1.02f, eye + 0.11f, 1.06f, 0.06f, kInk);
+                else if (worried)
+                {
+                    body.Disc(eye, 1.1f, 0.14f, ManifoldTheme::Text);
+                    body.Disc(eye + 0.05f, 1.09f, 0.065f, kInk);
+                    body.Line(eye - 0.12f, eye < 0.0f ? 1.27f : 1.35f, eye + 0.12f, eye < 0.0f ? 1.35f : 1.27f, 0.06f, kInk);
+                }
+                else
+                {
+                    // Half closed, with one brow up.
+                    body.Disc(eye, 1.08f, 0.14f, ManifoldTheme::Text);
+                    body.Disc(eye + 0.03f + glance, 1.05f, 0.065f, kInk);
+                    body.Box(eye - 0.15f, 1.1f, eye + 0.15f, 1.23f, ManifoldTheme::Error);
+                    body.Line(eye - 0.15f, 1.1f, eye + 0.15f, 1.1f, 0.05f, kInk);
+                    if (eye > 0.0f)
+                        body.Bow(eye - 0.15f, 1.24f, eye, 1.42f, eye + 0.15f, 1.28f, 0.06f, kInk);
+                }
             }
             if (hit)
-                Sparks(pen, target.X - 0.6f, middle, HitAge(target), ManifoldTheme::AddressText);
+                body.Disc(0.04f, 0.8f, 0.09f, kInk, 0.12f);
+            else if (mends)
+                body.Bow(-0.16f, 0.88f, 0.06f, 0.62f, 0.3f, 0.9f, 0.07f, kInk);
+            else if (worried)
+                body.Bow(-0.08f, 0.76f, 0.04f, 0.88f, 0.16f, 0.76f, 0.06f, kInk);
+            else
+                body.Bow(-0.14f, 0.84f, 0.1f, 0.72f, 0.28f, 0.94f, 0.06f, kInk);
+            if (worried && !hit)
+            {
+                const float drop = Phase(0.45f);
+                body.Disc(-0.42f, 1.34f - 0.4f * drop, 0.06f, WithAlpha(ManifoldTheme::AddressText, 1.0f - drop * drop), 0.09f);
+            }
+            if (target.Health > 0)
+                TargetBubble(pen.From(target.X, middle, side), shield, age, mends);
+            if (hit)
+                Sparks(pen, target.X + side * 1.25f, middle, age, ManifoldTheme::AddressText);
             Bar(pen, target.X, target.Y + 2.2f, "Shield", target.Health, ManifoldTheme::AddressText);
             if (mends)
-                pen.Text(target.X + 1.35f, target.Y + 1.2f + 0.25f * Swing(1.5f), TextHeight(pen), ManifoldTheme::AddressText, ICON_FA_WRENCH);
+                pen.Text(target.X + side * 1.0f, target.Y + 0.7f + 0.2f * Swing(1.1f), std::max(TextHeight(pen), pen.Unit.y * 0.5f), ManifoldTheme::Text, ICON_FA_WRENCH);
         }
 
         // Fat, with a crown. The signs around the shield change when the number in memory does, but do not tell it.
