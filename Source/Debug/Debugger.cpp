@@ -2868,6 +2868,15 @@ namespace Manifold::Debug
         const int slot = VehFreeSlot();
         if (slot < 0)
             return Status::Fail(ErrorCode::DebugNoFreeSlot);
+        if (kind == WatchKind::InstructionAccesses)
+        {
+            const Disasm::MemoryOperand memory = m_disassembler->Read(*m_process, address, nullptr).Memory;
+            const auto name = [](int reg) { return reg ? Disasm::Disassembler::RegisterName(reg) : std::string("0"); };
+            BreakAction reached; // no condition here: the agent keeps one entry for each value of it
+            reached.Condition = Format("(%s + %s * %d) & 0x%llX", name(memory.Base).c_str(), name(memory.Index).c_str(), std::max(memory.Scale, 1), m_is64Bit ? ~0ull : 0xFFFFFFFFull);
+            CompileAction(reached, m_is64Bit, {});
+            VehWriteAction(slot, &reached, 0, false);
+        }
         auto shared = std::make_unique<Veh::Watch>();
         std::memset(shared.get(), 0, sizeof(Veh::Watch));
         shared->Active = 1;
@@ -3013,7 +3022,7 @@ namespace Manifold::Debug
                     entryCount = Veh::kMaxEntries;
                 if (entryCount > 0 && !m_process->ReadExact(slotAddress + head, shared->Entries, static_cast<std::size_t>(entryCount) * sizeof(Veh::Entry)))
                     continue;
-                std::uint64_t hits = 0;
+                std::uint64_t hits = shared->Overflow;
                 std::vector<WatchEntry> entries;
                 entries.reserve(static_cast<std::size_t>(entryCount));
                 for (std::uint64_t i = 0; i < entryCount; ++i)

@@ -822,6 +822,7 @@ namespace Manifold::Tests
     void CheckStepOverRecursion(const std::filesystem::path& targetPath);
     void CheckStepOverRepeat(const std::filesystem::path& targetPath);
     void CheckTwoWatchesOnAddress(const std::filesystem::path& targetPath);
+    void CheckInstructionAccesses(const std::filesystem::path& targetPath);
     void CheckDetachWhilePaused(const std::filesystem::path& targetPath);
     void CheckDetachWhileScanPauses(const std::filesystem::path& targetPath);
     void CheckStepFromHardware(const std::filesystem::path& targetPath);
@@ -908,6 +909,7 @@ namespace Manifold::Tests
         CheckStepOverRecursion(targetPath);
         CheckStepOverRepeat(targetPath);
         CheckTwoWatchesOnAddress(targetPath);
+        CheckInstructionAccesses(targetPath);
         CheckDetachWhilePaused(targetPath);
         CheckDetachWhileScanPauses(targetPath);
         CheckStepFromHardware(targetPath);

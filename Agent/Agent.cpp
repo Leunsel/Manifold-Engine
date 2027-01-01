@@ -387,6 +387,18 @@ namespace
         return action.Break != 0;
     }
 
+    // What the registers add to the address the watched instruction reaches: the value of the program the host left for it.
+    std::uint64_t Reached(const Action& action, const CONTEXT& context)
+    {
+        std::uint64_t registers[Manifold::Debug::Program::kRegisterCount];
+        ToArray(context, registers);
+        SelfReader reader;
+        Manifold::Debug::Program::Value value;
+        const bool known = action.ConditionLength <= static_cast<std::uint32_t>(Manifold::Debug::Program::kMaxCode) &&
+                           Manifold::Debug::Program::Run(action.Condition, action.ConditionLength, registers, ::GetCurrentThreadId(), reader, value);
+        return known ? static_cast<std::uint64_t>(value.Int) : 0;
+    }
+
     void BuildRegisters(Block* block, std::uint64_t (&addresses)[4], std::uint64_t& dr7)
     {
         dr7 = 0;
@@ -434,7 +446,7 @@ namespace
     {
         Watch& watch = block->Watches[slot];
         const std::uint64_t ip = InstructionPointer(context);
-        const std::uint64_t caller = watch.Mode == ModeCalls ? ReturnAddress(context) : 0;
+        const std::uint64_t place = watch.Mode == ModeCalls ? ReturnAddress(context) : watch.Mode == ModeInstruction ? Reached(block->Actions[slot], context) : 0;
         while (_InterlockedCompareExchange(LockOf(block), 1, 0) != 0)
             _mm_pause();
         std::uint64_t count = watch.EntryCount;
@@ -442,7 +454,7 @@ namespace
         Entry* hit = nullptr;
         for (std::uint64_t i = 0; i < count; ++i)
         {
-            if (entries[i].Instruction == ip && entries[i].Accessed == caller)
+            if (entries[i].Instruction == ip && entries[i].Accessed == place)
             {
                 hit = &entries[i];
                 break;
@@ -452,7 +464,7 @@ namespace
         {
             hit = &entries[count];
             hit->Instruction = ip;
-            hit->Accessed = caller;
+            hit->Accessed = place;
             hit->Count = 0;
             hit->ThreadId = ::GetCurrentThreadId();
             hit->Pad = 0;
