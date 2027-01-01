@@ -278,7 +278,7 @@ namespace Manifold::Target
             std::size_t slot, std::string& why)
         {
             std::uint8_t bytes[256] = {};
-            const std::size_t got = process.Read(address, bytes, sizeof(bytes));
+            const std::size_t got = process.Read(address, bytes, sizeof(bytes), Traps::Shown);
             if (got < 32)
             {
                 why = "its code cannot be read";
@@ -912,7 +912,7 @@ namespace Manifold::Target
             for (const SpeedhackHook& hook : m_hooks)
             {
                 std::uint8_t now[kPatch] = {};
-                const bool read = process->ReadExact(hook.Address, now, kPatch);
+                const bool read = process->ReadExact(hook.Address, now, kPatch, Traps::Shown);
                 if (read && std::memcmp(now, hook.Patch.data(), kPatch) == 0)
                     ours.push_back(&hook);
                 else if (!read || (std::memcmp(now, hook.Original.data(), kPatch) != 0 && !AsInFile(*process, hook.Address, now)))

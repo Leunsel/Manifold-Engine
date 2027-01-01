@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -92,6 +93,13 @@ namespace Manifold::Target
         virtual void BeforeWrite(std::uint64_t address, std::size_t size) const = 0;
     };
 
+    // Whether a read shows the debugger's int3s. For whoever puts the bytes back later, or has to keep off an int3.
+    enum class Traps
+    {
+        Hidden,
+        Shown
+    };
+
     class Process
     {
     public:
@@ -111,8 +119,8 @@ namespace Manifold::Target
         std::uint64_t LowestAddress() const { return 0x10000; }
         std::uint64_t HighestAddress() const { return m_highest; }
 
-        std::size_t Read(std::uint64_t address, void* buffer, std::size_t size) const;
-        bool ReadExact(std::uint64_t address, void* buffer, std::size_t size) const;
+        std::size_t Read(std::uint64_t address, void* buffer, std::size_t size, Traps traps = Traps::Hidden) const;
+        bool ReadExact(std::uint64_t address, void* buffer, std::size_t size, Traps traps = Traps::Hidden) const;
         bool ReadRaw(std::uint64_t address, void* buffer, std::size_t size) const;
         std::optional<std::uint64_t> ReadPointer(std::uint64_t address) const;
         template <class T>
@@ -157,6 +165,12 @@ namespace Manifold::Target
 
         void SetShadow(std::shared_ptr<const ByteShadow> shadow);
 
+        // An int3 of the debugger and the byte it covers. A read shows the byte, unless it asks for the int3s. Set before the int3 is
+        // written and cleared once it is gone for good: both wait for the reads under way, so none can show one that came or went
+        // meanwhile. While the thread only steps over it the trap stays, since a wait at every hit would stop the thread behind each scan.
+        void SetTrap(std::uint64_t address, std::uint8_t original);
+        void ClearTrap(std::uint64_t address);
+
     private:
         Process() = default;
         std::uint64_t ExportAddress(std::string_view module, std::string_view name, int depth) const;
@@ -165,7 +179,7 @@ namespace Manifold::Target
         void DryOverlay(std::uint64_t address, std::uint8_t* out, std::size_t size) const;
         bool DryInsideAllocation(std::uint64_t address, std::size_t size) const;
         std::shared_ptr<const ByteShadow> CurrentShadow() const;
-        void ShowShadow(std::uint64_t address, void* buffer, std::size_t size) const;
+        void ShowShadow(std::uint64_t address, void* buffer, std::size_t size, Traps traps) const;
 
         ProcessId m_id = ProcessId::None;
         UniqueHandle m_handle;
@@ -192,6 +206,9 @@ namespace Manifold::Target
         mutable std::mutex m_shadowLock;
         std::shared_ptr<const ByteShadow> m_shadow;
         std::atomic<bool> m_hasShadow{ false };
+
+        mutable std::shared_mutex m_trapLock;  // shared from before a read until the traps in it are shown
+        std::map<std::uint64_t, std::uint8_t> m_traps;
     };
 
     std::string ProtectText(std::uint32_t protect);

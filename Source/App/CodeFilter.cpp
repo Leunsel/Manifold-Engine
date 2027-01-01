@@ -68,7 +68,7 @@ namespace Manifold
         bool PlausibleStart(const Target::Process& process, const Disasm::Disassembler& disassembler, std::uint64_t target, std::uint32_t calls, bool unwindKnown)
         {
             std::uint8_t head[2] = {};
-            if (!process.ReadExact(target, head, sizeof(head)) || (head[0] == 0 && head[1] == 0) || head[0] == 0xCC)
+            if (!process.ReadExact(target, head, sizeof(head), Target::Traps::Shown) || (head[0] == 0 && head[1] == 0) || head[0] == 0xCC)
                 return false;
             std::uint64_t at = target;
             for (int i = 0; i < kCheckedInstructions; ++i)
@@ -620,7 +620,7 @@ namespace Manifold
                 continue;
             }
             std::uint8_t head = 0;
-            if (!process->ReadExact(*address, &head, 1) || head == 0xCC)
+            if (!process->ReadExact(*address, &head, 1, Target::Traps::Shown) || head == 0xCC)
             {
                 reject(lineNumber, line, head == 0xCC ? "an int3 is there already" : "cannot be read");
                 continue;

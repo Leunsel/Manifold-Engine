@@ -906,13 +906,17 @@ namespace Manifold::Debug
         if (breakpoint.Inserted)
             return Status::Success();
         std::uint8_t original = 0;
-        if (!m_process->ReadExact(breakpoint.Address, &original, 1))
+        if (!m_process->ReadExact(breakpoint.Address, &original, 1, Target::Traps::Shown))
             return Status::Fail(ErrorCode::DebugBreakpointFailed, Hex(breakpoint.Address));
         if (original == 0xCC)
             return Status::Fail(ErrorCode::DebugBreakpointFailed, Hex(breakpoint.Address) + " holds an int3 already");
         const std::uint8_t trap = 0xCC;
+        m_process->SetTrap(breakpoint.Address, original);
         if (!m_process->Write(breakpoint.Address, &trap, 1))
+        {
+            m_process->ClearTrap(breakpoint.Address);
             return Status::Fail(ErrorCode::DebugBreakpointFailed, Hex(breakpoint.Address));
+        }
         breakpoint.Original = original;
         breakpoint.Inserted = true;
         return Status::Success();
@@ -926,7 +930,7 @@ namespace Manifold::Debug
         // Something else may have written over the int3 since (a script, a patch). Putting the old
         // byte back would then break the new code, e.g. turn a NOP run into E8 90 90 90 90.
         std::uint8_t current = 0;
-        if (!m_process->ReadExact(breakpoint.Address, &current, 1) || current != 0xCC)
+        if (!m_process->ReadExact(breakpoint.Address, &current, 1, Target::Traps::Shown) || current != 0xCC)
         {
             LOG_DEBUG("Debugger", "The int3 at " + Hex(breakpoint.Address) + " was overwritten; its old byte is not put back");
             return;
@@ -944,6 +948,7 @@ namespace Manifold::Debug
                 continue;
             }
             RemoveSoftware(it->second);
+            m_process->ClearTrap(it->second.Address);
             it = m_breakpoints.erase(it);
         }
     }
@@ -979,7 +984,10 @@ namespace Manifold::Debug
         if (status)
         {
             for (Breakpoint* breakpoint : covered)
+            {
                 breakpoint->Original = bytes[breakpoint->Address - address];
+                m_process->SetTrap(breakpoint->Address, breakpoint->Original);
+            }
             ++m_generation;
         }
         return status;
@@ -1024,6 +1032,8 @@ namespace Manifold::Debug
         m_breakpoints.erase(found);
         if (hardware)
             ApplyHardware();
+        else
+            m_process->ClearTrap(address);
         ++m_generation;
     }
 
@@ -1635,6 +1645,7 @@ namespace Manifold::Debug
                         return DBG_CONTINUE;
                     }
                     m_breakpoints.erase(found);
+                    m_process->ClearTrap(at);
                     context.Write();
                     enterBreak = true;
                     reason = m_resumeMode == ResumeMode::RunToReturn ? "Returned to the caller" : "Stepped over";
@@ -1653,6 +1664,7 @@ namespace Manifold::Debug
                     context.Write();
                     return DBG_CONTINUE;
                 }
+                m_process->ClearTrap(at);
                 context.Write();
                 enterBreak = true;
                 reason = "Breakpoint";
@@ -2249,7 +2261,11 @@ namespace Manifold::Debug
     void Debugger::CleanUp()
     {
         for (auto& [address, breakpoint] : m_breakpoints)
+        {
             RemoveSoftware(breakpoint);
+            if (!breakpoint.Hardware)
+                m_process->ClearTrap(breakpoint.Address);
+        }
         std::map<std::uint64_t, Breakpoint> kept;
         m_breakpoints.swap(kept);
         ApplyHardware();

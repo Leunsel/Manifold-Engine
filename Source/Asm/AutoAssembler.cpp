@@ -2593,7 +2593,7 @@ namespace Manifold::Asm
                 for (const AaWrite& write : merged)
                 {
                     AaWrite original{ write.Address, std::vector<std::uint8_t>(write.Bytes.size()), write.Line };
-                    if (!m_host.Process->ReadExact(write.Address, original.Bytes.data(), original.Bytes.size()))
+                    if (!m_host.Process->ReadExact(write.Address, original.Bytes.data(), original.Bytes.size(), Target::Traps::Shown))
                     {
                         restore();
                         m_result.Error = Status::Fail(ErrorCode::AaWriteFailed, Hex(write.Address) + " (the bytes there cannot be read, so the write could not be undone)");

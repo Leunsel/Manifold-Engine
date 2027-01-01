@@ -12,6 +12,8 @@
 #include "Templates/TemplateGenerator.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <functional>
@@ -205,6 +207,146 @@ namespace Manifold::Tests
             return false;
         }
 
+        // A breakpoint of the debugger is not part of the program: whoever reads the process gets the code that stands there, also while
+        // the int3 comes and goes with every hit. Only ReadRaw shows it.
+        void CheckReadsOverBreakpoints(Engine& engine)
+        {
+            Debug::Debugger& debugger = engine.Debugger();
+            const Target::Process& process = *engine.Process();
+            const std::uint64_t place = engine.Evaluate("TestTarget.CoverNever").value_or(0);   // never run, so an int3 there stays
+            std::uint8_t code[24]{};
+            CHECK(place && process.ReadExact(place, code, sizeof(code)));
+            const std::vector<Disasm::Instruction> lines = engine.Disassembler().ReadMany(process, place, 4, nullptr);
+            const int id = engine.Table().AddValue("code", Hex(place), Scan::ValueType::ByteArray).Id;
+            engine.Table().FindById(id)->Length = 4;
+            const auto seen = [&]
+            {
+                std::vector<std::pair<std::string, std::string>> all;
+                std::uint8_t bytes[24]{};
+                CHECK(process.ReadExact(place, bytes, sizeof(bytes)));
+                all.emplace_back("ReadExact", HexBytes(bytes));
+                CHECK(process.Read(place - 8, bytes, sizeof(bytes)) == sizeof(bytes));
+                all.emplace_back("Read from 8 bytes before", HexBytes(bytes));
+                all.emplace_back("ReadValue", Hex(process.ReadValue<std::uint32_t>(place).value_or(0)));
+                all.emplace_back("the disassembler", engine.Disassembler().Read(process, place).Text());
+                all.emplace_back("three lines back", Hex(engine.Disassembler().BackUp(process, lines[3].Address, 3, engine.CodeMap())));
+                all.emplace_back("the end of the function", Hex(engine.SymbolEnd(place)));
+                engine.RefreshValues(true);
+                all.emplace_back("a record of the address list", engine.Table().FindById(id)->ValueText);
+                const Asm::AaResult scanned = engine.AutoAssemble("aobscanmodule(z_site,TestTarget.exe," + HexBytes(code) + ")\nregistersymbol(z_site)\n", false);
+                all.emplace_back("aobscanmodule", scanned.Ok() ? Hex(engine.Evaluate("z_site").value_or(0)) : scanned.Error.Text);
+                return all;
+            };
+            const auto raw = [&](std::uint64_t address) { std::uint8_t byte = 0; return process.ReadRaw(address, &byte, 1) ? byte : 0; };
+            const auto before = seen();
+            CHECK_MSG(before.back().second == Hex(place), "without a breakpoint aobscanmodule gives " + before.back().second);
+            CHECK(debugger.SetBreakpoint(place, Debug::BreakpointType::Execute, 1, false).Ok());
+            CHECK(raw(place) == 0xCC);
+            const auto during = seen();
+            for (std::size_t i = 0; i < before.size(); ++i)
+                CHECK_MSG(during[i].second == before[i].second, "at a breakpoint " + before[i].first + " gives " + during[i].second + " instead of " + before[i].second);
+            CHECK(debugger.RemoveBreakpoint(place).Ok());
+            CHECK(raw(place) == code[0]);
+            engine.Table().Remove(*engine.Table().FindById(id));
+
+            // An int3 that is not the debugger's is shown: once the breakpoint is gone, and where the program stands at one.
+            const auto foreign = [&](const std::string& where, std::uint64_t address)
+            {
+                std::uint8_t kept = 0;
+                std::uint8_t byte = 0xCC;
+                CHECK(process.ReadRaw(address, &kept, 1) && kept != 0xCC && process.Write(address, &byte, 1).Ok());
+                CHECK(process.ReadExact(address, &byte, 1));
+                CHECK_MSG(byte == 0xCC, "an int3 written " + where + " reads as " + Hex(byte));
+                CHECK(process.Write(address, &kept, 1).Ok());
+            };
+            const std::uint64_t work = engine.Evaluate("TestTarget.Work").value_or(0);
+            foreign("where a breakpoint was", place);
+            const auto stopped = [&](std::uint64_t serial)
+            {
+                for (int i = 0; i < 300 && !(debugger.Break().Broken && debugger.Break().Serial != serial); ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                return debugger.Break();
+            };
+            const std::uint64_t serial = debugger.Break().Serial;
+            CHECK(debugger.SetBreakpoint(work, Debug::BreakpointType::Execute, 1, false).Ok());
+            const Debug::BreakInfo at = stopped(serial);
+            CHECK(at.Broken && at.Address == work);
+            foreign("where the program stands at a breakpoint", work);
+            CHECK(debugger.RemoveBreakpoint(work).Ok());
+            debugger.Resume(Debug::ResumeMode::RunToReturn);
+            const Debug::BreakInfo back = stopped(at.Serial);
+            CHECK(back.Broken && back.Address != work);
+            foreign("where the program came back to its caller", back.Address);
+            debugger.Resume(Debug::ResumeMode::Continue);
+
+            // No read falls between the int3 and the list of them: set and removed 300 times, and hit every millisecond.
+            const auto trapped = [&](std::uint64_t address, const std::function<void()>& meanwhile)
+            {
+                std::atomic<bool> done = false;
+                std::array<int, 3> reads{};
+                std::thread reader([&] {
+                    for (; !done; ++reads[0])
+                    {
+                        std::uint8_t byte = 0;
+                        reads[1] += process.ReadExact(address, &byte, 1) && byte == 0xCC;
+                        reads[2] += raw(address) == 0xCC;
+                    }
+                });
+                meanwhile();
+                done = true;
+                reader.join();
+                return reads;
+            };
+            const auto check = [](const char* what, const std::array<int, 3>& reads)
+            {
+                CHECK_MSG(reads[1] == 0 && reads[2] > 0, std::string(what) + ": " + std::to_string(reads[1]) + " of " + std::to_string(reads[0]) + " reads give the int3, and " + std::to_string(reads[2]) + " raw ones");
+            };
+            Debug::BreakAction silent;
+            silent.Break = false;
+            // The code filter leaves an instruction alone that is being watched: its own int3 would take the place of the watch's.
+            int watch = 0;
+            CHECK(debugger.StartWatch(Debug::WatchKind::InstructionAccesses, place, 1, watch).Ok());
+            const auto filtered = engine.Filter().Import(Hex(place));
+            CHECK_MSG(!filtered && filtered.Error().Text.find("an int3 is there already") != std::string::npos, filtered ? "the code filter takes an instruction that is being watched" : filtered.Error().Text);
+            debugger.RemoveWatch(watch);
+
+            // Whoever puts code back keeps the int3 in it: a script that fails at its second write, and the speedhack, which neither
+            // hooks a function that starts with one nor takes its hook out from under one.
+            CHECK(debugger.SetBreakpoint(place, Debug::BreakpointType::Execute, 1, false).Ok());
+            CHECK(!engine.AutoAssemble("TestTarget.CoverNever:\ndb 90 90\n10:\ndb 90\n", false).Ok());
+            CHECK_MSG(raw(place) == 0xCC, "a script that failed leaves " + Hex(raw(place)) + " where a breakpoint stood");
+            CHECK(debugger.RemoveBreakpoint(place).Ok());
+            CHECK(raw(place) == code[0]);
+            const std::uint64_t clock = engine.Evaluate("kernelbase.GetTickCount64").value_or(engine.Evaluate("kernel32.GetTickCount64").value_or(0));
+            CHECK(engine.Speed().SetSpeed(2.0).Ok() && engine.Speed().Owns(clock, 1));
+            CHECK(debugger.SetBreakpoint(clock, Debug::BreakpointType::Execute, 1, false, silent).Ok());
+            engine.Speed().Remove();
+            CHECK_MSG(engine.Speed().Owns(clock, 1), "the speedhack takes its hook out over the breakpoint on it");
+            CHECK(debugger.RemoveBreakpoint(clock).Ok());
+            CHECK(engine.Speed().Remove().Ok() && !engine.Speed().Owns(clock, 1));
+            CHECK(debugger.SetBreakpoint(clock, Debug::BreakpointType::Execute, 1, false, silent).Ok());
+            engine.Speed().SetSpeed(2.0);
+            CHECK_MSG(!engine.Speed().Owns(clock, 1), "the speedhack hooks a function over the breakpoint in it");
+            engine.Speed().Remove();
+            CHECK(debugger.RemoveBreakpoint(clock).Ok());
+
+            check("a breakpoint set and removed", trapped(place, [&] {
+                for (int i = 0; i < 300; ++i)
+                {
+                    CHECK(debugger.SetBreakpoint(place, Debug::BreakpointType::Execute, 1, false).Ok());
+                    CHECK(debugger.RemoveBreakpoint(place).Ok());
+                }
+            }));
+            CHECK(debugger.SetBreakpoint(work, Debug::BreakpointType::Execute, 1, false, silent).Ok());
+            check("a breakpoint that is hit", trapped(work, [&] { std::this_thread::sleep_for(std::chrono::milliseconds(500)); }));
+            CHECK(debugger.RemoveBreakpoint(work).Ok());
+
+            CHECK(debugger.SetBreakpoint(place, Debug::BreakpointType::Execute, 1, false).Ok());
+            debugger.Detach();
+            foreign("where a breakpoint was before the debugger left", place);
+            CHECK(engine.EnsureDebugger().Ok());
+        }
+
         // A script is made from the code as it is without the debugger's int3s, wherever near the place one of them stands: at the
         // instruction itself, in the rest of what the jump covers, in the signature, or in the lines around it.
         void CheckTemplatesOverBreakpoints(Engine& engine)
@@ -235,19 +377,19 @@ namespace Manifold::Tests
             int watch = 0;
             CHECK(debugger.StartWatch(Debug::WatchKind::InstructionAccesses, place, 1, watch).Ok());
             std::uint8_t raw = 0;
-            CHECK(process.ReadExact(place, &raw, 1) && raw == 0xCC);
+            CHECK(process.ReadRaw(place, &raw, 1) && raw == 0xCC);
             const std::string watched = generate(std::nullopt);
             CHECK_MSG(watched == script, "a code injection made while its instruction is watched is\n" + watched + "\ninstead of\n" + script);
             debugger.RemoveWatch(watch);
 
-            // from the last instruction before the padding on: BackUp counts the lines over the raw bytes
+            // from the last instruction before the padding on
             const std::uint64_t first = engine.Disassembler().BackUp(process, place, 7, engine.CodeMap());
             for (const Disasm::Instruction& line : engine.Disassembler().ReadMany(process, first, 24, nullptr, engine.CodeMap()))
             {
                 if (line.Bytes[0] == 0xCC)
                     continue;
                 CHECK(debugger.SetBreakpoint(line.Address, Debug::BreakpointType::Execute, 1, false).Ok());
-                CHECK(process.ReadExact(line.Address, &raw, 1) && raw == 0xCC);
+                CHECK(process.ReadRaw(line.Address, &raw, 1) && raw == 0xCC);
                 const std::string now = generate(everything);
                 CHECK_MSG(now == clean, "with a breakpoint at " + Hex(line.Address) + " (" + line.Text() + ") a template for " + Hex(place) + " gets\n" + now + "\ninstead of\n" + clean);
                 CHECK(debugger.RemoveBreakpoint(line.Address).Ok());
@@ -267,10 +409,13 @@ namespace Manifold::Tests
             // The same code at a second place, with a breakpoint behind the bytes that are looked for first.
             CHECK(process.Write(twin, written).Ok());
             const std::string signature = generate("<< AoBStr >>");
-            CHECK(debugger.SetBreakpoint(twin + 10, Debug::BreakpointType::Execute, 1, false).Ok());
-            const std::string beside = generate("<< AoBStr >>");
-            CHECK_MSG(beside == signature, "with a breakpoint in a copy of the code the signature is " + beside + " instead of " + signature);
-            CHECK(debugger.RemoveBreakpoint(twin + 10).Ok());
+            for (const int offset : { 0, 10 })
+            {
+                CHECK(debugger.SetBreakpoint(twin + offset, Debug::BreakpointType::Execute, 1, false).Ok());
+                const std::string beside = generate("<< AoBStr >>");
+                CHECK_MSG(beside == signature, "with a breakpoint at +" + std::to_string(offset) + " of a copy of the code the signature is " + beside + " instead of " + signature);
+                CHECK(debugger.RemoveBreakpoint(twin + offset).Ok());
+            }
             CHECK(process.Write(place, keptPlace).Ok() && process.Write(twin, keptTwin).Ok());
         }
 
@@ -313,7 +458,7 @@ namespace Manifold::Tests
                 CHECK(debugger.RemoveBreakpoint(place).Ok());
                 CHECK_MSG(switched(false), way);
                 std::uint8_t after[16]{};
-                CHECK(process.ReadExact(place, after, sizeof(after)));
+                CHECK(process.ReadRaw(place, after, sizeof(after)));
                 CHECK_MSG(std::equal(after, after + 16, code), way + ": the code is " + HexBytes(after) + " after the script, and was " + HexBytes(code));
                 CHECK(process.Write(place, code).Ok());
                 if (Table::MemoryRecord* record = engine.Table().FindById(id))
@@ -1307,16 +1452,17 @@ namespace Manifold::Tests
                 engine.Debugger().Resume(Debug::ResumeMode::Continue);
             }
             std::uint8_t afterBreakpoints = 0;
-            CHECK(process.ReadExact(damage, &afterBreakpoints, 1) && afterBreakpoints == original[0]);
+            CHECK(process.ReadRaw(damage, &afterBreakpoints, 1) && afterBreakpoints == original[0]);
             CheckBreakActions(engine, false);
             CheckFpuAndExceptions(engine, false);
             CheckStepOut(engine, false);
             CheckTraceOneThread(engine, false);
             CheckWritesKeepBreakpoints(engine);
+            CheckReadsOverBreakpoints(engine);
             CheckTemplatesOverBreakpoints(engine);
             CheckScriptsOverBreakpoints(engine);
             CheckWatchesOnOneInstruction(engine, false);
-            CHECK(process.ReadExact(damage, &afterBreakpoints, 1) && afterBreakpoints == original[0]);
+            CHECK(process.ReadRaw(damage, &afterBreakpoints, 1) && afterBreakpoints == original[0]);
             CheckMono(engine);
 
             const std::uint64_t shared = engine.Evaluate("TestTarget.g_shared").value_or(0);

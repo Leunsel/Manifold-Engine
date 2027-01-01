@@ -754,7 +754,7 @@ namespace Manifold::Tests
             do
             {
                 std::uint8_t raw = 0;
-                if (process.ReadExact(work, &raw, 1) && raw == 0xCC)
+                if (process.ReadRaw(work, &raw, 1) && raw == 0xCC)
                     return true;
                 ::Sleep(1);
             } while (::GetTickCount64() < until);
@@ -783,7 +783,7 @@ namespace Manifold::Tests
         CHECK(debugger.RemoveBreakpoint(work).Ok());
         Wait(engine, 50);
         std::uint8_t after[4]{};
-        CHECK(process.ReadExact(work, after, sizeof(after)) && std::equal(std::begin(after), std::end(after), clean));
+        CHECK(process.ReadRaw(work, after, sizeof(after)) && std::equal(std::begin(after), std::end(after), clean));
         CHECK(process.Alive());
     }
 
@@ -1554,7 +1554,9 @@ namespace Manifold::Tests
                     const Debug::BreakInfo at = Resumed(engine, Debug::ResumeMode::StepOver);
                     CHECK_MSG(at.Address == code + 7 && at.Registers.Rcx == 0, std::string("Step Over rep movsb") + (marked ? " from a breakpoint on it" : "") + " stopped at " + Place(at, code) + " with " +
                         std::to_string(at.Registers.Rcx) + " rounds left");
-                    CHECK_EQ(engine.Process()->ReadValue<std::uint8_t>(code + 5).value_or(0), marked ? 0xCC : 0xF3);
+                    std::uint8_t raw = 0;
+                    CHECK(engine.Process()->ReadRaw(code + 5, &raw, 1));
+                    CHECK_EQ(raw, marked ? 0xCC : 0xF3);
                     CHECK(debugger.RemoveBreakpoint(code + 5).Ok());
                     debugger.Resume(Debug::ResumeMode::Continue);
                 }
