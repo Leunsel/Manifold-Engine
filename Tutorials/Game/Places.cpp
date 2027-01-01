@@ -703,18 +703,179 @@ namespace Tutorial
         {
         }
 
-        // Level 5, the meadow of the hive.
-        void Meadow(const Pen& pen, const View& view)
+        // Level 5, the meadow of the hive. Everybody is small here: the flowers are the trees and the hive is the castle.
+        constexpr ImVec4 kHiveAmber(0.95f, 0.66f, 0.22f, 1.0f);
+
+        // Light that fades towards its edge.
+        void HiveLight(const Pen& pen, float x, float y, float radius, const ImVec4& color)
         {
-            constexpr Air kAir{ ImVec4(0.060f, 0.050f, 0.040f, 1.0f), ImVec4(0.235f, 0.165f, 0.075f, 1.0f) };
-            Sky(pen, view.Width, view.Top, kAir, view.Shift);
-            Hills(pen, view.Width, view.Top, kAir, view.Shift);
-            Ground(pen, view.Width, view.Depth);
-            Fireflies(pen, view.Width, view.Top);
+            constexpr int kSides = 28;
+            const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+            const ImU32 edge = ImGui::GetColorU32(WithAlpha(color, 0.0f));
+            pen.List->PrimReserve(kSides * 3, kSides + 1);
+            const auto first = static_cast<ImDrawIdx>(pen.List->_VtxCurrentIdx);
+            for (int i = 0; i < kSides; ++i)
+            {
+                pen.List->PrimWriteIdx(first);
+                pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(first + 1 + i));
+                pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(first + 1 + (i + 1) % kSides));
+            }
+            pen.List->PrimWriteVtx(pen.At(x, y), uv, ImGui::GetColorU32(color));
+            for (int i = 0; i < kSides; ++i)
+            {
+                const float angle = 6.2831853f * static_cast<float>(i) / kSides;
+                pen.List->PrimWriteVtx(pen.At(x + radius * std::cos(angle), y + radius * std::sin(angle)), uv, edge);
+            }
         }
 
-        void MeadowFront(const Pen&, const View&)
+        // A hive of straw rings around the middle of the pen, 15 wide and 10 high. Every round it loses lets it lean a little more.
+        void Skep(const Pen& pen, float lean, const ImVec4& low, const ImVec4& high)
         {
+            constexpr float kHalf[] = { 7.2f, 7.45f, 7.35f, 6.95f, 6.3f, 5.35f, 4.05f, 1.7f };
+            constexpr float kRing = 1.2f;
+            const int rings = static_cast<int>(std::size(kHalf));
+            // ∑ A line of whole pixels takes half the vertices.
+            const float thread = std::max(std::round(pen.Unit.x * 0.05f), 1.0f);
+            for (int i = 0; i < rings; ++i)
+            {
+                const float y = kRing * static_cast<float>(i);
+                const float x = lean * y * y;
+                const ImVec4 straw = Mix(low, high, static_cast<float>(i) / static_cast<float>(rings - 1));
+                pen.Box(x - kHalf[i], y, x + kHalf[i], y + kRing * 1.15f, Mix(straw, low, 0.6f), kRing * 0.57f);
+                pen.Box(x - kHalf[i] + 0.05f, y + 0.16f, x + kHalf[i] - 0.05f, y + kRing * 1.15f, straw, kRing * 0.5f);
+                // The stitches that hold the straw.
+                const int stitches = static_cast<int>(kHalf[i] * 1.5f);
+                for (int k = 1; k < stitches; ++k)
+                {
+                    const float at = x - kHalf[i] + 2.0f * kHalf[i] * (static_cast<float>(k) + 0.3f * static_cast<float>(i % 2)) / static_cast<float>(stitches);
+                    pen.List->AddLine(pen.At(at - 0.12f, y + 0.4f), pen.At(at + 0.12f, y + 1.05f), ImGui::GetColorU32(Mix(straw, low, 0.55f)), thread);
+                }
+            }
+        }
+
+        // A stem that sways. Where its head is comes back.
+        ImVec2 MeadowStem(const Pen& pen, float x, float tall, float lean, const ImVec4& color)
+        {
+            const float tip = x + lean + 0.3f * (Swing(0.09f, x * 0.13f) - 0.5f);
+            pen.Bow(x, 0.0f, x - lean * 0.3f, tall * 0.6f, tip, tall, 0.14f, color);
+            for (const float side : { -1.0f, 1.0f })
+            {
+                const float y = tall * (0.27f + 0.08f * side);
+                pen.Tip(x, y - 0.1f, x + side * 0.45f, y + 0.45f, x + side * 0.7f, y + 0.15f, color);
+                pen.Tip(x + side * 0.45f, y + 0.45f, x + side * 1.3f, y + 0.5f, x + side * 0.7f, y + 0.15f, color);
+            }
+            return ImVec2(tip, tall);
+        }
+
+        void MeadowDaisy(const Pen& pen, const ImVec2& at, float size, const ImVec4& petal, const ImVec4& heart)
+        {
+            for (int i = 0; i < 7; ++i)
+            {
+                const float angle = 0.8976f * static_cast<float>(i) + 0.2f;
+                pen.Disc(at.x + size * 0.66f * std::cos(angle), at.y + size * 0.66f * std::sin(angle), size * 0.36f, petal);
+            }
+            pen.Disc(at.x, at.y, size * 0.42f, heart);
+        }
+
+        void Meadow(const Pen& pen, const View& view)
+        {
+            constexpr ImVec4 kHigh(0.030f, 0.038f, 0.070f, 1.0f);
+            constexpr ImVec4 kLow(0.265f, 0.175f, 0.075f, 1.0f);
+            constexpr ImVec4 kShade(0.078f, 0.060f, 0.050f, 1.0f);
+            constexpr float kHive = 15.5f;
+            const float top = view.Top;
+            const ImU32 high = ImGui::GetColorU32(kHigh);
+            const ImU32 low = ImGui::GetColorU32(kLow);
+            pen.List->AddRectFilledMultiColor(pen.At(0.0f, top), pen.At(view.Width, 0.0f), high, high, low, low);
+            for (int i = 0; i < 24; ++i)
+            {
+                const float x = view.Width * Scatter(i);
+                const float y = top * (0.45f + 0.53f * Scatter(i + 100));
+                const float size = 0.025f + 0.025f * Scatter(i + 200);
+                pen.Box(x - size, y - size, x + size, y + size, WithAlpha(ManifoldTheme::Text, 0.15f + 0.45f * Scatter(i + 300) * Swing(0.13f + 0.1f * Scatter(i), Scatter(i + 400))));
+            }
+
+            // Far away live the others.
+            const ImVec4 ridge = Mix(kLow, kHigh, 0.35f);
+            pen.List->AddEllipseFilled(pen.At(11.0f + view.Shift * 0.25f, 0.0f), ImVec2(17.0f * pen.Unit.x, 2.5f * pen.Unit.y), ImGui::GetColorU32(ridge), 0.0f, 48);
+            for (const ImVec2& far : { ImVec2(4.7f, 1.0f), ImVec2(2.9f, 0.7f) })
+            {
+                const Pen small = pen.From(far.x + view.Shift * 0.25f, 2.0f, far.y, far.y);
+                constexpr float kHalf[] = { 1.05f, 1.0f, 0.8f, 0.48f };
+                for (int i = 0; i < 4; ++i)
+                    small.Box(-kHalf[i], 0.36f * static_cast<float>(i), kHalf[i], 0.36f * static_cast<float>(i) + 0.42f, Mix(ridge, kShade, 0.55f - 0.08f * static_cast<float>(i)), 0.19f);
+                small.Disc(0.0f, 0.8f, 0.2f, WithAlpha(kHiveAmber, 0.6f), 0.24f);
+            }
+
+            // The hive is the only light. It breathes with the clock of their dance.
+            const float lost = static_cast<float>(std::min(view.Game.Done, 3u));
+            const float swap = view.Field.Swap;
+            const float hum = swap > 0.0f && swap < kSwapTime ? std::sin(3.14159265f * swap / kSwapTime) : 0.0f;
+            const float light = (1.0f - 0.27f * lost) * (0.88f + 0.12f * hum);
+            const float lean = 0.008f * lost;
+            const float middle = kHive + lean * 38.0f;
+            HiveLight(pen, middle, 6.5f, 12.0f, WithAlpha(kHiveAmber, 0.34f * light));
+            const Pen hive = pen.From(kHive, 0.0f);
+            Skep(hive, lean, kShade, ImVec4(0.37f, 0.25f, 0.11f, 1.0f));
+            HiveLight(pen, middle, 6.4f, 5.6f, WithAlpha(kHiveAmber, 0.42f * light));
+            // Honey over its top, and the loop it was carried by.
+            const ImVec4 honey = Mix(kShade, kHiveAmber, 0.55f);
+            const Pen cap = hive.From(lean * 75.0f, 8.35f);
+            cap.Ring(0.0f, 1.6f, 0.42f, 0.16f, Mix(kShade, kHiveAmber, 0.1f));
+            cap.Disc(0.0f, 0.4f, 2.75f, honey, 1.2f);
+            constexpr float kDrips[] = { 0.35f, 0.95f, 0.5f, 0.2f, 0.75f, 1.3f, 0.4f };
+            for (int i = 0; i < 7; ++i)
+            {
+                const float x = 0.78f * static_cast<float>(i - 3);
+                const float half = 0.24f + 0.07f * static_cast<float>(i % 3);
+                cap.Box(x - half, -kDrips[i] - 0.15f * Swing(0.07f, 0.3f * static_cast<float>(i)), x + half, 0.6f, honey, half);
+            }
+            cap.Bow(-2.0f, 0.75f, -1.5f, 1.2f, -0.5f, 1.32f, 0.12f, WithAlpha(ManifoldTheme::Text, 0.3f));
+            // The way in.
+            hive.Disc(lean * 18.5f, 4.25f, 0.95f, Mix(kShade, kHiveAmber, 0.3f), 0.82f);
+            hive.Disc(lean * 18.5f, 4.2f, 0.76f, kShade, 0.64f);
+
+            // Flowers as high as trees.
+            const ImVec4 green(0.095f, 0.115f, 0.075f, 1.0f);
+            const ImVec4 dusk(0.34f, 0.25f, 0.18f, 1.0f);
+            MeadowDaisy(pen, MeadowStem(pen, 0.9f, 5.6f, 0.4f, green), 0.95f, dusk, Mix(dusk, kHiveAmber, 0.45f));
+            MeadowDaisy(pen, MeadowStem(pen, 23.3f, 6.3f, -0.5f, green), 1.0f, dusk, Mix(dusk, kHiveAmber, 0.45f));
+            const ImVec2 clock = MeadowStem(pen, 6.6f, 7.3f, -0.3f, green);
+            for (int i = 0; i < 14; ++i)
+            {
+                const float angle = 0.4488f * static_cast<float>(i);
+                const float far = i % 2 == 0 ? 1.15f : 0.85f;
+                const float x = clock.x + far * std::cos(angle);
+                const float y = clock.y + far * std::sin(angle);
+                pen.Line(clock.x, clock.y, x, y, 0.02f, WithAlpha(dusk, 0.9f));
+                pen.Disc(x, y, 0.09f, Mix(dusk, ManifoldTheme::Text, 0.2f));
+            }
+            pen.Disc(clock.x, clock.y, 0.2f, dusk);
+
+            Ground(pen, view.Width, view.Depth, Mix(ManifoldTheme::Accent, kHiveAmber, 0.3f));
+
+            // Its seeds are on their way through the light.
+            for (int i = 0; i < 10; ++i)
+            {
+                const float age = Phase(0.018f + 0.012f * Scatter(i + 900), Scatter(i + 910));
+                const float x = clock.x + 17.5f * age;
+                const float y = clock.y + (6.0f * Scatter(i + 920) - 3.2f) * age + 0.5f * Swing(0.11f, Scatter(i + 930));
+                const float seen = std::min(age, 1.0f - age) * 4.0f;
+                pen.Disc(x, y, 0.05f, WithAlpha(ManifoldTheme::CodeLabel, std::min(seen, 1.0f) * 0.7f));
+            }
+        }
+
+        void MeadowFront(const Pen& pen, const View& view)
+        {
+            // High grass in both corners.
+            constexpr ImVec4 kGrass(0.045f, 0.075f, 0.060f, 1.0f);
+            for (int i = 0; i < 14; ++i)
+            {
+                const float in = 1.9f * Scatter(i + 940);
+                const float x = i % 2 == 0 ? in : view.Width - in;
+                const float tip = (0.25f - 0.35f * in) + 0.1f * Scatter(i + 950);
+                pen.Tip(x - 0.12f, -view.Depth, x + 0.3f * (Swing(0.12f, x * 0.05f) - 0.5f), tip, x + 0.12f, -view.Depth, kGrass);
+            }
         }
 
         // Level 6, the owl's forest.

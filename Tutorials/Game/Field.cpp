@@ -379,49 +379,80 @@ namespace Tutorial
             pen.Text(pip.X, pip.Y + 2.04f, TextHeight(pen), ManifoldTheme::Text, "Pip");
         }
 
-        // One of the hive: how healthy it is, is its secret.
+        constexpr ImVec4 kHoney(0.95f, 0.68f, 0.20f, 1.0f);
+
+        // How far they are with changing places: 0 in the middle of it, 1 when they stand. A clock that is not one lets them stand.
+        float Settled(float swap)
+        {
+            constexpr float kLeaves = 0.18f;
+            constexpr float kLands = 0.28f;
+            if (!(swap > 0.0f && swap <= kSwapTime))
+                return 1.0f;
+            const float way = std::min(std::min(swap / kLeaves, (kSwapTime - swap) / kLands), 1.0f);
+            return way * way * (3.0f - 2.0f * way);
+        }
+
+        // One of the hive: how healthy it is, is its secret. Each holds a thread of honey from the same door, until it falls.
         void Hider(const Pen& pen, const Fighter& bug, float swap)
         {
             if (!Visible(bug.X, bug.Y))
                 return;
-            constexpr float kLands = 0.2f;
-            const float age = std::clamp((kSwapTime - swap) / kLands, 0.0f, 1.0f);
+            const float stands = Settled(swap);
+            const float flies = 1.0f - stands;
             const bool down = bug.Health <= 0;
             const float side = bug.Facing < 0.0f ? -1.0f : 1.0f;
-            pen.Disc(bug.X, bug.Y, 0.8f, WithAlpha(kInk, 0.35f), 0.08f);
-            const float high = bug.Y + 0.7f * (1.0f - age);
-            const Pen body = down ? pen.From(bug.X, high + 1.25f, side, -1.0f) : pen.From(bug.X, high, side * (0.85f + 0.15f * age), 1.15f - 0.15f * age);
-            Bug(body, down ? Face::Down : Face::Calm, Step(bug), bug.Flash > 0.0f);
-            for (int i = 0; i < 4 && age < 1.0f; ++i)
+            // It turns round once on the spot, and nobody knows who comes out.
+            const float wide = side * (0.4f + 0.6f * stands);
+            const float high = bug.Y + 0.4f * flies;
+            const float slack = 1.8f + 0.3f * Swing(0.2f, bug.X * 0.1f);
+            if (!down)
+                pen.List->AddBezierQuadratic(pen.At(bug.X - wide * 0.8f, high + 0.95f), pen.At(bug.X - side * slack, bug.Y + 3.3f), pen.At(15.6f, 4.15f), ImGui::GetColorU32(WithAlpha(kHoney, 0.5f)), std::max(std::round(pen.Unit.x * 0.05f), 1.0f), 16);
+            pen.Disc(bug.X, bug.Y, 0.8f - 0.25f * flies, WithAlpha(kInk, 0.35f), 0.08f);
+            // Each sends a little honey dust halfway to both sides, where it meets that of the next one.
+            for (int i = 0; i < 4 && flies > 0.0f; ++i)
             {
-                const float away = (static_cast<float>(i) - 1.5f) * (0.35f + 0.3f * age);
-                pen.Disc(bug.X + away, bug.Y + 0.1f + 0.2f * age, 0.16f * (1.0f - age) + 0.05f, WithAlpha(ManifoldTheme::Text, 0.4f * (1.0f - age)));
+                const float way = std::max(flies - 0.2f * static_cast<float>(i / 2), 0.0f);
+                const float away = (i % 2 == 0 ? 1.5f : -1.5f) * way;
+                pen.Disc(bug.X + away, bug.Y + 0.75f + 0.95f * std::sin(way * kPi / 2.0f), 0.2f - 0.07f * static_cast<float>(i / 2), WithAlpha(kHoney, 0.45f * flies));
             }
-            Gauge(pen, bug.X - 0.9f, bug.X + 0.9f, bug.Y + 2.0f, std::clamp(static_cast<float>(bug.Health) / kMostInHive, 0.0f, 1.0f), ManifoldTheme::Warning);
+            const float tall = 1.0f + 0.08f * flies;
+            Bug(down ? pen.From(bug.X, high + 1.25f, wide, -1.0f) : pen.From(bug.X, high, wide, tall), down ? Face::Down : Face::Calm, Step(bug), bug.Flash > 0.0f);
+            const float share = std::clamp(static_cast<float>(bug.Health) / kMostInHive, 0.0f, 1.0f);
+            Gauge(pen, bug.X - 0.9f, bug.X + 0.9f, bug.Y + 2.0f, share + (0.72f - share) * flies, ManifoldTheme::Warning);
             pen.Text(bug.X, bug.Y + 2.3f, TextHeight(pen), ManifoldTheme::Label, down ? "down" : "?");
         }
 
-        // One comb for every round, broken when it is lost.
+        // One comb for every round, the windows of the hive. A lost one is dark, leaks and gets a plaster.
         void Combs(const Pen& pen, float middle, float top, unsigned lost)
         {
-            constexpr ImVec4 kHoney(0.95f, 0.68f, 0.20f, 1.0f);
-            const float y = top - 1.3f;
+            constexpr ImVec4 kPlaster(0.86f, 0.70f, 0.56f, 1.0f);
+            constexpr float kRadius = 1.1f;
             for (int i = 0; i < kRounds; ++i)
             {
-                const float x = middle + 1.5f * (static_cast<float>(i) - (kRounds - 1) / 2.0f);
+                // On the hive in Places.cpp, which leans with every round.
+                const float y = top - (i == 1 ? 4.45f : 5.5f);
+                const float x = middle + 3.5f + 1.85f * static_cast<float>(i - 1) + 0.008f * static_cast<float>(std::min(lost, 3u)) * y * y;
                 const bool whole = static_cast<unsigned>(i) >= lost;
                 const ImVec2 at = pen.At(x, y);
-                const float radius = 0.85f * pen.Unit.x;
-                pen.List->AddNgonFilled(at, radius, ImGui::GetColorU32(WithAlpha(kInk, 0.72f)), 6);
-                pen.List->AddNgonFilled(at, radius * 0.84f, ImGui::GetColorU32(whole ? kHoney : WithAlpha(kHoney, 0.16f)), 6);
+                const auto comb = [&](float size, const ImVec4& color) { pen.List->AddNgonFilled(at, size * pen.Unit.x, ImGui::GetColorU32(color), 6); };
+                comb(kRadius, kInk);
+                comb(kRadius * 0.88f, whole ? kHoney : Mix(kInk, kHoney, 0.28f));
                 if (whole)
-                    pen.Disc(x - 0.2f, y + 0.25f, 0.16f, WithAlpha(ManifoldTheme::Text, 0.55f), 0.09f);
-                else
                 {
-                    pen.Line(x - 0.1f, y + 0.55f, x + 0.12f, y + 0.1f, 0.07f, kHoney);
-                    pen.Line(x + 0.12f, y + 0.1f, x - 0.14f, y - 0.1f, 0.07f, kHoney);
-                    pen.Line(x - 0.14f, y - 0.1f, x + 0.08f, y - 0.55f, 0.07f, kHoney);
+                    comb(kRadius * 0.6f, Mix(kHoney, kLight, 0.35f + 0.25f * Swing(0.2f, static_cast<float>(i) * 0.3f)));
+                    pen.Disc(x - 0.32f, y + 0.38f, 0.2f, WithAlpha(ManifoldTheme::Text, 0.65f), 0.1f);
+                    continue;
                 }
+                comb(kRadius * 0.72f, kInk);
+                // The honey runs down the straw.
+                const float end = y - 1.6f - 0.25f * Swing(0.1f, static_cast<float>(i) * 0.4f);
+                pen.Box(x - 0.42f, end, x - 0.18f, y - 0.5f, kHoney, 0.12f);
+                pen.Box(x - 0.1f, y - 1.25f, x + 0.1f, y - 0.5f, kHoney, 0.1f);
+                pen.Disc(x - 0.05f, y - 0.62f, 0.56f, kHoney, 0.22f);
+                pen.Line(x - 0.52f, y + 0.44f, x + 0.52f, y - 0.16f, 0.36f, kPlaster);
+                pen.Disc(x - 0.52f, y + 0.44f, 0.18f, kPlaster);
+                pen.Disc(x + 0.52f, y - 0.16f, 0.18f, kPlaster);
+                pen.Line(x - 0.17f, y + 0.24f, x + 0.17f, y + 0.04f, 0.36f, Mix(kPlaster, kInk, 0.18f));
             }
         }
 
