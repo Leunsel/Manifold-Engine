@@ -4445,6 +4445,7 @@ namespace Manifold::Tests
         }
 
         // The registers of a row are below the list of a watch and of a trace, with a splitter in between.
+        // The list of a watch names the code that is there, not the int3 another watch has put on it.
         void RegisterSplitters(const std::filesystem::path& targetPath)
         {
             std::wstring command = L"\"" + targetPath.wstring() + L"\"";
@@ -4470,13 +4471,14 @@ namespace Manifold::Tests
                 const std::uint8_t read[] = { 0x8B, 0x01, 0xC3 }; // mov eax,[rcx] / ret
                 const std::uint64_t watched = opened ? engine.Process()->Allocate(0x1000, PAGE_EXECUTE_READWRITE).ValueOr(0) : 0;
                 const std::uint64_t traced = watched + 0x100;
+                const std::uint64_t data = watched + 0x200;
                 CHECK(watched && engine.Process()->Write(watched, read, sizeof(read)).Ok() && engine.Process()->Write(traced, read, sizeof(read)).Ok());
-                // Runs the code, clicks the first row it leaves in the list and looks at the bar below the list.
-                const auto check = [&](const char* window, const char* table, std::uint64_t code, const char* list, const char* registers)
+                // Runs the code and clicks the first row it leaves in the list.
+                const auto select = [&](const char* window, const char* table, std::uint64_t code, const char* registers)
                     {
                         for (int i = 0; i < 50 && watched && !ShownPane(registers); ++i)
                         {
-                            CHECK(engine.Process()->CreateThread(code, watched, false).Ok());
+                            CHECK(engine.Process()->CreateThread(code, data, false).Ok());
                             ::Sleep(100);
                             const ImGuiWindow* shown = ImGui::FindWindowByName(window);
                             const ImGuiTable* rows = shown ? ImGui::TableFindByID(ImHashStr(table, 0, shown->ID)) : nullptr;
@@ -4490,11 +4492,19 @@ namespace Manifold::Tests
                             }
                             frames.Frames(workspace, 30); // not a double click with the next one
                         }
-                        BarBetween(frames, workspace, std::string(window) + ": ", list, registers);
                     };
                 workspace.StartWatch(Debug::WatchKind::InstructionAccesses, watched, 1);
                 frames.Frames(workspace, 3);
-                check("###watch1", "##entries", watched, "/##entries_", "/##details_");
+                select("###watch1", "##entries", watched, "/##details_");
+                BarBetween(frames, workspace, "###watch1: ", "/##entries_", "/##details_");
+
+                workspace.StartWatch(Debug::WatchKind::Accesses, data, 4);
+                frames.Frames(workspace, 3);
+                select("###watch2", "##entries", watched, "###watch2/##details_");
+                frames.Key(workspace, ImGuiKey_Enter);
+                std::string added;
+                engine.Table().ForEach([&](Table::MemoryRecord& record) { added += record.Description; });
+                CHECK_MSG(added == "mov eax,[rcx]", "the watch adds \"" + added + "\" for mov eax,[rcx], which another watch has a breakpoint on");
 
                 workspace.OpenTrace(traced);
                 frames.Frames(workspace, 3);
@@ -4504,7 +4514,8 @@ namespace Manifold::Tests
                     frames.Key(workspace, ImGuiKey_Tab);
                     frames.Key(workspace, ImGuiKey_Space);
                 }
-                check("###trace1", "##trace", traced, "/##trace_", "/##tracedetail_");
+                select("###trace1", "##trace", traced, "/##tracedetail_");
+                BarBetween(frames, workspace, "###trace1: ", "/##trace_", "/##tracedetail_");
             }
             ::TerminateProcess(target.hProcess, 0);
             ::WaitForSingleObject(target.hProcess, 3000);
