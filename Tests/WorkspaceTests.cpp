@@ -4018,6 +4018,50 @@ namespace Manifold::Tests
                 frames.Key(workspace, ImGuiKey_Enter);
                 same(added(), rows({ 1 }, " 4 Bytes No description\n"));
 
+                // Rows taken off the list stay away while the instruction goes on, until the list is cleared
+                const auto listed = [&]
+                    {
+                        engine.Table().Clear();
+                        selectAll();
+                        frames.Key(workspace, ImGuiKey_Enter);
+                        return added();
+                    };
+                const auto pick = [&](int row, int last, ImGuiKey held = ImGuiKey_None, ImGuiMouseButton button = ImGuiMouseButton_Left)
+                    {
+                        frames.Frames(workspace, 30); // not a double click with the one before
+                        click(row, held, button, "###watch1", last);
+                    };
+                pick(1, 4);
+                pick(3, 4, ImGuiMod_Ctrl);
+                frames.Key(workspace, ImGuiKey_Delete);
+                hitAgain(5);
+                frames.Frames(workspace, 2);
+                pick(0, 2);
+                same(listed(), rows({ 0, 2, 4 }, " 4 Bytes No description\n"));
+                pick(1, 2); // listed left every row selected
+                pick(1, 2, ImGuiKey_None, ImGuiMouseButton_Right);
+                CHECK_MSG(frames.Activate(workspace, "##Popup_", ICON_FA_TRASH "  Remove Selected from the List"), "the menu of a row removes nothing");
+                hitAgain(5);
+                frames.Frames(workspace, 2);
+                pick(0, 1);
+                same(listed(), rows({ 0, 4 }, " 4 Bytes No description\n"));
+                pick(0, 1);
+                selectAll();
+                frames.Key(workspace, ImGuiKey_Delete);
+                frames.Frames(workspace, 2);
+                frames.Frame([&] {
+                    ImGui::ActivateItemByID(ImHashStr("Watch", 0, ImHashStr("##MenuBar", 0, ImGui::FindWindowByName("###watch1")->ID)));
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 2);
+                CHECK_MSG(frames.Activate(workspace, "##Menu_", ICON_FA_ERASER "  Clear the List"), "a list with every row removed cannot be cleared");
+                hitAgain(5);
+                frames.Frames(workspace, 2);
+                pick(0, 4);
+                same(listed(), rows({ 0, 1, 2, 3, 4 }, " 4 Bytes No description\n"));
+
+                frames.Frames(workspace, 30);
+
                 // Enter on a button that the keyboard is on presses it
                 frames.Frame([&] {
                     ImGuiWindow* window = ImGui::FindWindowByName("###watch1");
