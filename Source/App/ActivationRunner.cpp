@@ -761,6 +761,7 @@ namespace Manifold
                 Asm::AaHost host;
                 host.Process = process.get();
                 host.Symbols = &m_engine.Symbols();
+                host.ReadCode = [this, process](std::uint64_t address, std::uint8_t* buffer, std::size_t size) { return m_engine.Debugger().ReadAround(*process, address, buffer, size); };
                 host.RunLua = [this, recordId, identity](std::string_view code, bool syntaxCheck, std::string& output) { return RunLuaForWorker(code, recordId, identity, syntaxCheck, output); };
                 host.IsCustomCommand = [this](std::string_view name)
                     {

@@ -9,6 +9,7 @@
 #include "Target/PatchScan.h"
 #include "Disasm/AssemblySearch.h"
 #include "Asm/Assembler.h"
+#include "Templates/TemplateGenerator.h"
 
 #include <algorithm>
 #include <chrono>
@@ -202,6 +203,127 @@ namespace Manifold::Tests
                     return true;
             }
             return false;
+        }
+
+        // A script is made from the code as it is without the debugger's int3s, wherever near the place one of them stands: at the
+        // instruction itself, in the rest of what the jump covers, in the signature, or in the lines around it.
+        void CheckTemplatesOverBreakpoints(Engine& engine)
+        {
+            Debug::Debugger& debugger = engine.Debugger();
+            const Target::Process& process = *engine.Process();
+            const std::uint64_t place = engine.Evaluate("TestTarget.CoverNever").value_or(0);   // never run, so an int3 there stays
+            CHECK(place != 0);
+            if (!place)
+                return;
+            Templates::Library library;
+            library.Load(engine.Lua().State());
+            const auto generate = [&](std::optional<std::string> script)
+            {
+                Templates::GenerationRequest request;
+                request.Address = place;
+                request.Script = std::move(script);
+                const Templates::TemplateInfo* info = library.Find("manifold.builtin.code-injection");
+                const Templates::GenerationResult result = info ? Templates::Generate(engine, library, *info, request) : Templates::GenerationResult{};
+                return result.Text.value_or("not generated: " + result.Failure.Message);
+            };
+            const std::string everything = "<< SelectionSize >>|<< OriginalInstruction >>|<< OriginalBytes >>|<< AoBStr >>|<< AoBOffset >>\n"
+                                           "<< OriginalOpcodes >>\n<< InjectionInfo >>\n<< CodeContext >>";
+            const std::string script = generate(std::nullopt);
+            const std::string clean = generate(everything);
+            CHECK_MSG(script.find("originalcode:") != std::string::npos && clean.find("INJECTING HERE") != std::string::npos, script + "\n" + clean);
+
+            int watch = 0;
+            CHECK(debugger.StartWatch(Debug::WatchKind::InstructionAccesses, place, 1, watch).Ok());
+            std::uint8_t raw = 0;
+            CHECK(process.ReadExact(place, &raw, 1) && raw == 0xCC);
+            const std::string watched = generate(std::nullopt);
+            CHECK_MSG(watched == script, "a code injection made while its instruction is watched is\n" + watched + "\ninstead of\n" + script);
+            debugger.RemoveWatch(watch);
+
+            // from the last instruction before the padding on: BackUp counts the lines over the raw bytes
+            const std::uint64_t first = engine.Disassembler().BackUp(process, place, 7, engine.CodeMap());
+            for (const Disasm::Instruction& line : engine.Disassembler().ReadMany(process, first, 24, nullptr, engine.CodeMap()))
+            {
+                if (line.Bytes[0] == 0xCC)
+                    continue;
+                CHECK(debugger.SetBreakpoint(line.Address, Debug::BreakpointType::Execute, 1, false).Ok());
+                CHECK(process.ReadExact(line.Address, &raw, 1) && raw == 0xCC);
+                const std::string now = generate(everything);
+                CHECK_MSG(now == clean, "with a breakpoint at " + Hex(line.Address) + " (" + line.Text() + ") a template for " + Hex(place) + " gets\n" + now + "\ninstead of\n" + clean);
+                CHECK(debugger.RemoveBreakpoint(line.Address).Ok());
+            }
+
+            // Code written over an int3, as a script that is switched on does it, is what stands there now.
+            const std::uint64_t twin = engine.Evaluate("TestTarget.CoverIdle").value_or(0);
+            const std::uint8_t written[16] = { 0xB8, 5, 0, 0, 0, 0xB9, 6, 0, 0, 0, 0xBA, 7, 0, 0, 0, 0xC3 };
+            std::uint8_t keptPlace[16]{};
+            std::uint8_t keptTwin[16]{};
+            CHECK(process.ReadExact(place, keptPlace, 16) && process.ReadExact(twin, keptTwin, 16));
+            CHECK(debugger.StartWatch(Debug::WatchKind::InstructionAccesses, place, 1, watch).Ok() && process.Write(place, written).Ok());
+            const std::string over = generate("<< OriginalBytes >>");
+            CHECK_MSG(over == "B8 05 00 00 00", "a template over code written on a watched instruction gets " + over);
+            debugger.RemoveWatch(watch);
+
+            // The same code at a second place, with a breakpoint behind the bytes that are looked for first.
+            CHECK(process.Write(twin, written).Ok());
+            const std::string signature = generate("<< AoBStr >>");
+            CHECK(debugger.SetBreakpoint(twin + 10, Debug::BreakpointType::Execute, 1, false).Ok());
+            const std::string beside = generate("<< AoBStr >>");
+            CHECK_MSG(beside == signature, "with a breakpoint in a copy of the code the signature is " + beside + " instead of " + signature);
+            CHECK(debugger.RemoveBreakpoint(twin + 10).Ok());
+            CHECK(process.Write(place, keptPlace).Ok() && process.Write(twin, keptTwin).Ok());
+        }
+
+        // What a script keeps, copies or compares of the code is the code without the debugger's int3s: [DISABLE] would put an int3
+        // into the program for good once the breakpoint is gone. Switched directly and, as a record is, in the background.
+        void CheckScriptsOverBreakpoints(Engine& engine)
+        {
+            Debug::Debugger& debugger = engine.Debugger();
+            const Target::Process& process = *engine.Process();
+            const std::uint64_t place = engine.Evaluate("TestTarget.CoverNever").value_or(0);   // never run, so an int3 there stays
+            std::uint8_t code[16]{};
+            CHECK(process.ReadExact(place, code, sizeof(code)));
+            const std::string script = "[ENABLE]\nalloc(z_kept,64)\nregistersymbol(z_kept)\nz_kept:\nreadmem(TestTarget.CoverNever,6)\nreassemble(TestTarget.CoverNever)\n"
+                                       "[DISABLE]\nTestTarget.CoverNever:\nreadmem(z_kept,6)\nunregistersymbol(z_kept)\ndealloc(z_kept)\n";
+            for (const bool background : { false, true })
+            {
+                const std::string way = background ? "in the background" : "directly";
+                engine.SetAsync(background);
+                const int id = engine.Table().AddScript("kept over a breakpoint", script).Id;
+                const auto switched = [&](bool on)
+                {
+                    Table::MemoryRecord* record = engine.Table().FindById(id);
+                    if (!background)
+                        return engine.SetActive(*record, on).Ok();
+                    engine.RequestActive(*record, on);
+                    for (int i = 0; i < 300 && engine.Working(); ++i)
+                    {
+                        engine.Tick();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    }
+                    record = engine.Table().FindById(id);
+                    return record && record->Active == on;
+                };
+                CHECK(debugger.SetBreakpoint(place, Debug::BreakpointType::Execute, 1, false).Ok());
+                CHECK_MSG(switched(true), way);
+                std::uint8_t kept[9]{};
+                CHECK(process.ReadExact(engine.Evaluate("z_kept").value_or(0), kept, sizeof(kept)));
+                CHECK_MSG(std::equal(kept, kept + 6, code), way + ": readmem at a breakpoint keeps " + HexBytes(std::span(kept, 6)) + " of " + HexBytes(std::span(code, 6)));
+                CHECK_MSG(std::equal(kept + 6, kept + 9, code), way + ": reassemble at a breakpoint gives " + HexBytes(std::span(kept + 6, 3)) + " for " + HexBytes(std::span(code, 3)));
+                CHECK(debugger.RemoveBreakpoint(place).Ok());
+                CHECK_MSG(switched(false), way);
+                std::uint8_t after[16]{};
+                CHECK(process.ReadExact(place, after, sizeof(after)));
+                CHECK_MSG(std::equal(after, after + 16, code), way + ": the code is " + HexBytes(after) + " after the script, and was " + HexBytes(code));
+                CHECK(process.Write(place, code).Ok());
+                if (Table::MemoryRecord* record = engine.Table().FindById(id))
+                    engine.Table().Remove(*record);
+            }
+            engine.SetAsync(false);
+            CHECK(debugger.SetBreakpoint(place, Debug::BreakpointType::Execute, 1, false).Ok());
+            const Asm::AaResult asserted = engine.AutoAssemble("assert(TestTarget.CoverNever," + HexBytes(std::span(code, 6)) + ")\n", false);
+            CHECK_MSG(asserted.Ok(), "assert at a breakpoint: " + asserted.Error.Text);
+            CHECK(debugger.RemoveBreakpoint(place).Ok());
         }
 
         void Pause(Engine& engine, int milliseconds)
@@ -1191,6 +1313,8 @@ namespace Manifold::Tests
             CheckStepOut(engine, false);
             CheckTraceOneThread(engine, false);
             CheckWritesKeepBreakpoints(engine);
+            CheckTemplatesOverBreakpoints(engine);
+            CheckScriptsOverBreakpoints(engine);
             CheckWatchesOnOneInstruction(engine, false);
             CHECK(process.ReadExact(damage, &afterBreakpoints, 1) && afterBreakpoints == original[0]);
             CheckMono(engine);
