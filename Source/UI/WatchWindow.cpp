@@ -128,10 +128,17 @@ namespace Manifold::UI
             }
         }
 
-        const float detailHeight = m_selected >= 0 ? Px(150.0f) : 0.0f;
+        const bool details = m_selected >= 0;
+        const float gap = SplitterWidth();
+        const float minList = Px(90.0f);
+        const float minDetails = Px(60.0f);
+        const float available = ImGui::GetContentRegionAvail().y - gap;
+        float detailHeight = std::clamp(m_detailHeight > 0.0f ? m_detailHeight : Px(150.0f), minDetails, std::max(minDetails, available - minList));
+        float listHeight = available - detailHeight;
+        const ImVec2 start = ImGui::GetCursorPos();
         const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp;
         PushMono();
-        if (ImGui::BeginTable("##entries", 3, flags, ImVec2(0.0f, ImGui::GetContentRegionAvail().y - detailHeight)))
+        if (ImGui::BeginTable("##entries", 3, flags, ImVec2(0.0f, details ? listHeight : 0.0f)))
         {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, Px(70.0f));
@@ -219,9 +226,13 @@ namespace Manifold::UI
         }
         PopMono();
 
-        if (m_selected >= 0 && m_selected < static_cast<int>(m_copy.Entries.size()))
+        if (details)
         {
             const Debug::WatchEntry& entry = m_copy.Entries[static_cast<std::size_t>(m_selected)];
+            ImGui::SetCursorPos(start);
+            if (Splitter("##detailsplit", false, gap, &listHeight, &detailHeight, minList, minDetails))
+                m_detailHeight = detailHeight;
+            ImGui::SetCursorPos(ImVec2(start.x, start.y + listHeight + gap));
             BeginCard("##details", nullptr, ImVec2(0.0f, 0.0f));
             PushMono();
             const Disasm::RegisterValues& r = entry.Registers;

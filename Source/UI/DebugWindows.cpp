@@ -702,9 +702,16 @@ namespace Manifold::UI
         const std::string status = mine ? tracer.StatusText() : (m_steps.empty() ? "no steps" : "done");
         Muted(std::to_string(m_steps.size()) + " steps  ·  " + m_engine.Describe(m_address) + "  ·  " + status);
 
-        const float detail = m_selected >= 0 && m_selected < static_cast<int>(m_steps.size()) ? Px(120.0f) : 0.0f;
+        const bool details = m_selected >= 0 && m_selected < static_cast<int>(m_steps.size());
+        const float gap = SplitterWidth();
+        const float minList = Px(90.0f);
+        const float minDetails = Px(60.0f);
+        const float available = ImGui::GetContentRegionAvail().y - gap;
+        float detailHeight = std::clamp(m_detailHeight > 0.0f ? m_detailHeight : Px(120.0f), minDetails, std::max(minDetails, available - minList));
+        float listHeight = available - detailHeight;
+        const ImVec2 start = ImGui::GetCursorPos();
         const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
-        if (ImGui::BeginTable("##trace", 2, flags, ImVec2(0.0f, ImGui::GetContentRegionAvail().y - detail)))
+        if (ImGui::BeginTable("##trace", 2, flags, ImVec2(0.0f, details ? listHeight : 0.0f)))
         {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthStretch, 1.3f);
@@ -721,8 +728,12 @@ namespace Manifold::UI
                 ImGui::SetScrollHereY(1.0f);
             ImGui::EndTable();
         }
-        if (detail > 0.0f)
+        if (details)
         {
+            ImGui::SetCursorPos(start);
+            if (Splitter("##tracesplit", false, gap, &listHeight, &detailHeight, minList, minDetails))
+                m_detailHeight = detailHeight;
+            ImGui::SetCursorPos(ImVec2(start.x, start.y + listHeight + gap));
             BeginCard("##tracedetail", nullptr, ImVec2(0.0f, 0.0f));
             RegisterGrid(m_engine, m_steps[static_cast<std::size_t>(m_selected)].Registers, m_engine.Process() && m_engine.Process()->Is64Bit());
             EndCard();

@@ -39,6 +39,7 @@ namespace Manifold::UI
         Debug::Watch m_copy;
         ImGuiSelectionBasicStorage m_selection;
         int m_selected = -1; // the row of the selection that was clicked last
+        float m_detailHeight = 0.0f;
         std::map<std::uint64_t, std::string> m_text;
         std::set<std::uint64_t> m_removed; // the addresses of the rows taken off the list
     };

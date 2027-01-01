@@ -112,6 +112,7 @@ namespace Manifold::UI
         std::uint64_t m_generation = 0;
         std::vector<Debug::TraceStep> m_steps;
         int m_selected = -1;
+        float m_detailHeight = 0.0f;
         std::map<std::uint64_t, std::string> m_text;
         ImGuiID m_selfViewport = 0;
         ImGuiID m_modalViewport = 0;
