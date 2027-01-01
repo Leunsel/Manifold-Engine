@@ -245,7 +245,7 @@ namespace Manifold::UI
             if (ImGui::MenuItem(ICON_FA_TH "  Show the Address in the Hex View"))
                 m_workspace.OpenMemoryViewer(entry.Accessed, true);
             ImGui::Separator();
-            if (ImGui::MenuItem(ICON_FA_SITEMAP "  Dissect"))
+            if (ImGui::MenuItem(ICON_FA_SITEMAP "  Structure Dissect at This Address"))
                 m_workspace.OpenStructure(entry.Accessed);
         }
         else

@@ -1229,7 +1229,7 @@ namespace Manifold::UI
             RunResultCommand(Command::BrowseResult, index);
         if (CommandItem(ICON_FA_CODE "  Disassemble This Memory Region", Command::DisassembleResult))
             RunResultCommand(Command::DisassembleResult, index);
-        if (CommandItem(ICON_FA_SITEMAP "  Dissect Data at This Address", Command::DissectResult))
+        if (CommandItem(ICON_FA_SITEMAP "  Structure Dissect at This Address", Command::DissectResult))
             RunResultCommand(Command::DissectResult, index);
         if (Scan::ScanRecord focus; m_engine.Scanner().Record(index, focus))
         {
@@ -2126,6 +2126,7 @@ namespace Manifold::UI
             ImGui::PushStyleColor(ImGuiCol_Button, ManifoldTheme::WithAlpha(ManifoldTheme::Text, 0.06f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ManifoldTheme::WithAlpha(ManifoldTheme::Text, 0.11f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ManifoldTheme::WithAlpha(ManifoldTheme::Text, 0.16f));
+            ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, iconsOnly ? 0.0f : ImGui::GetStyle().FramePadding.x);
             const ImVec2 iconSize(iconWidth, 0.0f);
             ImGui::SameLine(0.0f, Px(16.0f));
             if (ImGui::Button(iconsOnly ? ICON_FA_PLUS "##addaddress" : ICON_FA_PLUS "  Address", iconsOnly ? iconSize : ImVec2(0.0f, 0.0f)))
@@ -2139,6 +2140,7 @@ namespace Manifold::UI
             if (ImGui::Button(iconsOnly ? ICON_FA_CODE "##addscript" : ICON_FA_CODE "  Script", iconsOnly ? iconSize : ImVec2(0.0f, 0.0f)))
                 AddScriptRecord();
             ItemTooltip(WithKeys("Add Auto Assembler Script", Command::AddScript).c_str());
+            ImGui::PopStyleVar();
             ImGui::PopStyleColor(3);
         }
         const float filterX = right - filterWidth - iconWidth - gap;
@@ -2198,7 +2200,8 @@ namespace Manifold::UI
             ImGui::EndPopup();
         };
 
-        const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp;
+        const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_PadOuterX |
+                                      ImGuiTableFlags_SizingStretchProp;
         if (list.Count() == 0)
         {
             const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -3616,7 +3619,6 @@ namespace Manifold::UI
     void MainWindow::RecordMenu(Table::MemoryRecord& record)
     {
         Engine& engine = m_engine;
-        auto selected = SelectedRecords();
         const auto gone = [&, id = record.Id]() { return engine.Table().FindById(id) != &record; };
         ImGui::TextDisabled("%s", record.Description.c_str());
         ImGui::Separator();
@@ -3634,32 +3636,75 @@ namespace Manifold::UI
                 RunRecordCommand(Command::UndoRecordValue, &record);
             if (gone())
                 return;
-            if (ImGui::BeginMenu(ICON_FA_SNOWFLAKE "  Freeze Mode"))
-            {
-                if (ImGui::MenuItem("Normal", nullptr, record.Freeze == Table::FreezeMode::Normal))
-                    for (auto* target : selected) target->Freeze = Table::FreezeMode::Normal;
-                if (CommandItem("Allow Increase", Command::FreezeAllowIncrease, record.Freeze == Table::FreezeMode::AllowIncrease))
-                    for (auto* target : selected) target->Freeze = Table::FreezeMode::AllowIncrease;
-                if (CommandItem("Allow Decrease", Command::FreezeAllowDecrease, record.Freeze == Table::FreezeMode::AllowDecrease))
-                    for (auto* target : selected) target->Freeze = Table::FreezeMode::AllowDecrease;
-                ImGui::EndMenu();
-            }
             if (m_release)
+            {
+                FreezeMenu(record);
                 return;
-            if (CommandItem(ICON_FA_HASHTAG "  Show as Hexadecimal", Command::ShowAsHex, record.ShowHex))
-                RunRecordCommand(Command::ShowAsHex, &record);
+            }
+        }
+        if (record.Kind == Table::RecordKind::Script && CommandItem(ICON_FA_CODE "  Edit Script", Command::EditScript))
+            RunRecordCommand(Command::EditScript, &record);
+        if (CommandItem(ICON_FA_SLIDERS_H "  Edit Record...", Command::EditRecord))
+            RunRecordCommand(Command::EditRecord, &record);
+        if (gone())
+            return;
+        if (ImGui::BeginMenu(ICON_FA_COG "  Record Options"))
+        {
+            RecordOptions(record);
+            ImGui::EndMenu();
             if (gone())
                 return;
-            if (ImGui::MenuItem(ICON_FA_MINUS_CIRCLE "  Show as Signed", nullptr, record.ShowSigned))
-            {
-                const bool shown = !record.ShowSigned;
-                for (auto* target : selected)
-                    target->ShowSigned = shown;
-                engine.Table().Touch();
-                engine.RefreshValues(true);
-                if (gone())
-                    return;
-            }
+        }
+        ImGui::Separator();
+        if (record.Kind == Table::RecordKind::Value)
+        {
+            engine.ResolveRecord(record);
+            ImGui::BeginDisabled(!record.AddressOk);
+            if (CommandItem(ICON_FA_MEMORY "  Browse This Memory Region", Command::BrowseRecord))
+                RunRecordCommand(Command::BrowseRecord, &record);
+            if (CommandItem(ICON_FA_CODE "  Disassemble This Memory Region", Command::DisassembleRecord))
+                RunRecordCommand(Command::DisassembleRecord, &record);
+            if (CommandItem(ICON_FA_SITEMAP "  Structure Dissect at This Address", Command::DissectRecord))
+                RunRecordCommand(Command::DissectRecord, &record);
+            if (ImGui::MenuItem(ICON_FA_THUMBTACK "  Find Static Pointers to This Address"))
+                m_workspace.FindStaticPointers(record.ResolvedAddress);
+            if (ImGui::MenuItem(ICON_FA_ROUTE "  Pointer Scan for This Address"))
+                m_workspace.OpenPointerScan(record.ResolvedAddress);
+            ImGui::Separator();
+            if (CommandItem(ICON_FA_EYE "  Find Out What Accesses This Address", Command::RecordAccesses))
+                RunRecordCommand(Command::RecordAccesses, &record);
+            if (CommandItem(ICON_FA_PEN "  Find Out What Writes to This Address", Command::RecordWrites))
+                RunRecordCommand(Command::RecordWrites, &record);
+            if (ImGui::MenuItem(ICON_FA_COPY "  Copy Address"))
+                ImGui::SetClipboardText(Hex(record.ResolvedAddress).c_str());
+            ImGui::EndDisabled();
+            ImGui::Separator();
+        }
+        if (CommandItem(ICON_FA_FOLDER_PLUS "  Put Selected into a New Group", Command::GroupRecords))
+            RunRecordCommand(Command::GroupRecords, &record);
+        if (CommandItem(ICON_FA_CUT "  Cut", Command::CutRecords))
+            RunRecordCommand(Command::CutRecords, &record);
+        if (CommandItem(ICON_FA_COPY "  Copy", Command::CopyRecords))
+            RunRecordCommand(Command::CopyRecords, &record);
+        if (CommandItem(ICON_FA_PASTE "  Paste", Command::PasteRecords))
+            RunRecordCommand(Command::PasteRecords, &record);
+        if (ImGui::MenuItem(ICON_FA_PASTE "  Paste into This Record"))
+            m_workspace.PasteRecords(record.Id);
+        if (DangerCommandItem(ICON_FA_TRASH "  Delete", Command::DeleteRecords))
+            RunRecordCommand(Command::DeleteRecords, &record);
+    }
+
+    void MainWindow::RecordOptions(Table::MemoryRecord& record)
+    {
+        Engine& engine = m_engine;
+        const auto selected = SelectedRecords();
+        const auto gone = [&, id = record.Id]() { return engine.Table().FindById(id) != &record; };
+        if (CommandItem(ICON_FA_I_CURSOR "  Change Description", Command::ChangeDescription))
+            RunRecordCommand(Command::ChangeDescription, &record);
+        if (gone())
+            return;
+        if (record.Kind == Table::RecordKind::Value)
+        {
             if (ImGui::BeginMenu(ICON_FA_EXCHANGE_ALT "  Change Type"))
             {
                 const Scan::TypeChoice current = RecordTypeChoice(record);
@@ -3676,15 +3721,25 @@ namespace Manifold::UI
                 if (gone())
                     return;
             }
+            if (CommandItem(ICON_FA_HASHTAG "  Show as Hexadecimal", Command::ShowAsHex, record.ShowHex))
+                RunRecordCommand(Command::ShowAsHex, &record);
+            if (gone())
+                return;
+            if (ImGui::MenuItem(ICON_FA_MINUS_CIRCLE "  Show as Signed", nullptr, record.ShowSigned))
+            {
+                const bool shown = !record.ShowSigned;
+                for (auto* target : selected)
+                    target->ShowSigned = shown;
+                engine.Table().Touch();
+                engine.RefreshValues(true);
+                if (gone())
+                    return;
+            }
+            ImGui::Separator();
+            FreezeMenu(record);
         }
-        if (record.Kind == Table::RecordKind::Script && CommandItem(ICON_FA_CODE "  Edit Script", Command::EditScript))
-            RunRecordCommand(Command::EditScript, &record);
-        if (CommandItem(ICON_FA_SLIDERS_H "  Edit Record...", Command::EditRecord))
-            RunRecordCommand(Command::EditRecord, &record);
         if (CommandItem(ICON_FA_KEYBOARD "  Assign a Hotkey...", Command::AssignHotkey))
             RunRecordCommand(Command::AssignHotkey, &record);
-        if (CommandItem(ICON_FA_I_CURSOR "  Change Description", Command::ChangeDescription))
-            RunRecordCommand(Command::ChangeDescription, &record);
         if (gone())
             return;
         if (ImGui::BeginMenu(ICON_FA_SITEMAP "  Group Options"))
@@ -3699,46 +3754,25 @@ namespace Manifold::UI
                 engine.Table().Touch();
             ImGui::EndMenu();
         }
-        if (CommandItem(ICON_FA_FOLDER_PLUS "  Put Selected into a New Group", Command::GroupRecords))
-            RunRecordCommand(Command::GroupRecords, &record);
         ImGui::Separator();
-        if (record.Kind == Table::RecordKind::Value)
-        {
-            engine.ResolveRecord(record);
-            ImGui::BeginDisabled(!record.AddressOk);
-            if (CommandItem(ICON_FA_MEMORY "  Browse This Memory Region", Command::BrowseRecord))
-                RunRecordCommand(Command::BrowseRecord, &record);
-            if (CommandItem(ICON_FA_CODE "  Disassemble This Memory Region", Command::DisassembleRecord))
-                RunRecordCommand(Command::DisassembleRecord, &record);
-            if (CommandItem(ICON_FA_SITEMAP "  Dissect Data at This Address", Command::DissectRecord))
-                RunRecordCommand(Command::DissectRecord, &record);
-            if (ImGui::MenuItem(ICON_FA_THUMBTACK "  Find Static Pointers to This Address"))
-                m_workspace.FindStaticPointers(record.ResolvedAddress);
-            if (ImGui::MenuItem(ICON_FA_ROUTE "  Pointer Scan for This Address"))
-                m_workspace.OpenPointerScan(record.ResolvedAddress);
-            if (CommandItem(ICON_FA_EYE "  Find Out What Accesses This Address", Command::RecordAccesses))
-                RunRecordCommand(Command::RecordAccesses, &record);
-            if (CommandItem(ICON_FA_PEN "  Find Out What Writes to This Address", Command::RecordWrites))
-                RunRecordCommand(Command::RecordWrites, &record);
-            if (ImGui::MenuItem(ICON_FA_COPY "  Copy Address"))
-                ImGui::SetClipboardText(Hex(record.ResolvedAddress).c_str());
-            ImGui::EndDisabled();
-            ImGui::Separator();
-        }
         if (ImGui::MenuItem(ICON_FA_STETHOSCOPE "  Debug This Record"))
             m_workspace.OpenRecordDebug(record.Id);
         ItemTooltip("Opens the Address List Debug window on this record: ID, address chain, bytes, links, problems and its switches.");
-        ImGui::Separator();
-        if (CommandItem(ICON_FA_CUT "  Cut", Command::CutRecords))
-            RunRecordCommand(Command::CutRecords, &record);
-        if (CommandItem(ICON_FA_COPY "  Copy", Command::CopyRecords))
-            RunRecordCommand(Command::CopyRecords, &record);
-        if (CommandItem(ICON_FA_PASTE "  Paste", Command::PasteRecords))
-            RunRecordCommand(Command::PasteRecords, &record);
-        if (ImGui::MenuItem(ICON_FA_PASTE "  Paste into This Record"))
-            m_workspace.PasteRecords(record.Id);
-        if (DangerCommandItem(ICON_FA_TRASH "  Delete", Command::DeleteRecords))
-            RunRecordCommand(Command::DeleteRecords, &record);
+    }
+
+    void MainWindow::FreezeMenu(Table::MemoryRecord& record)
+    {
+        const auto selected = SelectedRecords();
+        if (ImGui::BeginMenu(ICON_FA_SNOWFLAKE "  Freeze Mode"))
+        {
+            if (ImGui::MenuItem("Normal", nullptr, record.Freeze == Table::FreezeMode::Normal))
+                for (auto* target : selected) target->Freeze = Table::FreezeMode::Normal;
+            if (CommandItem("Allow Increase", Command::FreezeAllowIncrease, record.Freeze == Table::FreezeMode::AllowIncrease))
+                for (auto* target : selected) target->Freeze = Table::FreezeMode::AllowIncrease;
+            if (CommandItem("Allow Decrease", Command::FreezeAllowDecrease, record.Freeze == Table::FreezeMode::AllowDecrease))
+                for (auto* target : selected) target->Freeze = Table::FreezeMode::AllowDecrease;
+            ImGui::EndMenu();
+        }
     }
 
     void MainWindow::ValueDialog()

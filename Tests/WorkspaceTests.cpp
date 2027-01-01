@@ -1550,8 +1550,7 @@ namespace Manifold::Tests
                 }
             }
 
-            // The list ends in an empty row; the record above it is the last one.
-            void ClickLast(ImGuiMouseButton button, int column, int clicks = 1)
+            const ImGuiTable* List() const
             {
                 const ImGuiTable* list = nullptr;
                 ImGuiContext& context = *ImGui::GetCurrentContext();
@@ -1562,6 +1561,13 @@ namespace Manifold::Tests
                         list = table;
                 }
                 CHECK_MSG(list, "no address list");
+                return list;
+            }
+
+            // The list ends in an empty row; the record above it is the last one.
+            void ClickLast(ImGuiMouseButton button, int column, int clicks = 1)
+            {
+                const ImGuiTable* list = List();
                 if (!list)
                     return;
                 ImGui::GetIO().AddMousePosEvent(list->Columns[column].WorkMinX + 4.0f, list->RowPosY1 - 8.0f);
@@ -1591,6 +1597,12 @@ namespace Manifold::Tests
                 });
                 Draw(3);
                 CHECK_MSG(found, std::string("no menu for ") + item);
+            }
+
+            void ChooseOption(const char* item)
+            {
+                Choose(ICON_FA_COG "  Record Options");
+                Choose(item, "##Menu_00");
             }
 
             void Press(ImGuiKey key, bool ctrl = false)
@@ -1739,11 +1751,15 @@ namespace Manifold::Tests
                 list.App.Options().TypeSubmenus = false;
                 list.Handle(event, "false");
                 list.ClickLast(ImGuiMouseButton_Right, 1);
-                list.Choose(item);
+                if (std::string(event) == "OnValueChange")
+                    list.Choose(item);
+                else
+                    list.ChooseOption(item);
                 if (const int kind = static_cast<int>(Scan::ScanKind::Single); std::string(event) == "OnTypeChange")
-                    list.Choose("Float", "##Menu_", &kind);
+                    list.Choose("Float", "##Menu_01", &kind);
                 check(std::string("the menu item of ") + event, list, std::string(event) == "OnValueChange" ? "Change value##main" : "Description##main");
-                CHECK_MSG(list.During.find("Browse This Memory Region") == std::string::npos, std::string("the menu went on with a record that ") + event + " had deleted");
+                for (const char* later : { "Assign a Hotkey", "Browse This Memory Region" })
+                    CHECK_MSG(list.During.find(later) == std::string::npos, std::string("the menu went on with a record that ") + event + " had deleted: it offers " + later);
             }
         }
 
@@ -1759,8 +1775,8 @@ namespace Manifold::Tests
             CHECK_MSG(set.Ok(), set.Text);
             const int kind = static_cast<int>(Scan::ScanKind::Single);
             list.ClickLast(ImGuiMouseButton_Right, 1);
-            list.Choose(ICON_FA_EXCHANGE_ALT "  Change Type");
-            list.Choose("Float", "##Menu_", &kind);
+            list.ChooseOption(ICON_FA_EXCHANGE_ALT "  Change Type");
+            list.Choose("Float", "##Menu_01", &kind);
             int added = 0;
             int changed = 0;
             list.App.Table().ForEach([&](const Table::MemoryRecord& record)
@@ -1913,6 +1929,47 @@ namespace Manifold::Tests
             }
         }
 
+        // What a record shows as, its type and its freeze mode are in Record Options, not in the menu itself.
+        void RecordMenuIsShort()
+        {
+            TwoRecords list;
+            const auto drawn = [&]
+                {
+                    std::string text;
+                    list.Frames.Frame([&] {
+                        ImGui::LogToBuffer();
+                        list.Space.Draw();
+                        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                        ImGui::LogFinish();
+                    });
+                    return text;
+                };
+            list.ClickLast(ImGuiMouseButton_Right, 1);
+            std::string text = drawn();
+            for (const char* item : { "Change Value", "Record Options", "Structure Dissect at This Address", "Paste into This Record" })
+                CHECK_MSG(text.find(item) != std::string::npos, std::string("the menu of a record lacks ") + item);
+            const std::initializer_list<const char*> options = { "Change Description", "Change Type", "Show as Hexadecimal", "Show as Signed", "Freeze Mode", "Assign a Hotkey", "Group Options",
+                "Debug This Record" };
+            for (const char* item : options)
+                CHECK_MSG(text.find(item) == std::string::npos, std::string("the menu of a record itself has ") + item);
+            list.Choose(ICON_FA_COG "  Record Options");
+            text = drawn();
+            for (const char* item : options)
+                CHECK_MSG(text.find(item) != std::string::npos, std::string("Record Options lacks ") + item);
+        }
+
+        // "Active" is as far from the edge of the list as the other headers are from their lines.
+        void AddressListHasPadding()
+        {
+            TwoRecords list;
+            if (const ImGuiTable* table = list.List())
+            {
+                const float inset = table->Columns[0].WorkMinX - table->OuterRect.Min.x;
+                CHECK_MSG(inset >= ImGui::GetStyle().CellPadding.x, "the first column begins " + std::to_string(inset) + " px from the edge, the others " +
+                    std::to_string(table->Columns[1].WorkMinX - table->Columns[1].MinX) + " px from their lines");
+            }
+        }
+
         // What the menu of a record changes and the table file keeps counts as a change, so quitting asks.
         void MenuChangesCount()
         {
@@ -1928,19 +1985,19 @@ namespace Manifold::Tests
                     CHECK_MSG(saved() != before, std::string(what) + " did not change the record");
                     CHECK_MSG(list.App.Table().Dirty(), std::string(what) + " changed the record, and the table does not count as changed");
                 };
-            check("Show as Hexadecimal", [](TwoRecords& list) { list.Choose(ICON_FA_HASHTAG "  Show as Hexadecimal"); });
-            check("Show as Signed", [](TwoRecords& list) { list.Choose(ICON_FA_MINUS_CIRCLE "  Show as Signed"); });
+            check("Show as Hexadecimal", [](TwoRecords& list) { list.ChooseOption(ICON_FA_HASHTAG "  Show as Hexadecimal"); });
+            check("Show as Signed", [](TwoRecords& list) { list.ChooseOption(ICON_FA_MINUS_CIRCLE "  Show as Signed"); });
             check("Change Type", [](TwoRecords& list) {
                 const int kind = static_cast<int>(Scan::ScanKind::Single);
-                list.Choose(ICON_FA_EXCHANGE_ALT "  Change Type");
-                list.Choose("Float", "##Menu_", &kind);
+                list.ChooseOption(ICON_FA_EXCHANGE_ALT "  Change Type");
+                list.Choose("Float", "##Menu_01", &kind);
             });
             for (const char* option : { "Hide Children When Deactivated", "Activate Children as Well", "Deactivate Children as Well", "Set Value of Children Too", "Always Hide Children",
                 "Allow Manual Collapse and Expand" })
             {
                 check(option, [option](TwoRecords& list) {
-                    list.Choose(ICON_FA_SITEMAP "  Group Options");
-                    list.Choose(option, "##Menu_");
+                    list.ChooseOption(ICON_FA_SITEMAP "  Group Options");
+                    list.Choose(option, "##Menu_01");
                 });
             }
         }
@@ -1953,7 +2010,7 @@ namespace Manifold::Tests
             for (const int id : { list.Goes, list.Stays })
                 list.App.Table().FindById(id)->ShowSigned = true;
             list.ClickLast(ImGuiMouseButton_Right, 1);
-            list.Choose(ICON_FA_MINUS_CIRCLE "  Show as Signed");
+            list.ChooseOption(ICON_FA_MINUS_CIRCLE "  Show as Signed");
             CHECK_MSG(!list.App.Table().FindById(list.Goes)->ShowSigned, "Show as Signed did not change the clicked record");
             CHECK_MSG(!list.App.Table().FindById(list.Stays)->ShowSigned, "Show as Signed changed the clicked record and left the other selected one as it was");
         }
@@ -2080,11 +2137,14 @@ namespace Manifold::Tests
                 TwoRecords list;
                 prepare(list, "vtAutoAssembler");
                 list.ClickLast(ImGuiMouseButton_Right, 1);
+                const bool option = std::string(item).find("Show as") != std::string::npos;
+                if (option)
+                    list.Choose(ICON_FA_COG "  Record Options");
                 cells[0] = 9; // the game changes it meanwhile
-                const std::string text = shown(list, [item] {
+                const std::string text = shown(list, [item, option] {
                     for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
                     {
-                        if (window->WasActive && std::string(window->Name).find("##Popup_") != std::string::npos)
+                        if (window->WasActive && std::string(window->Name).find(option ? "##Menu_00" : "##Popup_") != std::string::npos)
                         {
                             ImGui::FocusWindow(window);
                             ImGui::ActivateItemByID(ImHashStr(item, 0, window->ID));
@@ -2092,7 +2152,8 @@ namespace Manifold::Tests
                         }
                     }
                 });
-                CHECK_MSG(text.find("Edit Script") == std::string::npos, std::string(item) + ": the menu went on with a record that OnValueChanged had deleted: it offers Edit Script for a number");
+                for (const char* later : { "Edit Script", "Assign a Hotkey", "Paste into This Record" })
+                    CHECK_MSG(text.find(later) == std::string::npos, std::string(item) + ": the menu went on with a record that OnValueChanged had deleted: it offers " + later);
             }
             {
                 TwoRecords list;
@@ -3955,7 +4016,7 @@ namespace Manifold::Tests
                 ImGui::LogFinish();
             });
             const std::string inside = Hex(reinterpret_cast<std::uintptr_t>(&values[0]) + 3);
-            CHECK_MSG(shown.find("Structure Dissect") != std::string::npos && shown.find(inside) == std::string::npos, "Dissect Data on the marked cell at " + Hex(reinterpret_cast<std::uintptr_t>(&values[0])) + " starts at " + inside);
+            CHECK_MSG(shown.find("Structure Dissect") != std::string::npos && shown.find(inside) == std::string::npos, "Structure Dissect on the marked cell at " + Hex(reinterpret_cast<std::uintptr_t>(&values[0])) + " starts at " + inside);
             frames.Key(workspace, ImGuiKey_Space, "##hexarea");
             frames.Frames(workspace, 1);
             CHECK_MSG(engine.SelectedHexAddress == values[0], "Follow Pointer on the marked cell, which holds " + Hex(values[0]) + ", went to " + Hex(engine.SelectedHexAddress));
@@ -7258,6 +7319,8 @@ namespace Manifold::Tests
             EditsAfterTableDropped();
             EnterInAQuestion();
             GroupingKeepsGroups();
+            RecordMenuIsShort();
+            AddressListHasPadding();
             MenuChangesCount();
             SignedForEverySelected();
             EnterInTheQuitPrompt();

@@ -123,7 +123,7 @@ A next scan that looks at the earlier value (increased, decreased, changed, unch
 
 ## Address List Debug
 
-Table → Address List Debug, *Debug This Record* in a record's menu, or `Ctrl+Alt+Shift+D`. A second list of the open table for table authors and for working on Manifold.
+Table → Address List Debug, *Debug This Record* under Record Options in a record's menu, or `Ctrl+Alt+Shift+D`. A second list of the open table for table authors and for working on Manifold.
 
 | Tab | Shows |
 | --- | --- |
@@ -403,7 +403,7 @@ Each runs in its own window with hit counts and the registers of the last hit. `
 
 ### Windows and tabs
 
-File → New Window (or *Dissect in a New Window* on any address) opens another dissect window. With *Open as Tabs* (Settings → Debugger, on by default) they join the first one as tabs, as Auto Assembler scripts do.
+File → New Window (or *Structure Dissect in a New Window* on any address) opens another dissect window. With *Open as Tabs* (Settings → Debugger, on by default) they join the first one as tabs, as Auto Assembler scripts do.
 
 ### Export and import
 
@@ -525,7 +525,7 @@ For a single level, [Static pointers](#static-pointers) is quicker and stays its
 
 ## Signatures
 
-*Copy Signature* (`Ctrl+Alt+Shift+S`) in the disassembler's right-click menu puts a byte pattern for the selected instruction on the clipboard that matches nowhere else, so an `aobscanmodule` or a script finds the place again after the game is updated. *Signature Maker* (`Ctrl+Alt+Shift+G`, Tools menus, the right-click menu) shows the same with everything around it.
+*Copy Signature* (`Ctrl+Alt+Shift+S`) in the disassembler's right-click menu puts a byte pattern for the selected instruction on the clipboard that matches nowhere else, so an `aobscanmodule` or a script finds the place again after the game is updated. *Signature Maker* (`Ctrl+Alt+Shift+G`, Tools menus, also the one in the right-click menu) shows the same with everything around it.
 
 - **How it grows.** The pattern starts at the address and gets one byte longer until no other place in the module matches it; one pass over the module measures, for every other place, how far it agrees with the pattern, so the exact shortest length comes out of a single read instead of a scan per instruction. It starts searching at the pattern's rarest byte. A module of tens of megabytes takes a few milliseconds; a scan afterwards confirms that the pattern finds exactly this one place.
 - **Wildcards.** The bytes of an instruction are taken apart with the disassembler (prefixes, opcode, ModRM/SIB, displacement, immediates), so only numbers become wildcards, never an opcode. Separately for: RIP-relative and absolute addresses (and immediates that point into a module), jump and call distances (all or only rel32), structure offsets like `[rcx+1A8]` (all or only 32-bit ones), immediates (all, or from a limit up, `10000` by default), and registers: the compiler may pick others after an update, so by default the SIB byte (base and index of `[ebx+edi]`) is a wildcard, optionally also every ModRM byte whose reg field is a register (never one that holds an opcode extension, as `83 EC` for `sub`).

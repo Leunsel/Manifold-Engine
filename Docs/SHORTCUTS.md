@@ -79,7 +79,7 @@ While the address list has the focus. The keys act on the selected records.
 | `Num -` | Freeze, Allow Decrease | `FreezeAllowDecrease` | CE |
 | `Ctrl+B` | Browse This Memory Region | `BrowseRecord` | CE |
 | `Ctrl+D` | Disassemble This Memory Region | `DisassembleRecord` | CE |
-| `Ctrl+Alt+D` | Dissect Data at This Address | `DissectRecord` | Manifold |
+| `Ctrl+Alt+D` | Structure Dissect at This Address | `DissectRecord` | Manifold |
 | `F5` | Find Out What Accesses This Address | `RecordAccesses` | CE |
 | `F6` | Find Out What Writes to This Address | `RecordWrites` | CE |
 | `Ctrl+E` | Edit Script | `EditScript` | Manifold |
@@ -102,7 +102,7 @@ While the scan result list has the focus. The keys act on the selected results.
 | `Ctrl+E` | Change Value | `ChangeResultValue` | CE |
 | `Ctrl+B` | Browse This Memory Region | `BrowseResult` | CE |
 | `Ctrl+D` | Disassemble This Memory Region | `DisassembleResult` | CE |
-| `Ctrl+Alt+D` | Dissect Data at This Address | `DissectResult` | Manifold |
+| `Ctrl+Alt+D` | Structure Dissect at This Address | `DissectResult` | Manifold |
 | `Ctrl+F5` | Find Out What Accesses This Address | `ResultAccesses` | CE |
 | `Ctrl+F6` | Find Out What Writes to This Address | `ResultWrites` | CE |
 | `Ctrl+C` | Copy Addresses | `CopyResults` | CE |
@@ -126,7 +126,7 @@ While a memory viewer window has the focus.
 | `Ctrl+Alt+R` | Referenced Strings | `ReferencedStrings` | CE |
 | `Ctrl+Alt+S` | Modules and Symbols | `SymbolsAndModules` | CE |
 | `Ctrl+J` | Dissect Code | `DissectCode` | CE |
-| `Ctrl+D` | Dissect Data | `DissectData` | CE |
+| `Ctrl+D` | Structure Dissect | `DissectData` | CE |
 | `Ctrl+A` | Auto Assembler | `ViewerAutoAssemble` | CE |
 | `Ctrl+L` | Lua Engine | `ViewerLuaEngine` | CE |
 | `Ctrl+I` | Inject Library | `InjectLibrary` | CE |

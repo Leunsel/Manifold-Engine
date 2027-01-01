@@ -4284,11 +4284,13 @@ namespace Manifold::UI
             ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
             const std::string_view glyph = IconGlyph(value);
             const std::string face = (glyph.empty() ? std::string(ICON_FA_ICONS) : std::string(glyph)) + "##pickicon";
+            ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, 0.0f);
             if (ImGui::Button(face.c_str(), ImVec2(button, button)))
             {
                 m_iconFilter.clear();
                 ImGui::OpenPopup("##icons");
             }
+            ImGui::PopStyleVar();
             if (ImGui::BeginPopup("##icons"))
             {
                 if (ImGui::IsWindowAppearing())

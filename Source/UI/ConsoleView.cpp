@@ -687,7 +687,7 @@ namespace Manifold::UI
                         ImGui::TextColored(ManifoldTheme::AddressText, "%s", address.c_str());
                         if (actions.OpenMemory && ImGui::MenuItem(ICON_FA_MEMORY "  Open in the Memory Viewer"))
                             actions.OpenMemory(m_menuAddress);
-                        if (actions.Dissect && ImGui::MenuItem(ICON_FA_SITEMAP "  Dissect the Structure Here"))
+                        if (actions.Dissect && ImGui::MenuItem(ICON_FA_SITEMAP "  Structure Dissect at This Address"))
                             actions.Dissect(m_menuAddress);
                         if (actions.AddAddress && ImGui::MenuItem(ICON_FA_PLUS "  Add to the Address List"))
                             actions.AddAddress(m_menuAddress);
