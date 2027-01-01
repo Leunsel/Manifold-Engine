@@ -123,7 +123,7 @@ A next scan that looks at the earlier value (increased, decreased, changed, unch
 
 ## Address List Debug
 
-Table → Address List Debug, *Debug This Record* in a record's menu, or `Ctrl+Alt+Shift+D`. A second list of the open table for table authors and for working on Manifold.
+Table → Address List Debug, *Debug This Record* under Record Options in a record's menu, or `Ctrl+Alt+Shift+D`. A second list of the open table for table authors and for working on Manifold.
 
 | Tab | Shows |
 | --- | --- |

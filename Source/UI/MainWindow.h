@@ -57,6 +57,8 @@ namespace Manifold::UI
         void DropOnRecord(Table::MemoryRecord& record, int depth);
         std::vector<Table::MemoryRecord*> DraggedRecords(int draggedId);
         void RecordMenu(Table::MemoryRecord& record);
+        void RecordOptions(Table::MemoryRecord& record);
+        void FreezeMenu(Table::MemoryRecord& record);
         void ValueDialog();
         bool ValueChoices(const std::vector<Table::DropDownEntry>& entries);
         void AddAddressDialog();
