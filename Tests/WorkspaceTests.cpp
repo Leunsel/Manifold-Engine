@@ -4556,6 +4556,64 @@ namespace Manifold::Tests
             return shown;
         }
 
+        // The list of a tab bar's windows scrolls when it is long and stays on the screen, and a window picked in it comes to the front.
+        void LongWindowList()
+        {
+            for (const ImVec4& place : { ImVec4(100.0f, 50.0f, 900.0f, 600.0f), ImVec4(100.0f, 950.0f, 900.0f, 240.0f), ImVec4(100.0f, 1130.0f, 900.0f, 240.0f) })
+            {
+                Settings settings;
+                Engine engine(settings);
+                UiFrames frames(true);
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                for (int i = 0; i < 80; ++i)
+                    workspace.Run(Command::OpenAutoAssembler);
+                frames.Frames(workspace, 3);
+                const std::vector<ImGuiWindow*> windows = ShownWindows("###script");
+                CHECK_EQ(windows.size(), std::size_t(80));
+                if (windows.empty())
+                    return;
+                frames.Frame([&] {
+                    const ImGuiID node = ImGui::DockBuilderAddNode(0, ImGuiDockNodeFlags_None);
+                    ImGui::DockBuilderSetNodePos(node, ImVec2(place.x, place.y));
+                    ImGui::DockBuilderSetNodeSize(node, ImVec2(place.z, place.w));
+                    for (const ImGuiWindow* window : windows)
+                        ImGui::DockBuilderDockWindow(window->Name, node);
+                    ImGui::DockBuilderFinish(node);
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 4);
+                const ImGuiDockNode* node = windows.front()->DockNode;
+                CHECK(node && node->Windows.Size == 80);
+                if (!node)
+                    return;
+                frames.Frame([&] {
+                    ImGui::ActivateItemByID(ImGui::DockNodeGetWindowMenuButtonId(node));
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 5);
+                const ImGuiContext& context = *ImGui::GetCurrentContext();
+                CHECK_MSG(context.OpenPopupStack.Size == 1, "the list did not open");
+                if (context.OpenPopupStack.Size != 1)
+                    return;
+                const ImGuiWindow* list = context.OpenPopupStack[0].Window;
+                const float screen = ImGui::GetPlatformIO().Monitors[0].WorkPos.y + ImGui::GetPlatformIO().Monitors[0].WorkSize.y;
+                CHECK_MSG(list->Rect().Max.y <= screen, Format("the list ends at %.0f, the screen at %.0f", list->Rect().Max.y, screen));
+                CHECK_MSG(list->Size.y <= 400.0f, Format("the list of 80 windows is %.0f px high", list->Size.y));
+                const ImGuiWindow* rows = ShownPane("/##windows_");
+                CHECK_MSG(rows && rows->ScrollMax.y > 0.0f, "the list does not scroll");
+                CHECK_MSG(rows && rows->InnerClipRect.Min.x <= rows->DC.CursorStartPos.x - ImGui::GetStyle().ItemSpacing.x * 0.5f, "the highlight of a row is cut off at its text");
+                ImGuiWindow* const last = node->Windows.back() == node->VisibleWindow ? node->Windows.front() : node->Windows.back();
+                frames.Frame([&] {
+                    ImGui::ActivateItemByID(ImHashStr(last->Name, 0, rows ? rows->ID : list->ID));
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 4);
+                CHECK_MSG(context.OpenPopupStack.Size == 0, "the list stays open after a window was picked");
+                CHECK_MSG(node->VisibleWindow == last, "the picked window did not come to the front");
+            }
+        }
+
         // N51: Dear ImGui frees no window it has seen. A Structure Dissect or script editor that gets a new window ID each
         // time it opens costs 3 to 4 KB per opening until the program ends, and a line each in the layout file.
         void ReopenedWindowsKeepTheirIds()
@@ -7045,6 +7103,7 @@ namespace Manifold::Tests
             TemplateFailureWidth();
             SplitterBars();
             TemplatesEditorFrame();
+            LongWindowList();
             DeleteConfirmAfterDrop();
             EditorAfterTableReplaced();
             AddToTableAfterNewTable();

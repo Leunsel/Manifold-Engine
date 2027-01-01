@@ -107,6 +107,23 @@ namespace Manifold::UI
                 ++number;
             return number;
         }
+
+        // ∑ Dear ImGui puts the list of a tab bar's windows right below the tabs and makes it as tall as its entries, at most
+        //   as tall as the screen, so a long one ended behind the task bar. It scrolls after 20 rows or where the screen ends.
+        void WindowList(ImGuiContext* context, ImGuiDockNode* node, ImGuiTabBar* tabs)
+        {
+            const float row = ImGui::GetTextLineHeightWithSpacing();
+            const float room = ImGui::GetPopupAllowedExtentRect(ImGui::GetCurrentWindow()).Max.y - ImGui::GetCursorScreenPos().y - ImGui::GetStyle().WindowPadding.y;
+            const float most = std::clamp(room, row, row * 20.0f);
+            if (static_cast<float>(tabs->Tabs.Size) * row <= most)
+                return ImGui::DockNodeWindowMenuHandler_Default(context, node, tabs);
+            ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, most));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+            ImGui::BeginChild("##windows", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened);
+            ImGui::PopStyleColor();
+            ImGui::DockNodeWindowMenuHandler_Default(context, node, tabs);
+            ImGui::EndChild();
+        }
     }
 
     std::string NextWindowTitle(const char* base, int number)
@@ -122,6 +139,8 @@ namespace Manifold::UI
         m_scriptForms = std::make_unique<ScriptForms>(engine);
         m_ui = std::make_unique<UiHost>(engine, shell);
         InstallTextMeasurer();
+        if (ImGuiContext* context = ImGui::GetCurrentContext())
+            context->DockNodeWindowMenuHandler = &WindowList;
     }
 
     Workspace::~Workspace() = default;
