@@ -520,14 +520,183 @@ namespace Tutorial
         {
         }
 
-        // Level 4, the court of King Mumble.
+        // Level 4, the court of King Mumble. He trusts nobody: every door is shut and watched, the moon may only look in through a
+        // keyhole, and his throne is a padlock.
+        constexpr float kThrone = 19.5f;
+        constexpr ImVec4 kCourtDark(0.085f, 0.040f, 0.072f, 1.0f);
+        constexpr ImVec4 kCourtWall(0.170f, 0.080f, 0.125f, 1.0f);
+        constexpr ImVec4 kCourtBrass(0.420f, 0.290f, 0.190f, 1.0f);
+        constexpr ImVec4 kCourtMoon(0.930f, 0.920f, 0.820f, 1.0f);
+
+        void CourtKeyhole(const Pen& pen, float x, float y, float size, float tall, const ImVec4& color)
+        {
+            pen.Disc(x, y, size, color);
+            pen.List->AddQuadFilled(pen.At(x - size * 0.45f, y), pen.At(x + size * 0.45f, y), pen.At(x + size * 0.75f, y - tall), pen.At(x - size * 0.75f, y - tall), ImGui::GetColorU32(color));
+        }
+
+        void CourtWindow(const Pen& pen, float shift)
+        {
+            constexpr float kX = 10.6f;
+            constexpr float kY = 8.6f;
+            constexpr ImVec4 kNight(0.060f, 0.110f, 0.170f, 1.0f);
+            for (const float halo : { 1.5f, 1.28f })
+                pen.Disc(kX, kY, 2.1f * halo, WithAlpha(kCourtMoon, 0.025f));
+            CourtKeyhole(pen, kX, kY, 2.36f, 4.0f, Mix(kCourtWall, kCourtMoon, 0.12f));
+            CourtKeyhole(pen, kX, kY, 2.1f, 3.8f, kNight);
+            for (int i = 0; i < 9; ++i)
+            {
+                const float y = kY + 1.5f - 4.6f * Scatter(i + 100);
+                const float x = kX + (y > kY - 1.0f ? 2.6f : 1.5f) * (Scatter(i + 40) - 0.5f);
+                pen.Disc(x, y, 0.045f, WithAlpha(ManifoldTheme::Text, 0.25f + 0.5f * Swing(0.15f, Scatter(i))));
+            }
+            const float x = kX + 0.35f + 0.25f * shift;
+            pen.Disc(x, kY + 0.2f, 1.3f, WithAlpha(kCourtMoon, 0.06f));
+            pen.Disc(x, kY + 0.2f, 1.0f, Mix(kCourtMoon, kNight, 0.08f));
+            pen.Disc(x - 0.35f, kY + 0.45f, 0.2f, Mix(kCourtMoon, kNight, 0.18f));
+            pen.Disc(x + 0.35f, kY, 0.28f, Mix(kCourtMoon, kNight, 0.18f));
+            pen.Disc(x - 0.2f, kY - 0.35f, 0.14f, Mix(kCourtMoon, kNight, 0.18f));
+        }
+
+        // What the moon lets in through it.
+        void CourtBeam(const Pen& pen)
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                const float wide = 0.35f * static_cast<float>(i);
+                pen.List->AddQuadFilled(pen.At(9.6f - wide * 0.3f, 4.8f), pen.At(11.6f + wide * 0.3f, 4.8f), pen.At(10.0f + wide, 0.0f), pen.At(5.6f - wide, 0.0f), ImGui::GetColorU32(WithAlpha(kCourtMoon, 0.014f)));
+            }
+        }
+
+        // Somebody looks out of the hatch. Afraid, he shuts his eyes.
+        void CourtDoor(const Pen& pen, float x, float top, int locks, float look, bool afraid)
+        {
+            constexpr float kHalf = 1.1f;
+            const ImVec4 frame = Mix(kCourtWall, ManifoldTheme::Text, 0.05f);
+            const ImVec4 wood = Mix(kCourtDark, kCourtWall, 0.45f);
+            const ImVec4 brass = Mix(kCourtWall, kCourtBrass, 0.6f);
+            pen.Box(x - kHalf - 0.22f, 0.0f, x + kHalf + 0.22f, top - kHalf, frame);
+            pen.Disc(x, top - kHalf, kHalf + 0.22f, frame);
+            pen.Box(x - kHalf, 0.0f, x + kHalf, top - kHalf, wood);
+            pen.Disc(x, top - kHalf, kHalf, wood);
+            for (const float plank : { -0.37f, 0.37f })
+                pen.Line(x + plank, 0.0f, x + plank, top - 0.2f, 0.05f, Mix(wood, kCourtDark, 0.6f));
+            const float hatch = top - 1.15f;
+            pen.Box(x - 0.56f, hatch - 0.26f, x + 0.56f, hatch + 0.26f, brass, 0.12f);
+            pen.Box(x - 0.47f, hatch - 0.18f, x + 0.47f, hatch + 0.18f, Mix(kCourtDark, ImVec4(0.0f, 0.0f, 0.0f, 1.0f), 0.5f), 0.09f);
+            const bool shut = afraid || Phase(0.17f, Scatter(locks + 60)) < 0.03f;
+            for (const float side : { -0.2f, 0.2f })
+            {
+                if (shut)
+                    pen.Line(x + side - 0.11f, hatch, x + side + 0.11f, hatch, 0.05f, WithAlpha(ManifoldTheme::CodeLabel, 0.5f));
+                else
+                {
+                    pen.Disc(x + side, hatch, 0.13f, Mix(wood, ManifoldTheme::CodeLabel, 0.62f));
+                    pen.Disc(x + side + 0.06f * look, hatch - 0.01f, 0.06f, kCourtDark);
+                }
+            }
+            // One lock is never enough.
+            for (int i = 0; i < locks; ++i)
+            {
+                const float y = hatch - 0.75f - 0.52f * static_cast<float>(i);
+                const float at = x + 0.74f - 0.2f * static_cast<float>(i % 2);
+                pen.Ring(at, y + 0.13f, 0.12f, 0.06f, brass);
+                pen.Box(at - 0.17f, y - 0.2f, at + 0.17f, y + 0.12f, brass, 0.06f);
+                pen.Disc(at, y - 0.04f, 0.05f, kCourtDark);
+            }
+        }
+
+        void CourtBanner(const Pen& pen, float x, float top)
+        {
+            constexpr float kHalf = 0.8f;
+            const ImVec4 cloth(0.300f, 0.105f, 0.155f, 1.0f);
+            const float low = top - 3.7f;
+            const float sway = 0.14f * (Swing(0.11f, x * 0.1f) - 0.5f);
+            const auto tail = [&](float half, const ImVec4& color) {
+                pen.List->AddQuadFilled(pen.At(x - half, top), pen.At(x + 0.04f, top), pen.At(x + 0.04f + sway, low + 0.55f), pen.At(x - half + sway, low), ImGui::GetColorU32(color));
+                pen.List->AddQuadFilled(pen.At(x, top), pen.At(x + half, top), pen.At(x + half + sway, low), pen.At(x + sway, low + 0.55f), ImGui::GetColorU32(color));
+            };
+            tail(kHalf, Mix(cloth, kCourtBrass, 0.5f));
+            tail(kHalf - 0.12f, cloth);
+            CourtKeyhole(pen, x + sway * 0.4f, top - 1.35f, 0.3f, 0.85f, Mix(cloth, kCourtBrass, 0.8f));
+            pen.Box(x - kHalf - 0.18f, top - 0.07f, x + kHalf + 0.18f, top + 0.09f, kCourtBrass, 0.08f);
+        }
+
+        // The shackle springs open when he is hit, and shuts when the shield is whole.
+        void CourtThrone(const Pen& pen, bool open)
+        {
+            const ImVec4 brass = Mix(kCourtWall, kCourtBrass, 0.62f);
+            const ImVec4 steel = Mix(kCourtWall, ManifoldTheme::Text, 0.22f);
+            const float lift = open ? 0.5f : 0.0f;
+            constexpr float kTop = 6.1f;
+            constexpr float kBend = 1.5f;
+            pen.List->PathArcTo(pen.At(kThrone, kTop + 0.7f + lift), kBend * pen.Unit.x, -3.14159265f, 0.0f);
+            pen.List->PathStroke(ImGui::GetColorU32(steel), 0.52f * pen.Unit.x);
+            pen.Box(kThrone - kBend - 0.26f, kTop + (open ? 0.25f : -0.3f), kThrone - kBend + 0.26f, kTop + 0.72f + lift, steel);
+            pen.Box(kThrone + kBend - 0.26f, kTop - 0.3f, kThrone + kBend + 0.26f, kTop + 0.72f + lift, steel);
+            pen.Box(kThrone - 3.8f, 0.0f, kThrone + 3.8f, 0.24f, Mix(kCourtWall, ManifoldTheme::Text, 0.08f), 0.08f);
+            pen.Box(kThrone - 3.3f, 0.1f, kThrone + 3.3f, kTop, brass, 0.85f);
+            pen.Box(kThrone - 2.96f, 0.1f, kThrone + 2.96f, kTop - 0.35f, kCourtDark, 0.6f);
+            for (const float side : { -1.0f, 1.0f })
+            {
+                for (const float y : { 1.2f, kTop - 0.45f })
+                    pen.Disc(kThrone + side * 3.13f, y, 0.08f, Mix(brass, kCourtMoon, 0.35f));
+            }
+        }
+
+        // The edge of a key goes along the floor, and a spark along the key.
+        void CourtFloor(const Pen& pen, float width, float depth)
+        {
+            const ImVec4 stone(0.090f, 0.075f, 0.100f, 1.0f);
+            const ImVec4 line = Mix(stone, ManifoldTheme::Accent, 0.24f);
+            pen.Box(0.0f, -depth, width, 0.0f, stone);
+            constexpr float kLong = 1.5f;
+            const float low = -depth * 0.84f;
+            const float high = -depth * 0.36f;
+            const float inner = -depth * 0.62f;
+            for (float x = 0.0f; x < width; x += kLong)
+            {
+                const ImVec2 edge[] = { pen.At(x, low), pen.At(x + 0.3f, low), pen.At(x + 0.3f, high), pen.At(x + 1.2f, high), pen.At(x + 1.2f, inner), pen.At(x + 0.75f, inner) };
+                pen.List->AddPolyline(edge, 6, ImGui::GetColorU32(line), 0.06f * pen.Unit.x);
+                pen.Line(x + 0.3f, low, x + kLong, low, 0.06f, line);
+            }
+            pen.Disc(width * Phase(0.03f), low, 0.08f, ManifoldTheme::Accent);
+            pen.Box(0.0f, -0.15f, width, 0.0f, Mix(stone, ManifoldTheme::Accent, 0.34f));
+        }
+
         void Court(const Pen& pen, const View& view)
         {
-            constexpr Air kAir{ ImVec4(0.075f, 0.035f, 0.070f, 1.0f), ImVec4(0.245f, 0.110f, 0.130f, 1.0f) };
-            Sky(pen, view.Width, view.Top, kAir, view.Shift);
-            Hills(pen, view.Width, view.Top, kAir, view.Shift);
-            Ground(pen, view.Width, view.Depth);
-            Fireflies(pen, view.Width, view.Top);
+            const ImU32 high = ImGui::GetColorU32(kCourtDark);
+            const ImU32 low = ImGui::GetColorU32(kCourtWall);
+            pen.List->AddRectFilledMultiColor(pen.At(0.0f, view.Top), pen.At(view.Width, 0.0f), high, high, low, low);
+            for (int i = 0; i < 14; ++i)
+            {
+                const float row = std::floor(10.0f * Scatter(i + 60));
+                const float x = 1.3f * std::floor(18.0f * Scatter(i + 20)) + (std::fmod(row, 2.0f) > 0.0f ? 0.65f : 0.0f);
+                const float y = 4.9f + 0.64f * row;
+                pen.Box(x, y, x + 1.18f, y + 0.52f, WithAlpha(ManifoldTheme::Text, 0.022f), 0.08f);
+            }
+            CourtWindow(pen, view.Shift);
+            const bool hit = view.Game.Done != 0;
+            // They follow your shot, or you.
+            float watched = view.Width * (0.5f - view.Shift * 0.5f);
+            for (const Shot& shot : view.Field.Shots)
+            {
+                if (shot.Side != 0 && shot.X > 0.0f && shot.X < view.Width)
+                    watched = shot.X;
+            }
+            constexpr struct
+            {
+                float X;
+                float Top;
+                int Locks;
+            } kDoors[] = { { 2.0f, 3.3f, 2 }, { 6.2f, 4.0f, 4 }, { 10.3f, 3.2f, 1 }, { 14.2f, 3.7f, 3 } };
+            for (const auto& door : kDoors)
+                CourtDoor(pen, door.X, door.Top, door.Locks, std::clamp((watched - door.X) * 0.5f, -1.0f, 1.0f), hit);
+            CourtBeam(pen);
+            CourtBanner(pen, kThrone - 3.4f, view.Top - 1.4f);
+            CourtBanner(pen, kThrone + 3.4f, view.Top - 1.4f);
+            CourtThrone(pen, hit);
+            CourtFloor(pen, view.Width, view.Depth);
         }
 
         void CourtFront(const Pen&, const View&)

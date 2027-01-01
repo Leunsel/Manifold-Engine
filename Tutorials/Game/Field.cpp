@@ -222,38 +222,146 @@ namespace Tutorial
                 pen.Text(target.X + side * 1.0f, target.Y + 0.7f + 0.2f * Swing(1.1f), std::max(TextHeight(pen), pen.Unit.y * 0.5f), ManifoldTheme::Text, ICON_FA_WRENCH);
         }
 
-        // Fat, with a crown. The signs around the shield change when the number in memory does, but do not tell it.
+        // ∑ Only 16 bits of the mixed number go on: the signs are new when the number is, but nobody can read it back from them.
+        unsigned Scrambled(unsigned number, unsigned index)
+        {
+            unsigned mixed = (((number * 0x9E3779B1u) >> 16) + index * 0x6C078965u) * 0x85EBCA6Bu;
+            mixed = (mixed ^ mixed >> 13) * 0xC2B2AE35u;
+            return mixed ^ mixed >> 16;
+        }
+
+        // A sign of the king's own script. Its head points to where `upright` does.
+        void CipherSign(const Pen& pen, float x, float y, float size, float upright, unsigned which, const ImVec4& color)
+        {
+            const float up = size * std::cos(upright);
+            const float over = size * std::sin(upright);
+            const auto line = [&](float out1, float along1, float out2, float along2) {
+                pen.Line(x + out1 * up - along1 * over, y + out1 * over + along1 * up, x + out2 * up - along2 * over, y + out2 * over + along2 * up, 0.2f * size, color);
+            };
+            const float way = which == 2 ? 1.0f : -1.0f;
+            switch (which)
+            {
+            case 0: pen.Disc(x, y, 0.4f * size, color); break;
+            case 1: pen.Ring(x, y, 0.36f * size, 0.18f * size, color); break;
+            case 2:
+            case 3:
+                pen.Tip(x + 0.5f * way * up, y + 0.5f * way * over, x - 0.4f * way * up - 0.48f * over, y - 0.4f * way * over + 0.48f * up, x - 0.4f * way * up + 0.48f * over, y - 0.4f * way * over - 0.48f * up, color);
+                break;
+            case 4: pen.Star(x, y, 0.62f * size, color); break;
+            case 5:
+                line(-0.45f, 0.0f, 0.45f, 0.0f);
+                line(0.0f, -0.45f, 0.0f, 0.45f);
+                break;
+            case 6:
+                line(0.25f, -0.42f, 0.25f, 0.42f);
+                line(-0.25f, -0.42f, -0.25f, 0.42f);
+                break;
+            default:
+                pen.Disc(x + 0.3f * up, y + 0.3f * over, 0.2f * size, color);
+                pen.Disc(x - 0.3f * up, y - 0.3f * over, 0.2f * size, color);
+                break;
+            }
+        }
+
+        // Two rings of signs around the shield turn against each other like the discs of a cipher, a good piece at once for a new key.
+        void Cipher(const Pen& pen, float x, float y, unsigned number, float turn, const ImVec4& color)
+        {
+            constexpr int kCounts[] = { 20, 24 };
+            constexpr int kTurns = 3;
+            for (int ring = 0; ring < 2; ++ring)
+            {
+                const float radius = ring == 0 ? 2.25f : 2.64f;
+                pen.List->PathArcTo(pen.At(x, y), (radius + 0.195f) * pen.Unit.x, -1.05f * kPi, 0.05f * kPi);
+                pen.List->PathStroke(ImGui::GetColorU32(WithAlpha(color, 0.2f)), std::max(0.03f * pen.Unit.x, 1.0f));
+                for (int i = 0; i < kCounts[ring]; ++i)
+                {
+                    const float way = Phase(0.006f) + (static_cast<float>(i) + kTurns * turn) / static_cast<float>(kCounts[ring]);
+                    const float angle = (ring == 0 ? 2.0f : -2.0f) * kPi * way;
+                    // They come up at one side and go down at the other.
+                    const float seen = std::clamp(0.6f + 3.0f * std::sin(angle), 0.0f, 1.0f);
+                    if (seen > 0.0f)
+                        CipherSign(pen, x + radius * std::cos(angle), y + radius * std::sin(angle), 0.26f, angle, Scrambled(number, static_cast<unsigned>(i + ring * 32)) % 8, WithAlpha(color, (ring == 0 ? 0.9f : 0.5f) * seen));
+                }
+            }
+        }
+
+        // Fat, with a crown, and wound up with a key. The signs around the shield change when the number in memory does, but do not tell it.
         void King(const Pen& pen, const Fighter& boss, bool mends)
         {
             if (!Visible(boss.X, boss.Y))
                 return;
             const unsigned shield = ShieldOf(boss);
             const float share = Share(static_cast<int>(std::min(shield, static_cast<unsigned>(kFull))));
-            const float age = mends ? std::clamp(1.0f - boss.Wait / 0.3f, 0.0f, 1.0f) : 1.0f;
+            const float age = mends && boss.Wait > 0.0f ? 1.0f - std::min(boss.Wait / 0.3f, 1.0f) : 1.0f;
+            const float turn = age * age * (3.0f - 2.0f * age);
+            const bool hit = mends && age < 0.4f;
             const float middle = boss.Y + 1.55f;
+            const float side = boss.Facing < 0.0f ? -1.0f : 1.0f;
             pen.Disc(boss.X, boss.Y, 1.5f, WithAlpha(kInk, 0.35f), 0.12f);
-            const Pen body = pen.From(boss.X, boss.Y, boss.Facing < 0.0f ? -1.75f : 1.75f, mends ? 1.6f + 0.15f * age : 1.75f);
-            Bug(body, mends ? Face::Hurt : Face::Happy, 0.0f, mends && age < 0.5f);
-            // The crown sits a little askew.
+            const ImVec4 glass = hit ? ManifoldTheme::Text : ManifoldTheme::CodeLabel;
+            pen.Disc(boss.X, middle, 1.95f, WithAlpha(glass, 0.05f + 0.06f * share));
+
+            const Pen body = pen.From(boss.X, boss.Y, side * 1.75f, mends ? 1.6f + 0.15f * age : 1.75f);
+            // The key in his back.
+            const float wing = 0.05f + 0.2f * std::fabs(std::cos(2.0f * kPi * (Phase(0.05f) + turn)));
+            body.Box(-1.0f, 0.77f, -0.8f, 0.85f, Mix(kLight, kInk, 0.4f));
+            for (const float way : { -1.0f, 1.0f })
+                body.Disc(-0.99f, 0.81f + way * wing * 0.8f, 0.07f, Mix(kLight, kInk, 0.25f), wing);
+            Bug(body, hit ? Face::Hurt : Face::Calm, 0.0f, hit);
+            // The crown jumps when he is hit.
+            const Pen crown = body.From(0.0f, mends ? 0.3f * std::sin(kPi * std::min(age * 1.4f, 1.0f)) : 0.0f);
             for (int i = 0; i < 3; ++i)
             {
-                const float x = 0.2f + 0.17f * static_cast<float>(i);
-                body.Tip(x - 0.1f, 1.08f, x, 1.42f - 0.03f * static_cast<float>(i), x + 0.1f, 1.08f, kLight);
-                body.Disc(x, 1.42f - 0.03f * static_cast<float>(i), 0.045f, ManifoldTheme::Error);
+                const float x = 0.18f + 0.2f * static_cast<float>(i);
+                const float y = 1.5f - 0.04f * static_cast<float>(i);
+                crown.Tip(x - 0.13f, 1.1f, x, y, x + 0.13f, 1.1f, kLight);
+                crown.Disc(x, y, 0.055f, ManifoldTheme::Error);
             }
-            body.Box(0.1f, 1.02f, 0.64f, 1.14f, kLight, 0.03f);
-            const ImVec4 glass = mends ? Mix(ManifoldTheme::Text, ManifoldTheme::CodeLabel, age) : ManifoldTheme::CodeLabel;
-            pen.Disc(boss.X, middle, 1.95f, WithAlpha(glass, 0.05f + 0.06f * share));
-            pen.Ring(boss.X, middle, 1.95f, 0.05f + 0.08f * share, WithAlpha(glass, 0.9f));
-            constexpr char kSigns[] = "#%&@$?!*+=~<>/^:";
-            for (int i = 0; i < 8; ++i)
+            crown.Box(0.05f, 1.02f, 0.71f, 1.16f, kLight, 0.03f);
+            crown.Box(0.05f, 1.02f, 0.71f, 1.06f, Mix(kLight, kInk, 0.3f), 0.03f);
+            const float mumbles = Swing(1.7f) * Swing(0.13f);
+            // He looks from one side to the other under heavy lids. While he mends he shuts his eyes and counts.
+            const float look = std::clamp(3.0f * (Swing(0.09f) - 0.5f), -1.0f, 1.0f);
+            const ImVec4 skin = Mix(hit ? Mix(ManifoldTheme::Warning, ManifoldTheme::Text, 0.7f) : ManifoldTheme::Warning, kInk, 0.55f);
+            for (const float x : { 0.42f, 0.7f })
             {
-                const char sign[] = { kSigns[static_cast<unsigned>(boss.Health) >> (28 - 4 * i) & 0xF], '\0' };
-                const float angle = kPi * (1.06f - 1.12f * static_cast<float>(i) / 7.0f);
-                pen.Text(boss.X + 2.35f * std::cos(angle), middle + 2.35f * std::sin(angle) - 0.3f, TextHeight(pen), WithAlpha(glass, 0.85f), sign);
+                if (!hit)
+                    body.Disc(x, 0.76f, 0.15f, mends ? skin : ManifoldTheme::Text, 0.16f);
+                if (mends && !hit)
+                    body.Bow(x - 0.11f, 0.78f, x, 0.66f, x + 0.11f, 0.78f, 0.05f, ManifoldTheme::Text);
+                if (mends)
+                    continue;
+                body.Disc(x + 0.06f * look, 0.73f, 0.07f, kInk);
+                body.Box(x - 0.15f, 0.8f, x + 0.15f, 0.93f, skin);
+                body.Line(x - 0.14f, 0.8f, x + 0.14f, 0.8f, 0.035f, Mix(skin, kInk, 0.6f));
             }
+            // A moustache, and under it the mouth that mumbles.
+            body.Disc(0.59f, 0.5f, 0.15f, skin, 0.07f);
+            body.Disc(0.58f, 0.41f, 0.06f, kInk, 0.02f + 0.04f * mumbles);
+            for (const float way : { -1.0f, 1.0f })
+                body.Bow(0.58f, 0.56f - 0.04f * mumbles, 0.58f + way * 0.16f, 0.4f - 0.05f * mumbles, 0.58f + way * 0.3f, 0.6f, 0.1f, kLight);
+
+            // Whole it is a ring. A hit breaks it into pieces, and they turn until they are one again.
+            if (!mends)
+                pen.Ring(boss.X, middle, 1.95f, 0.05f + 0.08f * share, WithAlpha(glass, 0.9f));
+            constexpr int kPieces = 6;
+            const float away = 0.1f * (1.0f - age);
+            for (int i = 0; mends && i < kPieces; ++i)
+            {
+                const float start = 2.0f * kPi * (static_cast<float>(i) + 0.3f * (1.0f - age) + turn) / kPieces;
+                const float half = (0.2f + 0.3f * age) * 2.0f * kPi / kPieces;
+                pen.List->PathArcTo(pen.At(boss.X, middle), (1.95f + away) * pen.Unit.x, start - half, start + half);
+                pen.List->PathStroke(ImGui::GetColorU32(glass), 0.13f * pen.Unit.x);
+            }
+            for (int i = 0; i < 6; ++i)
+            {
+                const float up = 2.0f * Phase(0.1f, static_cast<float>(i) / 6.0f);
+                if (up < 1.0f)
+                    CipherSign(pen, boss.X + side * (2.05f + 1.3f * up), boss.Y + 0.95f + 0.75f * up * up + 0.1f * std::sin(up * 9.0f), 0.14f + 0.16f * up, kPi / 2.0f, static_cast<unsigned>(i * 3 + 2) % 8, WithAlpha(glass, 0.7f * std::sin(kPi * up)));
+            }
+            Cipher(pen, boss.X, middle, static_cast<unsigned>(boss.Health), turn, glass);
             if (mends)
-                Sparks(pen, boss.X - 1.7f, boss.Y + 1.0f, age, ManifoldTheme::CodeLabel);
+                Sparks(pen, boss.X + side * 1.7f, boss.Y + 1.0f, age, ManifoldTheme::CodeLabel);
             Bar(pen, boss.X, boss.Y + 4.5f, "Shield", static_cast<int>(std::min(shield, 999u)), ManifoldTheme::CodeLabel);
         }
 
