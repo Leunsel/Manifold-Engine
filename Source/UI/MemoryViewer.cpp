@@ -932,12 +932,10 @@ namespace Manifold::UI
             {
                 const std::uint64_t at = m_top + page;
                 const std::size_t chunk = std::min<std::size_t>(buffer.size() - page, 0x1000 - static_cast<std::size_t>(at & 0xFFF));
-                if (process.ReadExact(at, buffer.data() + page, chunk))
+                if (debugger.ReadAround(process, at, buffer.data() + page, chunk))
                     std::fill(readable.begin() + static_cast<std::ptrdiff_t>(page), readable.begin() + static_cast<std::ptrdiff_t>(page + chunk), true);
                 page += chunk;
             }
-            if (debugger.Attached())
-                debugger.Unpatch(m_top, buffer.data(), buffer.size());
             if (m_selected > m_top && m_selected - m_top < buffer.size())
             {
                 const std::size_t sel = static_cast<std::size_t>(m_selected - m_top);
@@ -2135,7 +2133,7 @@ namespace Manifold::UI
         {
             const std::uint64_t at = m_hexTop + page;
             const std::size_t chunk = std::min<std::size_t>(bytesShown - page, 0x1000 - static_cast<std::size_t>(at & 0xFFF));
-            if (process.ReadExact(at, data.data() + page, chunk))
+            if (m_engine.Debugger().ReadAround(process, at, data.data() + page, chunk))
                 std::fill(readable.begin() + static_cast<std::ptrdiff_t>(page), readable.begin() + static_cast<std::ptrdiff_t>(page + chunk), true);
             page += chunk;
         }

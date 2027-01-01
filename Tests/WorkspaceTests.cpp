@@ -3735,6 +3735,39 @@ namespace Manifold::Tests
             CHECK_MSG(box == wanted, "the Assemble box starts with \"" + box + "\" for " + wanted);
         }
 
+        // While a thread runs into a watched instruction again and again, its int3 comes and goes. The viewer shows the code, so no frame differs.
+        void ViewerIsSteadyOnWatchedCode(Engine& engine, UiFrames& frames, Workspace& workspace, HANDLE target, std::uint64_t place)
+        {
+            const std::uint8_t loop[] = { 0x8B, 0x05, 0xFA, 0x00, 0x00, 0x00, 0xEB, 0xF8 };   // mov eax,[place+100]; jmp place
+            int watch = 0;
+            CHECK(::WriteProcessMemory(target, reinterpret_cast<void*>(place), loop, sizeof(loop), nullptr));
+            CHECK(engine.Debugger().StartWatch(Debug::WatchKind::InstructionAccesses, place, 1, watch).Ok());
+            const HANDLE thread = ::CreateRemoteThread(target, nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(place), nullptr, 0, nullptr);
+            CHECK(thread != nullptr);
+            for (const bool hex : { false, true })
+            {
+                workspace.OpenMemoryViewer(place, hex);
+                frames.Frames(workspace, 20);
+                const ImGuiWindow* area = ImGui::FindWindowByName(InnerWindow(hex ? "##hexarea" : "##codearea").c_str());
+                CHECK(area != nullptr);
+                if (!area)
+                    continue;
+                const auto picture = [&] { return std::string(reinterpret_cast<const char*>(area->DrawList->VtxBuffer.Data), static_cast<std::size_t>(area->DrawList->VtxBuffer.size_in_bytes())); };
+                const std::string first = picture();
+                int different = 0;
+                for (int i = 0; i < 1000; ++i)
+                {
+                    frames.Frames(workspace, 1);
+                    different += picture() != first;
+                }
+                CHECK_MSG(different == 0, std::to_string(different) + " of 1000 frames of the " + (hex ? "hex view" : "listing") + " differ while the code is watched");
+            }
+            Debug::Watch copy;
+            CHECK_MSG(engine.Debugger().CopyWatch(watch, copy) && copy.Hits > 100, "the watched instruction ran " + std::to_string(copy.Hits) + " times");
+            if (thread)
+                ::CloseHandle(thread);
+        }
+
         // It starts with the instruction of the listing also where a breakpoint has put its int3.
         void AssembleBoxOnABreakpoint(const std::filesystem::path& targetPath)
         {
@@ -3773,6 +3806,7 @@ namespace Manifold::Tests
                         CHECK(engine.Debugger().SetBreakpoint(reinterpret_cast<std::uint64_t>(at) + i * 5, Debug::BreakpointType::Execute, 1, false).Ok());
                     const std::string box = DoubleClickedLine(frames, workspace, *area);
                     CHECK_MSG(box == "mov eax,12345678", "the Assemble box starts with \"" + box + "\" on a line with a breakpoint");
+                    ViewerIsSteadyOnWatchedCode(engine, frames, workspace, target.hProcess, reinterpret_cast<std::uint64_t>(at) + 0x800);
                 }
                 engine.Debugger().Detach();
             }
