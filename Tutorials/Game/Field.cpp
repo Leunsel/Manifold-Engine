@@ -463,25 +463,6 @@ namespace Tutorial
             }
         }
 
-        // A warm light without an edge.
-        void Lamplight(const Pen& pen, float x, float y, float wide, float tall, const ImVec4& color)
-        {
-            constexpr int kRim = 28;
-            ImDrawList& list = *pen.List;
-            const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
-            list.PrimReserve(kRim * 3, kRim + 1);
-            const ImU32 none = ImGui::GetColorU32(WithAlpha(color, 0.0f));
-            const unsigned first = list._VtxCurrentIdx;
-            list.PrimWriteVtx(pen.At(x, y), white, ImGui::GetColorU32(color));
-            for (int i = 0; i < kRim; ++i)
-            {
-                const float angle = 2.0f * kPi * static_cast<float>(i) / kRim;
-                list.PrimWriteVtx(pen.At(x + wide * std::cos(angle), y + tall * std::sin(angle)), white, none);
-                for (const int corner : { 0, 1 + i, 1 + (i + 1) % kRim })
-                    list.PrimWriteIdx(static_cast<ImDrawIdx>(first + static_cast<unsigned>(corner)));
-            }
-        }
-
         // In her tree, with the code on an endless scroll in front of her. She sleeps when she does not get on with it.
         void Reading(const Pen& pen, const Reader& owl, int size)
         {
@@ -513,9 +494,9 @@ namespace Tutorial
             const float look = at < kTurn ? over * 2.0f - 1.0f : 1.0f - 2.0f * back;
 
             constexpr ImVec4 kGlow(1.0f, 0.66f, 0.30f, 1.0f);
-            Lamplight(pen, kX - 1.4f, 8.2f, 10.0f, 8.4f, WithAlpha(kGlow, 0.34f * lamp));
-            Lamplight(pen, kX, 8.2f, 6.0f, 5.0f, WithAlpha(ImVec4(0.50f, 0.68f, 0.74f, 1.0f), 0.24f * fallen));
-            Lamplight(pen, kX, 0.1f, 7.0f, 0.9f, WithAlpha(kGlow, 0.12f * lamp));
+            Glow(pen, kX - 1.4f, 8.2f, 10.0f, 8.4f, WithAlpha(kGlow, 0.34f * lamp));
+            Glow(pen, kX, 8.2f, 6.0f, 5.0f, WithAlpha(ImVec4(0.50f, 0.68f, 0.74f, 1.0f), 0.24f * fallen));
+            Glow(pen, kX, 0.1f, 7.0f, 0.9f, WithAlpha(kGlow, 0.12f * lamp));
 
             // The scroll hangs down from one end when it has slipped.
             const float angle = kPi * 0.5f * fallen;
@@ -570,7 +551,7 @@ namespace Tutorial
             {
                 const float x = kX + kHalf * look;
                 const float y = kLow - 2.0f * (1.0f - back) * back * (kLow - kDeep);
-                Lamplight(pen, x, y, 1.2f, 0.9f, WithAlpha(kLight, 0.9f));
+                Glow(pen, x, y, 1.2f, 0.9f, WithAlpha(kLight, 0.9f));
                 pen.Disc(x, y, 0.17f, ManifoldTheme::Text);
             }
 
@@ -582,7 +563,7 @@ namespace Tutorial
             const Pen hung = pen.From(kLampX + sway, 10.3f);
             const ImVec4 iron = Mix(ManifoldTheme::Muted, kInk, 0.5f);
             pen.Line(kLampX, 12.55f, kLampX + sway, 11.2f, 0.06f, iron);
-            Lamplight(hung, 0.0f, 0.0f, 2.8f, 2.8f, WithAlpha(kGlow, 0.75f * lamp));
+            Glow(hung, 0.0f, 0.0f, 2.8f, 2.8f, WithAlpha(kGlow, 0.75f * lamp));
             hung.Box(-0.42f, -0.5f, 0.42f, 0.5f, Mix(ImVec4(0.30f, 0.17f, 0.10f, 1.0f), kLight, lamp), 0.25f);
             hung.Disc(0.0f, -0.05f, 0.17f, Mix(ImVec4(0.85f, 0.40f, 0.18f, 1.0f), ManifoldTheme::Text, lamp), 0.1f + 0.2f * lamp);
             hung.Box(-0.5f, 0.42f, 0.5f, 0.62f, iron, 0.08f);

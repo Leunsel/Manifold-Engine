@@ -176,10 +176,6 @@ namespace Tutorial
             }
         }
 
-        void RangeFront(const Pen&, const View&)
-        {
-        }
-
         // A tower that broke off at the top. It has no light edge anywhere: only what you can stand on has one.
         void RuinWall(const Pen& pen, float left, float right, float top, const ImVec4& stone, int seed)
         {
@@ -288,10 +284,6 @@ namespace Tutorial
                 RuinIvy(pen, at.x, at.y, 1.6f + 1.8f * Scatter(static_cast<int>(at.x)), leaf);
             Ground(pen, view.Width, view.Depth);
             Fireflies(pen, view.Width, view.Top);
-        }
-
-        void RuinsFront(const Pen&, const View&)
-        {
         }
 
         // How one of the two camps of level 3 feels. Everything that belongs to it shows that.
@@ -487,10 +479,6 @@ namespace Tutorial
             }
         }
 
-        void ClearingFront(const Pen&, const View&)
-        {
-        }
-
         // Level 4, the court of King Mumble. He trusts nobody: every door is shut and watched, the moon may only look in through a
         // keyhole, and his throne is a padlock.
         constexpr float kThrone = 19.5f;
@@ -667,10 +655,6 @@ namespace Tutorial
             CourtBanner(pen, kThrone + 3.4f, view.Top - 1.4f);
             CourtThrone(pen, hit);
             CourtFloor(pen, view.Width, view.Depth);
-        }
-
-        void CourtFront(const Pen&, const View&)
-        {
         }
 
         // Level 5, the meadow of the hive. Everybody is small here: the flowers are the trees and the hive is the castle.
@@ -861,31 +845,12 @@ namespace Tutorial
             }
         }
 
-        // Light or mist without an edge.
-        void Haze(const Pen& pen, float x, float y, float wide, float tall, const ImVec4& color)
-        {
-            constexpr int kRim = 20;
-            ImDrawList& list = *pen.List;
-            const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
-            const ImU32 none = ImGui::GetColorU32(WithAlpha(color, 0.0f));
-            list.PrimReserve(kRim * 3, kRim + 1);
-            const unsigned first = list._VtxCurrentIdx;
-            list.PrimWriteVtx(pen.At(x, y), white, ImGui::GetColorU32(color));
-            for (int i = 0; i < kRim; ++i)
-            {
-                const float angle = 2.0f * 3.14159265f * static_cast<float>(i) / kRim;
-                list.PrimWriteVtx(pen.At(x + wide * std::cos(angle), y + tall * std::sin(angle)), white, none);
-                for (const int corner : { 0, 1 + i, 1 + (i + 1) % kRim })
-                    list.PrimWriteIdx(static_cast<ImDrawIdx>(first + static_cast<unsigned>(corner)));
-            }
-        }
-
         // Somebody lives in there. They watch from the dark and put a light on when it gets safer.
         void Hollow(const Pen& pen, float x, float y, int index, bool lit, const ImVec4& bark)
         {
             constexpr ImVec4 kLamp(1.0f, 0.80f, 0.42f, 1.0f);
             if (lit)
-                Haze(pen, x, y, 2.2f, 2.4f, WithAlpha(kLamp, 0.45f));
+                Glow(pen, x, y, 2.2f, 2.4f, WithAlpha(kLamp, 0.45f));
             pen.Disc(x, y, 0.50f, Mix(bark, ManifoldTheme::Text, 0.10f), 0.64f);
             pen.Disc(x, y - 0.02f, 0.38f, lit ? kLamp : ImVec4(0.012f, 0.020f, 0.028f, 1.0f), 0.52f);
             const float offset = Scatter(index + 900);
@@ -917,7 +882,7 @@ namespace Tutorial
                 pen.Box(x - size, y - size, x + size, y + size, WithAlpha(ManifoldTheme::Text, 0.1f + 0.5f * Scatter(i + 300) * Swing(0.13f + 0.1f * Scatter(i), Scatter(i + 400))));
             }
             const float moon = kMoon.x + 0.1f * view.Shift;
-            Haze(pen, moon, kMoon.y, 9.0f, 9.0f, WithAlpha(Mix(kPale, kAir.Low, 0.4f), 0.45f));
+            Glow(pen, moon, kMoon.y, 9.0f, 9.0f, WithAlpha(Mix(kPale, kAir.Low, 0.4f), 0.45f));
             pen.Disc(moon, kMoon.y, kMoonSize, kPale);
             for (const ImVec2& spot : { ImVec2(-1.1f, 0.9f), ImVec2(1.0f, 1.3f), ImVec2(0.5f, -1.2f), ImVec2(-1.5f, -0.8f) })
                 pen.Disc(moon + spot.x, kMoon.y + spot.y, 0.35f + 0.12f * std::fabs(spot.x + spot.y), Mix(kPale, kAir.Low, 0.16f));
@@ -980,7 +945,7 @@ namespace Tutorial
                     const float x = u * u * from.x + 2.0f * u * t * deep.x + t * t * to.x;
                     const float y = u * u * from.y + 2.0f * u * t * deep.y + t * t * to.y - 0.34f;
                     const ImVec4& color = glass[(i + k) % 4];
-                    Haze(pen, x, y, 1.5f, 1.5f, WithAlpha(color, 0.30f + 0.12f * Swing(0.2f, x * 0.1f)));
+                    Glow(pen, x, y, 1.5f, 1.5f, WithAlpha(color, 0.30f + 0.12f * Swing(0.2f, x * 0.1f)));
                     pen.Disc(x, y, 0.25f, color, 0.3f);
                     pen.Box(x - 0.07f, y - 0.14f, x + 0.07f, y + 0.1f, Mix(color, ManifoldTheme::Text, 0.7f));
                 }
@@ -999,7 +964,7 @@ namespace Tutorial
             {
                 const float half = 4.5f + 3.0f * Scatter(i + 960);
                 const float x = (view.Width + 2.0f * half) * Phase(0.005f + 0.003f * Scatter(i + 970), Scatter(i + 980)) - half;
-                Haze(pen, x, 1.0f + 3.4f * Scatter(i + 990), half * 1.4f, 0.9f + 0.6f * Scatter(i + 995), mist);
+                Glow(pen, x, 1.0f + 3.4f * Scatter(i + 990), half * 1.4f, 0.9f + 0.6f * Scatter(i + 995), mist);
             }
             Ground(pen, view.Width, view.Depth, ImVec4(0.16f, 0.62f, 0.52f, 1.0f));
             Fireflies(pen, view.Width, top);
@@ -1024,10 +989,10 @@ namespace Tutorial
         struct Place
         {
             void (*Behind)(const Pen& pen, const View& view);
-            void (*Front)(const Pen& pen, const View& view);
+            void (*Front)(const Pen& pen, const View& view);  // or nothing
         };
 
-        constexpr Place kPlaces[kLevels] = { { Range, RangeFront }, { Ruins, RuinsFront }, { Clearing, ClearingFront }, { Court, CourtFront }, { Meadow, MeadowFront }, { Forest, ForestFront } };
+        constexpr Place kPlaces[kLevels] = { { Range, nullptr }, { Ruins, nullptr }, { Clearing, nullptr }, { Court, nullptr }, { Meadow, MeadowFront }, { Forest, ForestFront } };
     }
 
     void DrawBehind(const Pen& pen, const View& view)
@@ -1037,6 +1002,7 @@ namespace Tutorial
 
     void DrawFront(const Pen& pen, const View& view)
     {
-        kPlaces[view.Game.Level - 1].Front(pen, view);
+        if (const auto front = kPlaces[view.Game.Level - 1].Front)
+            front(pen, view);
     }
 }
