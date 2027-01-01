@@ -75,6 +75,7 @@ namespace Manifold::UI
         bool m_wholeFrame = false;
         bool m_onlyIssues = false;
         bool m_hideTiny = true;
+        float m_countersHeight = 0.0f;
         double m_sampledAt = -100.0;
         double m_threadsAt = -100.0;
         double m_checkedAt = -100.0;
