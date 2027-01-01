@@ -142,6 +142,7 @@ namespace Manifold::UI
         void PrepareNew(std::uint64_t address);
         std::string FieldText(const Table::StructField& field, std::span<const std::uint8_t> bytes, std::uint64_t address, int pointerSize);
         Status WriteBits(const Table::StructField& field, std::uint64_t address, const std::string& text);
+        void WritePointer(std::uint64_t address, const std::vector<std::uint8_t>& bytes);
         Table::StructDefinition* Current();
         int RowAt(std::uint64_t address, std::uint64_t* into = nullptr) const;
         std::string FieldPlace(int row, std::uint64_t address) const;
@@ -191,6 +192,7 @@ namespace Manifold::UI
         std::uint64_t m_renameTable = 0;
         std::string m_editPath;
         std::string m_editText;
+        std::string m_editBefore;  // the value the editor was opened with
         std::set<std::string> m_selected;
         std::string m_selectAnchor;
         std::string m_rangeAnchor;
