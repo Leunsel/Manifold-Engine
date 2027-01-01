@@ -118,6 +118,7 @@ namespace Manifold::UI
         Status WriteBytes(std::uint64_t address, std::span<const std::uint8_t> bytes, std::string source);
         std::size_t UndoableEdits() const;
         void UndoEdit();
+        Disasm::Instruction InstructionAt(std::uint64_t address, const Target::Symbols* symbols = nullptr) const;
         void Nop(const Disasm::Instruction& instruction);
         int HexValueSize() const;
         Scan::ValueType HexValueType() const;

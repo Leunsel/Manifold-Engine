@@ -216,6 +216,8 @@ namespace Manifold::Tests
                             io.AddKeyEvent(ImGuiMod_Ctrl, down);
                             io.AddKeyEvent(ImGuiKey_LeftCtrl, down);
                         }
+                        if (mods & ImGuiMod_Shift)
+                            io.AddKeyEvent(ImGuiMod_Shift, down);
                         io.AddKeyEvent(key, down);
                     };
                 Frame([&] {
@@ -3768,6 +3770,27 @@ namespace Manifold::Tests
                 ::CloseHandle(thread);
         }
 
+        // The commands for an instruction take its code where a breakpoint stands on it too, not the int3.
+        void CommandsOnABreakpoint(Engine& engine, UiFrames& frames, Workspace& workspace, std::uint64_t place)
+        {
+            const auto code = [&] {
+                std::uint8_t now[6]{};
+                CHECK(engine.Debugger().ReadAround(*engine.Process(), place, now, sizeof(now)));
+                return HexBytes(now);
+            };
+            const std::string before = code();
+            workspace.OpenMemoryViewer(place, false);
+            frames.Frames(workspace, 3);
+            frames.Press(workspace, InnerWindow("##codearea"), ImGuiKey_N, ImGuiMod_Ctrl | ImGuiMod_Shift);
+            CHECK_MSG(code() == "90 90 90 90 90 B8", "NOP at a breakpoint leaves " + code() + " of " + before);
+            frames.Press(workspace, InnerWindow("##codearea"), ImGuiKey_N, ImGuiMod_Ctrl | ImGuiMod_Shift);
+            CHECK_MSG(code() == before, "Restore at a breakpoint gives " + code() + " instead of " + before);
+            frames.Key(workspace, ImGuiKey_Enter, "##codearea");
+            frames.Frames(workspace, 2);
+            TypeOver(frames, workspace, "nop");
+            CHECK_MSG(code() == "90 90 90 90 90 B8", "nop assembled at a breakpoint leaves " + code() + " of " + before);
+        }
+
         // It starts with the instruction of the listing also where a breakpoint has put its int3.
         void AssembleBoxOnABreakpoint(const std::filesystem::path& targetPath)
         {
@@ -3806,6 +3829,7 @@ namespace Manifold::Tests
                         CHECK(engine.Debugger().SetBreakpoint(reinterpret_cast<std::uint64_t>(at) + i * 5, Debug::BreakpointType::Execute, 1, false).Ok());
                     const std::string box = DoubleClickedLine(frames, workspace, *area);
                     CHECK_MSG(box == "mov eax,12345678", "the Assemble box starts with \"" + box + "\" on a line with a breakpoint");
+                    CommandsOnABreakpoint(engine, frames, workspace, reinterpret_cast<std::uint64_t>(at) + 50);
                     ViewerIsSteadyOnWatchedCode(engine, frames, workspace, target.hProcess, reinterpret_cast<std::uint64_t>(at) + 0x800);
                 }
                 engine.Debugger().Detach();
