@@ -3805,6 +3805,55 @@ namespace Manifold::Tests
             CHECK_MSG(code() == "90 90 90 90 90 B8", "nop assembled at a breakpoint leaves " + code() + " of " + before);
         }
 
+        // The hex view copies and edits the byte it shows where a breakpoint stands, not the int3.
+        void HexViewOnABreakpoint(Engine& engine, UiFrames& frames, Workspace& workspace, std::uint64_t place)
+        {
+            static std::string copied;
+            ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) { copied = text; };
+            // What is left in the program once the breakpoint is gone; then it is put back.
+            const auto left = [&] {
+                std::uint8_t now[5]{};
+                CHECK(engine.Debugger().RemoveBreakpoint(place).Ok() && engine.Process()->ReadRaw(place, now, sizeof(now)));
+                const std::uint8_t code[] = { 0xB8, 0x78, 0x56, 0x34, 0x12 };
+                CHECK(engine.Process()->Write(place, code, sizeof(code)).Ok() && engine.Debugger().SetBreakpoint(place, Debug::BreakpointType::Execute, 1, false).Ok());
+                return HexBytes(now);
+            };
+            workspace.OpenMemoryViewer(place, true);
+            frames.Frames(workspace, 3);
+            const std::string hex = InnerWindow("##hexarea");
+            const ImGuiWindow* area = ImGui::FindWindowByName(hex.c_str());
+            CHECK(area != nullptr);
+            if (!area)
+                return;
+            ImGui::GetIO().AddMousePosEvent(area->Rect().Min.x + 20.0f, area->Rect().GetCenter().y);   // the addresses: a click there selects nothing
+            for (const bool down : { true, false })
+            {
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                frames.Frames(workspace, 2);
+            }
+            ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            frames.Press(workspace, hex, ImGuiKey_C, ImGuiMod_Ctrl);
+            CHECK_MSG(copied.starts_with("B8 78"), "the bytes copied at a breakpoint are " + copied);
+            for (const char* digit : { "9", "0" })
+            {
+                ImGui::GetIO().AddInputCharactersUTF8(digit);
+                frames.Frames(workspace, 2);
+            }
+            std::string now = left();
+            CHECK_MSG(now == "90 78 56 34 12", "90 typed over B8 at a breakpoint leaves " + now);
+            workspace.OpenMemoryViewer(place, true);
+            frames.Press(workspace, hex, ImGuiKey_5, ImGuiMod_Ctrl);
+            frames.Key(workspace, ImGuiKey_Enter, "##hexarea");
+            frames.Frames(workspace, 2);
+            CHECK_MSG(ImGui::GetIO().WantTextInput, "Enter did not open the value at a breakpoint");
+            frames.Key(workspace, ImGuiKey_Enter);
+            frames.Frames(workspace, 2);
+            now = left();
+            CHECK_MSG(now == "B8 78 56 34 12", "a value confirmed without a change at a breakpoint leaves " + now);
+            frames.Press(workspace, hex, ImGuiKey_1, ImGuiMod_Ctrl);
+            ImGui::GetPlatformIO().Platform_SetClipboardTextFn = nullptr;
+        }
+
         // It starts with the instruction of the listing also where a breakpoint has put its int3.
         void AssembleBoxOnABreakpoint(const std::filesystem::path& targetPath)
         {
@@ -3844,6 +3893,7 @@ namespace Manifold::Tests
                     const std::string box = DoubleClickedLine(frames, workspace, *area);
                     CHECK_MSG(box == "mov eax,12345678", "the Assemble box starts with \"" + box + "\" on a line with a breakpoint");
                     CommandsOnABreakpoint(engine, frames, workspace, reinterpret_cast<std::uint64_t>(at) + 50);
+                    HexViewOnABreakpoint(engine, frames, workspace, reinterpret_cast<std::uint64_t>(at) + 100);
                     ViewerIsSteadyOnWatchedCode(engine, frames, workspace, target.hProcess, reinterpret_cast<std::uint64_t>(at) + 0x800);
                 }
                 engine.Debugger().Detach();

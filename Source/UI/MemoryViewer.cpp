@@ -1751,9 +1751,9 @@ namespace Manifold::UI
             std::uint8_t bytes[16]{};
             std::size_t count = sizeof(bytes);
             // ∑ Shortly before unreadable memory, the bytes that are left of the page.
-            if (!process.ReadExact(hexAddress, bytes, count))
+            if (!m_engine.Debugger().ReadAround(process, hexAddress, bytes, count))
                 count = std::min<std::size_t>(count, 0x1000 - static_cast<std::size_t>(hexAddress & 0xFFF));
-            if (process.ReadExact(hexAddress, bytes, count))
+            if (m_engine.Debugger().ReadAround(process, hexAddress, bytes, count))
                 ImGui::SetClipboardText(HexBytes({ bytes, count }).c_str());
             break;
         }
@@ -2292,7 +2292,7 @@ namespace Manifold::UI
             m_hexEditing = false;
             m_valueBuffer.clear();
             std::vector<std::uint8_t> bytes(static_cast<std::size_t>(valueSize));
-            if (process.ReadExact(cell, bytes.data(), bytes.size()))
+            if (m_engine.Debugger().ReadAround(process, cell, bytes.data(), bytes.size()))
             {
                 const Scan::ValueType type = m_hexDisplay == 5 ? Scan::ValueType::Float : m_hexDisplay == 6 ? Scan::ValueType::Double :
                                              valueSize == 2 ? Scan::ValueType::TwoBytes : valueSize == 8 ? Scan::ValueType::EightBytes : Scan::ValueType::FourBytes;
@@ -2357,7 +2357,7 @@ namespace Manifold::UI
             if (digit < 0)
                 continue;
             std::uint8_t byte = 0;
-            if (!m_engine.Process()->ReadExact(m_hexSelected, &byte, 1))
+            if (!m_engine.Debugger().ReadAround(*m_engine.Process(), m_hexSelected, &byte, 1))
                 break;
             byte = m_hexNibble == 0 ? static_cast<std::uint8_t>((byte & 0x0F) | (digit << 4)) : static_cast<std::uint8_t>((byte & 0xF0) | digit);
             const std::span<const std::uint8_t> typed(&byte, 1);
@@ -2932,9 +2932,9 @@ namespace Manifold::UI
                 std::uint8_t bytes[16]{};
                 std::size_t count = sizeof(bytes);
                 // ∑ As HexCopy does: shortly before unreadable memory, the bytes that are left of the page.
-                if (!m_engine.Process()->ReadExact(address, bytes, count))
+                if (!m_engine.Debugger().ReadAround(*m_engine.Process(), address, bytes, count))
                     count = std::min<std::size_t>(count, 0x1000 - static_cast<std::size_t>(address & 0xFFF));
-                if (m_engine.Process()->ReadExact(address, bytes, count))
+                if (m_engine.Debugger().ReadAround(*m_engine.Process(), address, bytes, count))
                 {
                     std::string array = "{ ";
                     for (std::size_t i = 0; i < count; ++i)
