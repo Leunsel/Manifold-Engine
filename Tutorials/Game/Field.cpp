@@ -357,35 +357,112 @@ namespace Tutorial
             }
         }
 
+        // The bugs wear what their homes are made of: a toadstool or a leaf. The zero of the pen is under the middle of the hat.
+        void BugHat(const Pen& pen, bool leaf)
+        {
+            constexpr ImVec4 kPale(0.93f, 0.90f, 0.80f, 1.0f);
+            constexpr ImVec4 kCap(0.66f, 0.30f, 0.42f, 1.0f);
+            constexpr ImVec4 kLeaf(0.72f, 0.33f, 0.20f, 1.0f);
+            if (leaf)
+            {
+                const ImVec4 vein = Mix(kLeaf, kInk, 0.45f);
+                pen.Bow(-0.36f, 0.06f, -0.54f, 0.16f, -0.52f, 0.36f, 0.07f, vein);
+                pen.Box(-0.42f, -0.06f, 0.36f, 0.3f, kLeaf, 0.26f, ImDrawFlags_RoundCornersTop);
+                pen.Tip(0.12f, 0.29f, 0.66f, -0.1f, 0.12f, -0.06f, kLeaf);
+                for (const float x : { -0.28f, -0.04f, 0.2f })
+                    pen.Tip(x - 0.14f, -0.05f, x + 0.02f, -0.17f, x + 0.12f, -0.05f, kLeaf);
+                pen.Bow(-0.38f, 0.04f, 0.06f, 0.16f, 0.5f, -0.03f, 0.05f, vein);
+                pen.Line(-0.06f, 0.1f, 0.06f, 0.25f, 0.04f, vein);
+                pen.Line(0.14f, 0.09f, 0.26f, 0.18f, 0.04f, vein);
+                return;
+            }
+            pen.Box(-0.42f, -0.06f, 0.42f, 0.34f, kCap, 0.34f, ImDrawFlags_RoundCornersTop);
+            pen.Box(-0.42f, -0.08f, 0.42f, 0.0f, Mix(kPale, kInk, 0.2f), 0.04f);
+            pen.Disc(-0.2f, 0.12f, 0.08f, kPale, 0.06f);
+            pen.Disc(0.06f, 0.24f, 0.1f, kPale, 0.06f);
+            pen.Disc(0.26f, 0.1f, 0.06f, kPale, 0.06f);
+        }
+
+        // A word in a burst: its points say as much as the word does.
+        void Burst(const Pen& pen, float x, float y, const char* text)
+        {
+            constexpr int kPoints = 11;
+            const float height = TextHeight(pen) * 1.1f;
+            const ImVec2 size = ImGui::GetFont()->CalcTextSizeA(height, 1.0e6f, 0.0f, text);
+            const float wide = size.x / pen.Unit.x * 0.62f;
+            const float tall = size.y / pen.Unit.y * 0.62f;
+            const ImVec4 color = Mix(ManifoldTheme::Error, kInk, 0.55f);
+            pen.Disc(x, y + tall, wide, color, tall);
+            for (int i = 0; i < kPoints; ++i)
+            {
+                const float angle = 2.0f * kPi * static_cast<float>(i) / kPoints;
+                const float far = 1.42f + 0.12f * Swing(2.0f, static_cast<float>(i) * 0.37f);
+                pen.Tip(x + wide * std::cos(angle - 0.3f), y + tall + tall * std::sin(angle - 0.3f), x + wide * far * std::cos(angle), y + tall + tall * far * std::sin(angle), x + wide * std::cos(angle + 0.3f), y + tall + tall * std::sin(angle + 0.3f), color);
+            }
+            pen.Text(x, y + tall - size.y / pen.Unit.y / 2.0f, height, ManifoldTheme::Text, text);
+        }
+
         void Opponent(const Pen& pen, const Fighter& other, bool fell, bool angry)
         {
             if (!Visible(other.X, other.Y))
                 return;
             const bool hit = other.Flash > 0.0f;
+            const float age = HitAge(other);
+            const float side = other.Facing < 0.0f ? -1.0f : 1.0f;
+            // ∑ Nobody says here which of the two it is. This gives each level one of both, and the one far to the right in the last level is the one from the left.
+            const bool leaf = other.Facing < 0.0f && other.X < 26.5f;
+            // Between two shots it breathes in, and the shot pushes it back.
+            const float breath = !fell && other.Wait > 0.0f && other.Wait < 0.3f ? 1.0f - other.Wait / 0.3f : 0.0f;
+            const float kick = !fell && other.Wait > 0.85f && other.Wait < 1.0f ? (other.Wait - 0.85f) / 0.15f : 0.0f;
+            const float stamp = angry && !fell ? std::fabs(std::sin(Phase(1.1f, other.X * 0.1f) * 2.0f * kPi)) : 0.0f;
+            const float back = 0.14f * kick + (hit ? 0.2f * std::sin(age * kPi) : 0.0f);
             pen.Disc(other.X, other.Y, 0.8f, WithAlpha(kInk, 0.35f), 0.08f);
-            Pen body = Stretched(pen, other);
-            if (fell)
-                body = pen.From(other.X, other.Y + 1.25f + (hit ? 0.6f * std::sin(HitAge(other) * kPi) : 0.0f), other.Facing < 0.0f ? -1.0f : 1.0f, -1.0f);
-            Bug(body, fell ? Face::Down : angry ? Face::Angry : hit ? Face::Hurt : Face::Calm, Step(other), hit);
-            if (hit)
-                Sparks(pen, other.X, other.Y + 0.8f, HitAge(other), ManifoldTheme::Text);
+            Pen body = Stretched(pen, other).From(-back, 0.05f * stamp, 1.0f + 0.03f * breath, 1.0f + 0.07f * breath - 0.06f * kick);
             if (fell)
             {
-                Dizzy(pen, other.X, other.Y + 1.7f);
+                // Once over its own head, and it lies on its back.
+                const float over = 1.0f - 2.0f * age;
+                body = pen.From(other.X, other.Y + 0.63f - 0.62f * over + 0.7f * std::sin(age * kPi), side, over);
+            }
+            else if (angry)
+            {
+                // Its bristles stand up.
+                for (int i = 0; i < 6; ++i)
+                {
+                    const float angle = kPi * (0.5f + 0.1f * static_cast<float>(i));
+                    const float far = 1.36f + 0.1f * Swing(1.9f, static_cast<float>(i) * 0.3f);
+                    body.Tip(-0.12f + 0.7f * std::cos(angle - 0.14f), 0.78f + 0.5f * std::sin(angle - 0.14f), -0.12f + 0.74f * far * std::cos(angle), 0.78f + 0.56f * far * std::sin(angle), -0.12f + 0.7f * std::cos(angle + 0.14f), 0.78f + 0.5f * std::sin(angle + 0.14f), Mix(ManifoldTheme::Error, kInk, 0.45f));
+                }
+            }
+            Bug(body, fell ? Face::Down : angry ? Face::Angry : hit ? Face::Hurt : Face::Calm, Step(other), hit);
+            if (kick > 0.0f)
+                body.Disc(0.66f, 0.5f, 0.1f, kInk);
+            if (hit)
+            {
+                Sparks(pen, other.X, other.Y + 0.8f, age, ManifoldTheme::Text);
+                pen.Star(other.X + side * 0.95f, other.Y + 0.95f, 0.65f * (1.0f - age), ManifoldTheme::CodeLabel);
+            }
+            if (fell)
+            {
+                // The hat comes down on a foot.
+                BugHat(pen.From(other.X + side * (0.32f - 0.72f * age), other.Y + 1.32f + 0.05f * Swing(1.5f) + 0.25f * std::sin(age * kPi), side), leaf);
+                if (!hit)
+                    Dizzy(pen, other.X + side * 0.6f, other.Y + 1.3f);
                 pen.Text(other.X, other.Y + 2.0f, TextHeight(pen), ManifoldTheme::Label, "down");
                 return;
             }
-            Bar(pen, other.X, other.Y + 2.0f, "Health", other.Health, angry ? ManifoldTheme::Error : ManifoldTheme::Warning);
-            if (!angry)
-                return;
-            // It steams.
-            for (int i = 0; i < 4; ++i)
+            // It steams, and the hat dances on it like a lid.
+            const float lid = angry ? 0.14f + 0.16f * std::fabs(std::sin(Phase(1.7f, other.X * 0.1f) * 2.0f * kPi)) : 0.0f;
+            for (int i = 0; i < 5 && angry; ++i)
             {
-                const float age = Phase(0.9f, static_cast<float>(i) / 4.0f);
-                const float side = i % 2 == 0 ? -1.0f : 1.0f;
-                pen.Disc(other.X + side * (0.65f + 0.45f * age), other.Y + 1.2f + 0.75f * age, 0.1f + 0.12f * age, WithAlpha(ManifoldTheme::Text, 0.5f * (1.0f - age)));
+                const float rise = Phase(0.9f, static_cast<float>(i) / 5.0f);
+                const float away = i % 2 == 0 ? -1.0f : 1.0f;
+                body.Disc(0.34f + away * (0.3f + 0.5f * rise), 1.12f + 0.5f * rise, 0.09f + 0.1f * rise, WithAlpha(ManifoldTheme::Text, 0.55f * (1.0f - rise)));
             }
-            pen.Text(other.X, other.Y + 3.1f + 0.1f * Swing(1.5f), TextHeight(pen) * 1.1f, ManifoldTheme::Error, "angry!");
+            BugHat(body.From(0.32f, 1.1f + lid + (hit ? 0.45f * std::sin(age * kPi) : 0.0f)), leaf);
+            Bar(pen, other.X, other.Y + 2.0f, "Health", other.Health, angry ? ManifoldTheme::Error : ManifoldTheme::Warning);
+            if (angry)
+                Burst(pen, other.X, other.Y + 2.42f + 1.25f * TextHeight(pen) / pen.Unit.y, "angry!");
         }
 
         void Shots(const Pen& pen, const World& world, const Fighter& you, const Fighter& pip, bool angry)

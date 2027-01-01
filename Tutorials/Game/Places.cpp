@@ -315,14 +315,205 @@ namespace Tutorial
         {
         }
 
-        // Level 3, where two wait for you.
+        // How one of the two camps of level 3 feels. Everything that belongs to it shows that.
+        enum class CampMood
+        {
+            Calm,
+            Awake,
+            Angry,
+            Asleep
+        };
+
+        constexpr float kCampPi = 3.14159265f;
+        constexpr ImVec4 kCampDark(0.040f, 0.043f, 0.085f, 1.0f);
+        constexpr ImVec4 kCampLight(1.0f, 0.82f, 0.48f, 1.0f);
+        constexpr ImVec4 kCampCap(0.245f, 0.130f, 0.200f, 1.0f);
+        constexpr ImVec4 kCampLeaf(0.265f, 0.150f, 0.115f, 1.0f);
+
+        // Light that is strongest in its middle and gone at the rim.
+        void CampShine(const Pen& pen, const ImVec2& middle, const ImVec2* rim, int count, const ImVec4& color)
+        {
+            const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+            pen.List->PrimReserve((count - 1) * 3, count + 1);
+            const unsigned first = pen.List->_VtxCurrentIdx;
+            for (int i = 1; i < count; ++i)
+            {
+                for (const unsigned index : { first, first + i, first + i + 1 })
+                    pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(index));
+            }
+            pen.List->PrimWriteVtx(pen.At(middle.x, middle.y), white, ImGui::GetColorU32(color));
+            for (int i = 0; i < count; ++i)
+                pen.List->PrimWriteVtx(pen.At(rim[i].x, rim[i].y), white, ImGui::GetColorU32(WithAlpha(color, 0.0f)));
+        }
+
+        void CampGlow(const Pen& pen, float x, float y, float wide, float tall, const ImVec4& color)
+        {
+            ImVec2 rim[33];
+            for (int i = 0; i < 33; ++i)
+                rim[i] = ImVec2(x + wide * std::cos(static_cast<float>(i) * kCampPi / 16.0f), y + tall * std::sin(static_cast<float>(i) * kCampPi / 16.0f));
+            CampShine(pen, ImVec2(x, y), rim, 33, color);
+        }
+
+        // Grass as high as trees on both sides, bent towards the middle.
+        void CampGrass(const Pen& pen, const View& view, int count, float low, float high, const ImVec4& color, int seed, float move)
+        {
+            const float middle = view.Width / 2.0f;
+            const float wind = view.Game.Angry ? 0.9f : 0.3f;
+            const ImU32 fill = ImGui::GetColorU32(color);
+            for (int i = 0; i < count; ++i)
+            {
+                const float x = view.Width * (static_cast<float>(i) + Scatter(seed + i)) / static_cast<float>(count) + move;
+                const float away = (x - middle) / middle;
+                const float height = (low + high * away * away) * (0.7f + 0.5f * Scatter(seed + i + 40));
+                if (height < 1.0f)
+                    continue;
+                const float half = 0.2f + 0.04f * height;
+                const float lean = (wind * (Swing(view.Game.Angry ? 0.6f : 0.14f, x * 0.06f) - 0.5f) - 0.5f * away) * height * 0.45f;
+                pen.List->PathLineTo(pen.At(x - half, 0.0f));
+                pen.List->PathBezierQuadraticCurveTo(pen.At(x - half * 1.2f, height * 0.6f), pen.At(x + lean, height), 6);
+                pen.List->PathBezierQuadraticCurveTo(pen.At(x + half * 1.2f, height * 0.6f), pen.At(x + half, 0.0f), 6);
+                pen.List->PathFillConcave(fill);
+            }
+        }
+
+        // Two windows of a house, and they look like the one who lives in it.
+        void CampWindows(const Pen& pen, float x, float y, CampMood mood, const ImVec4& wall)
+        {
+            constexpr float kRadius = 0.34f;
+            for (const float side : { -1.0f, 1.0f })
+            {
+                const float at = x + side * 0.6f;
+                if (mood == CampMood::Asleep)
+                {
+                    pen.Bow(at - 0.32f, y, at, y - 0.3f, at + 0.32f, y, 0.1f, kCampDark);
+                    continue;
+                }
+                pen.Disc(at, y, kRadius * 1.25f, kCampDark);
+                pen.Disc(at, y, kRadius, Mix(wall, kCampLight, mood == CampMood::Calm ? 0.55f : 0.8f));
+                if (mood == CampMood::Angry)
+                {
+                    // The shutters hang like brows.
+                    pen.Tip(at + side * 0.5f, y + 0.46f, at - side * 0.47f, y + 0.46f, at - side * 0.47f, y - 0.02f, wall);
+                    pen.Line(at + side * 0.5f, y + 0.42f, at - side * 0.44f, y - 0.02f, 0.15f, kCampDark);
+                }
+                else
+                {
+                    pen.Line(at - kRadius, y, at + kRadius, y, 0.07f, kCampDark);
+                    pen.Line(at, y - kRadius, at, y + kRadius, 0.07f, kCampDark);
+                }
+                CampGlow(pen, at, y, 1.1f, 1.1f, WithAlpha(kCampLight, mood == CampMood::Calm ? 0.12f : 0.2f));
+            }
+        }
+
+        void CampToadstool(const Pen& pen, float x, CampMood mood)
+        {
+            constexpr ImVec4 kStem(0.115f, 0.113f, 0.185f, 1.0f);
+            constexpr float kBrim = 4.35f;
+            constexpr float kHalf = 3.5f;
+            pen.Box(x - 1.3f, 0.0f, x + 1.3f, kBrim, kStem);
+            pen.Disc(x, 0.0f, 1.75f, kStem, 0.7f);
+            pen.Disc(x, kBrim, kHalf, Mix(kStem, kCampDark, 0.5f), 0.42f);
+            pen.List->PathEllipticalArcTo(pen.At(x, kBrim), ImVec2(kHalf * pen.Unit.x, 2.7f * pen.Unit.y), 0.0f, kCampPi, 2.0f * kCampPi);
+            pen.List->PathFillConvex(ImGui::GetColorU32(kCampCap));
+            const ImVec4 spot = Mix(kCampCap, ManifoldTheme::Text, 0.14f);
+            pen.Disc(x - 1.7f, kBrim + 0.9f, 0.4f, spot, 0.32f);
+            pen.Disc(x - 0.5f, kBrim + 2.1f, 0.55f, spot, 0.28f);
+            pen.Disc(x + 1.5f, kBrim + 1.75f, 0.3f, spot, 0.22f);
+            pen.Disc(x + 2.6f, kBrim + 0.5f, 0.34f, spot, 0.28f);
+            CampWindows(pen, x + 0.5f, kBrim + 0.95f, mood, kCampCap);
+        }
+
+        // A fallen leaf over a twig, with two holes that somebody bit into it.
+        void CampTent(const Pen& pen, float x, CampMood mood)
+        {
+            constexpr ImVec4 kTwig(0.150f, 0.115f, 0.135f, 1.0f);
+            constexpr float kPeak = 7.2f;
+            pen.Bow(x + 0.1f, kPeak - 0.4f, x - 1.3f, kPeak + 1.0f, x - 3.0f, kPeak - 1.9f, 0.15f, kTwig);
+            pen.Bow(x, kPeak - 0.3f, x + 0.1f, kPeak + 0.4f, x + 0.5f, kPeak + 0.6f, 0.13f, kCampLeaf);
+            for (const float side : { 1.0f, -1.0f })
+            {
+                const ImVec4 half = side < 0.0f ? kCampLeaf : Mix(kCampLeaf, kCampDark, 0.3f);
+                constexpr ImVec2 kEdge[] = { { 0.95f, 5.3f }, { 1.45f, 5.2f }, { 1.75f, 3.2f }, { 2.3f, 3.1f }, { 2.45f, 1.3f }, { 3.0f, 1.0f }, { 2.5f, 0.0f } };
+                constexpr ImVec2 kBulge[] = { { 0.75f, 6.5f }, { 1.3f, 5.1f }, { 2.0f, 4.2f }, { 2.1f, 3.0f }, { 2.75f, 2.1f }, { 2.8f, 1.0f }, { 2.9f, 0.3f } };
+                pen.List->PathLineTo(pen.At(x, kPeak));
+                for (int i = 0; i < 7; ++i)
+                    pen.List->PathBezierQuadraticCurveTo(pen.At(x + side * kBulge[i].x, kBulge[i].y), pen.At(x + side * kEdge[i].x, kEdge[i].y), 5);
+                pen.List->PathLineTo(pen.At(x, 0.0f));
+                pen.List->PathFillConcave(ImGui::GetColorU32(half));
+                for (const float y : { 3.5f, 1.7f })
+                    pen.Bow(x, y + 1.0f, x + side * 0.9f, y + 0.5f, x + side * (3.1f - y * 0.42f), y - 0.5f, 0.07f, Mix(half, kCampDark, 0.35f));
+            }
+            pen.Line(x, kPeak - 0.2f, x, 3.6f, 0.09f, Mix(kCampLeaf, kCampDark, 0.5f));
+            pen.Tip(x - 1.35f, 0.0f, x, 3.9f, x + 1.35f, 0.0f, kCampDark);
+            CampWindows(pen, x, kPeak - 2.4f, mood, kCampLeaf);
+        }
+
+        // A bell flower that shines on the grass below it, and at you when they know about you.
+        void CampLamp(const Pen& pen, float x, float y, const ImVec2& you, CampMood mood)
+        {
+            constexpr ImVec4 kBell(0.330f, 0.310f, 0.520f, 1.0f);
+            const bool looks = mood == CampMood::Awake || mood == CampMood::Angry;
+            ImVec2 way = looks ? ImVec2(you.x - x, you.y - y) : ImVec2(0.5f * (Swing(0.17f, x * 0.1f) - 0.5f), -y);
+            const float length = std::max(std::sqrt(way.x * way.x + way.y * way.y), 0.1f);
+            way = ImVec2(way.x / length, way.y / length);
+            // Along the flower and across it.
+            const auto part = [&](float along, float across) { return ImVec2(x + way.x * along - way.y * across, y + way.y * along + way.x * across); };
+            const auto tip = [&](const ImVec2& a, const ImVec2& b, const ImVec2& c) { pen.Tip(a.x, a.y, b.x, b.y, c.x, c.y, kBell); };
+            pen.Line(x, y + 0.9f, x, y, 0.07f, kCampDark);
+            pen.Disc(x, y, 0.24f, kBell);
+            if (mood == CampMood::Asleep)
+            {
+                // A bud again.
+                tip(part(0.05f, 0.23f), part(0.85f, 0.0f), part(0.05f, -0.23f));
+                return;
+            }
+            const ImVec4 light = mood == CampMood::Angry ? Mix(kCampLight, ManifoldTheme::Error, 0.5f) : kCampLight;
+            const float wide = length * (mood == CampMood::Angry ? 0.15f : 0.24f);
+            const ImVec2 rim[] = { part(0.4f, 0.0f), part(length, wide), part(length * 1.2f, 0.0f), part(length, -wide), part(0.4f, 0.0f) };
+            CampShine(pen, part(0.4f + length * 0.2f, 0.0f), rim, 5, WithAlpha(light, looks ? 0.29f : 0.24f));
+            const ImVec2 mouth = part(0.52f, 0.0f);
+            CampGlow(pen, mouth.x, mouth.y, 1.5f, 1.5f, WithAlpha(light, 0.3f));
+            pen.Disc(mouth.x, mouth.y, 0.25f, kCampLight);
+            const ImVec2 bell[] = { part(0.0f, -0.24f), part(0.0f, 0.24f), part(0.5f, 0.33f), part(0.5f, -0.33f) };
+            pen.List->AddQuadFilled(pen.At(bell[0].x, bell[0].y), pen.At(bell[1].x, bell[1].y), pen.At(bell[2].x, bell[2].y), pen.At(bell[3].x, bell[3].y), ImGui::GetColorU32(kBell));
+            for (const float across : { -0.22f, 0.0f, 0.22f })
+                tip(part(0.48f, across - 0.13f), part(0.7f, across * 1.9f), part(0.48f, across + 0.13f));
+        }
+
+        // Level 3, where two wait for you: a clearing in the high grass with one of them at home on either side.
         void Clearing(const Pen& pen, const View& view)
         {
-            constexpr Air kAir{ ImVec4(0.035f, 0.045f, 0.100f, 1.0f), ImVec4(0.105f, 0.140f, 0.270f, 1.0f) };
-            Sky(pen, view.Width, view.Top, kAir, view.Shift);
-            Hills(pen, view.Width, view.Top, kAir, view.Shift);
+            constexpr Air kAir{ ImVec4(0.030f, 0.036f, 0.090f, 1.0f), ImVec4(0.100f, 0.125f, 0.255f, 1.0f) };
+            constexpr ImVec4 kMoonlight(0.72f, 0.76f, 0.90f, 1.0f);
+            const float middle = view.Width / 2.0f;
+            const auto mood = [&view](int who) { return (view.Game.Done >> who & 1) != 0 ? CampMood::Asleep : view.Game.Angry ? CampMood::Angry : view.Field.Alarm != 0 ? CampMood::Awake : CampMood::Calm; };
+            const bool seen = view.You.X > -2.0f && view.You.X < view.Width + 2.0f && view.You.Y > -2.0f && view.You.Y < view.Top;
+            const ImVec2 you = seen ? ImVec2(view.You.X, view.You.Y + 0.8f) : ImVec2(middle, 0.8f);
+            Sky(pen, view.Width, view.Top, kAir, view.Shift, ImVec2(0.5f, 0.68f), 0.105f);
+            CampGrass(pen, view, 26, 1.2f, 6.0f, Mix(kAir.Low, ManifoldTheme::Text, 0.03f), 900, view.Shift * 0.3f);
+            CampGlow(pen, middle, 0.0f, 8.5f, 4.5f, WithAlpha(kMoonlight, 0.22f));
+            CampGrass(pen, view, 18, -0.6f, 6.5f, Mix(kAir.Low, kAir.High, 0.6f), 960, view.Shift * 0.6f);
+            CampToadstool(pen, 2.1f, mood(0));
+            CampTent(pen, 21.7f, mood(1));
+            CampLamp(pen, 5.3f, 3.45f, you, mood(0));
+            CampLamp(pen, 18.7f, 4.45f, you, mood(1));
             Ground(pen, view.Width, view.Depth);
-            Fireflies(pen, view.Width, view.Top);
+            CampGlow(pen, middle, -0.07f, 5.0f, 0.1f, WithAlpha(kMoonlight, 0.5f));
+            if (!view.Game.Angry)
+            {
+                Fireflies(pen, view.Width, view.Top);
+                return;
+            }
+            // The wind has come up, and the fireflies are gone.
+            for (int i = 0; i < 9; ++i)
+            {
+                const float along = Phase(0.16f + 0.08f * Scatter(i + 31), Scatter(i + 32));
+                const Pen leaf = pen.From((view.Width + 2.0f) * along - 1.0f, view.Top * (0.54f + 0.32f * Scatter(i + 33)) + 0.5f * Swing(0.5f, Scatter(i + 34)), 1.0f, 2.0f * Swing(0.8f, Scatter(i + 35)) - 1.0f);
+                const ImVec4 color = Mix(kCampLeaf, ManifoldTheme::Warning, 0.3f);
+                leaf.Disc(0.0f, 0.0f, 0.26f, color, 0.17f);
+                leaf.Tip(0.08f, 0.17f, 0.46f, 0.0f, 0.08f, -0.17f, color);
+                leaf.Line(-0.48f, 0.1f, 0.2f, 0.0f, 0.05f, kCampLeaf);
+            }
         }
 
         void ClearingFront(const Pen&, const View&)
