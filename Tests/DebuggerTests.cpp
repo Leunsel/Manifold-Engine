@@ -1613,6 +1613,58 @@ namespace Manifold::Tests
         }
     }
 
+    // What one instruction accesses lists every address once, whatever the registers hold that the address is not made of.
+    void CheckInstructionAccesses(const std::filesystem::path& targetPath)
+    {
+        for (const bool veh : { false, true })
+        {
+            // call the pop, pop ecx; mov edx eax, and edx 3, mov cl al, and cl 10, mov [ecx+edx*4+400] eax, add eax 8000001, pause, jmp to the first mov
+            WithLoop(targetPath, { 0xE8, 0, 0, 0, 0, 0x59, 0x89, 0xC2, 0x81, 0xE2, 0x03, 0, 0, 0, 0x88, 0xC1, 0x80, 0xE1, 0x10, 0x89, 0x84, 0x91, 0, 0x04, 0, 0, 0x05, 0x01, 0, 0, 0x08, 0xF3, 0x90, 0xEB, 0xE3 }, [veh](Engine& engine, std::uint64_t code)
+                {
+                    std::vector<std::uint64_t> places;
+                    std::string list;
+                    std::uint64_t listed = 0;
+                    const auto record = [&](std::uint64_t hits)
+                        {
+                            int accesses = 0;
+                            const Status started = engine.Debugger().StartWatch(Debug::WatchKind::InstructionAccesses, code + 0x13, 1, accesses);
+                            CHECK_MSG(started.Ok(), started.Text);
+                            Debug::Watch watch;
+                            for (int i = 0; i < 100 && watch.Hits < hits; ++i)
+                            {
+                                Wait(engine, 50);
+                                engine.Debugger().CopyWatch(accesses, watch);
+                            }
+                            CHECK_MSG(watch.Hits >= hits, std::string(veh ? "in-process" : "windows") + ": only " + std::to_string(watch.Hits) + " accesses of an instruction in a loop");
+                            engine.Debugger().RemoveWatch(accesses);
+                            places.clear();
+                            listed = 0;
+                            for (const Debug::WatchEntry& entry : watch.Entries)
+                            {
+                                places.push_back(entry.Accessed - code);
+                                list += " +" + Hex(entry.Accessed - code);
+                                listed += entry.Count;
+                            }
+                            std::sort(places.begin(), places.end());
+                            return watch.Hits;
+                        };
+                    const std::uint8_t high = 0x40; // and edx 40000003: in 32 bits an index that is 40000000 higher is the same address
+                    if (!engine.Process()->Is64Bit())
+                        CHECK(engine.Process()->Write(code + 0xD, &high, 1).Ok());
+                    record(400);
+                    CHECK_MSG(places == std::vector<std::uint64_t>({ 0x400, 0x404, 0x408, 0x40C, 0x410, 0x414, 0x418, 0x41C }),
+                        std::string(veh ? "in-process" : "windows") + ": an instruction that writes to 8 addresses, +400 to +41C, is listed with " + std::to_string(places.size()) + ":" + list);
+                    if (!veh)
+                        return;
+                    const std::uint16_t more = 0x1FF; // over 500 addresses, twice what the agent has room for
+                    CHECK(engine.Process()->Write(code + 0xA, &more, sizeof(more)).Ok());
+                    const std::uint64_t hits = record(4000);
+                    CHECK_MSG(places.size() == 256 && hits > listed, "in-process: an instruction that writes to over 500 addresses has " + std::to_string(places.size()) + " of them listed with " + std::to_string(listed) +
+                        " hits, of " + std::to_string(hits));
+                }, {}, veh);
+        }
+    }
+
     namespace
     {
         long long DetachTime(Engine& engine)
@@ -2464,6 +2516,7 @@ namespace Manifold::Tests
         CheckTraceUnderLoad(targetPath);
         CheckStepAfterBreak(targetPath);
         CheckStepWithoutRegister(targetPath);
+        CheckInstructionAccesses(targetPath);
         return Totals().Failures - before;
     }
 }
