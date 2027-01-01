@@ -177,10 +177,15 @@ namespace Manifold::Table
     // (0x allowed, no + in front) of at least 0x10000.
     std::optional<std::uint64_t> FilterAddress(std::string_view text);
 
+    // Nobody named it: the field has no name, or the one the guess or the add button made from its offset.
+    // An embedded structure never counts as unnamed; its own fields can.
+    bool Unnamed(const StructField& field);
+
     // "+1C" or "-8": a record address that counts from the group above it.
     std::string RelativeFieldAddress(std::int64_t offset);
     // Adds a structure field to the address list at `address`. An embedded structure (not a
     // pointer, with a child structure in the store) becomes an address group with one record per
     // child field, counting from the group, down to maxDepth levels; anything else one record.
-    MemoryRecord& AddFieldRecords(AddressList& table, StructureStore& store, const StructField& field, std::string address, MemoryRecord* parent, int depth, int maxDepth);
+    // With namedOnly the unnamed fields of embedded structures are left out.
+    MemoryRecord& AddFieldRecords(AddressList& table, StructureStore& store, const StructField& field, std::string address, MemoryRecord* parent, int depth, int maxDepth, bool namedOnly = false);
 }

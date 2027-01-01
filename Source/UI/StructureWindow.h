@@ -119,6 +119,8 @@ namespace Manifold::UI
         bool ReadField(int block, std::size_t column, std::uint64_t address, std::uint8_t* out, std::size_t size) const;
         void DrawRow(int index, int pointerSize);
         void FieldMenu(Table::StructDefinition& definition, Table::StructField& field, const std::vector<std::uint64_t>& addresses, const std::string& path);
+        void WholeToAddressList(const Table::StructDefinition& definition);
+        void UnnamedFieldsItem();
         // The field at `path`, or the selected ones when it is one of them: at the address of `column`, or without
         // one at every address, under a header with the name of the field when there are several.
         void AddToAddressList(const std::string& path, std::optional<std::size_t> column);

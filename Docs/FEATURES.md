@@ -389,6 +389,7 @@ Each runs in its own window with hit counts and the registers of the last hit. `
 - The arrow keys move through the fields like a tree (Right opens a pointer, Left closes it).
 - A double-click on a value edits it at the address of its column. The right-click menu of a value works there too: changing it, copying the address, browsing, adding to the address list, finding out what accesses or writes to it. The menu of the other columns and the keys (Enter edits) take Value 1, except `A`.
 - `A` adds the selected fields to the address list. With several addresses each field becomes a header with its value at every one of them (Value 1, Value 2, ...); the right-click menu also adds just the value that was clicked.
+- The whole structure goes to the address list with the list button or Structures → Add to the Address List. *Leave Out Unnamed Fields* (in that menu, or right-click the button) then skips the fields that have no name, or still the automatic one with their offset (Value 0010), also inside embedded structures; an embedded structure itself always stays, as a header. The choice is saved with the settings.
 - A pointer is not overwritten by accident: Enter without a change leaves it alone, and a new one that points to no readable memory (0 too) is written only after a question.
 - The line below the fields shows the pointer path of the selected field, `[[base+50]+28]+10`, which a click copies (right-click for the field names or the address).
 - Structures are saved in the table.

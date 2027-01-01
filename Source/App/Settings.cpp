@@ -156,6 +156,7 @@ namespace Manifold
             { "Debugger", "HexView", &Settings::MemoryHexView },
             { "Debugger", "DissectTabs", &Settings::StructureTabs },
             { "Debugger", "DissectRtti", &Settings::StructureRtti },
+            { "Debugger", "DissectNamedOnly", &Settings::StructureNamedOnly },
             { "Debugger", "CodeShare", &Settings::MemoryCodeShare, 100, 950 },
             { "Debugger", "BreakInScriptMemory", &Settings::BreakInScriptMemory },
             { "Mono", "AutoExplorer", &Settings::AutoExplorer },

@@ -3319,6 +3319,93 @@ namespace Manifold::Tests
             adds("A without the second address", "health (Value 1 " + at(0, 1) + ", Value 3 " + at(2, 1) + ")");
         }
 
+        // Add the whole structure can leave out the fields nobody named, and the choice is kept with the settings.
+        void DissectLeavesOutUnnamedFields()
+        {
+            static std::int32_t object[6] = {};
+            const std::filesystem::path file = TestFolder() / "unnamed-fields.ini";
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            const auto element = [](int offset, const char* name) {
+                return "<Element Offset=\"" + std::to_string(offset) + "\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"" + name + "\"/>";
+            };
+            CHECK(engine.LoadTable(WritePlayer("unnamed-fields.CT", element(0, "Value 0000") + element(4, "health") + element(8, "Float 0008") + element(12, "Value 0010") + element(16, "") +
+                element(20, "Field 0014")), false).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&object[0]), "Player");
+            frames.Frames(workspace, 5);
+            const auto at = [](int field) { return " " + Hex(reinterpret_cast<std::uintptr_t>(&object[field])); };
+            const auto menu = [&](const char* entry) {
+                frames.Frame([&] {
+                    ImGuiWindow* window = ImGui::FindWindowByName(InnerWindow("Structure Dissect").c_str())->RootWindow;
+                    ImGui::FocusWindow(window);
+                    ImGui::ActivateItemByID(ImHashStr("Structures", 0, ImHashStr("##MenuBar", 0, window->ID)));
+                    workspace.Draw();
+                });
+                frames.Frames(workspace, 2);
+                CHECK_MSG(frames.Activate(workspace, "##Menu_", entry), std::string("the Structures menu has no ") + entry);
+                frames.Frames(workspace, 2);
+            };
+            const auto adds = [&](const std::string& what, const std::string& expected) {
+                menu(ICON_FA_LIST "  Add to the Address List");
+                const std::string now = RecordTree(engine, engine.Table().Roots());
+                CHECK_MSG(now == expected, what + ": " + now + "\n    not " + expected);
+                engine.Table().Clear();
+                frames.Frames(workspace, 1);
+            };
+            adds("the whole structure", "Player (Value 0000" + at(0) + ", health" + at(1) + ", Float 0008" + at(2) + ", Value 0010" + at(3) + ", " + at(4) + ", Field 0014" + at(5) + ")");
+            menu("Leave Out Unnamed Fields");
+            // Value 0010 is at 000C, so it may be a name somebody gave it
+            adds("without unnamed fields", "Player (health" + at(1) + ", Value 0010" + at(3) + ")");
+            // an embedded structure stays as a header, and of the fields in it only the named ones, also one level further down
+            Table::StructDefinition& inner = engine.Structures().Add("Inner");
+            inner.Fields.push_back({ 0, "Value 0000", Scan::ValueType::FourBytes, 4 });
+            inner.Fields.push_back({ 4, "mana", Scan::ValueType::FourBytes, 4 });
+            Table::StructDefinition& part = engine.Structures().Add("Part");
+            part.Fields.push_back({ 0, "Value 0000", Scan::ValueType::FourBytes, 4 });
+            part.Fields.push_back({ 0, "stats", Scan::ValueType::ByteArray, 8 });
+            part.Fields.back().ChildStructure = "Inner";
+            Table::StructField& embedded = engine.Structures().Find("Player")->Fields[4];
+            embedded = { 16, "Field 0010", Scan::ValueType::ByteArray, 8 };
+            embedded.ChildStructure = "Part";
+            adds("without unnamed fields, one of them an embedded structure", "Player (health" + at(1) + ", Value 0010" + at(3) + ", Field 0010 (stats (mana" + at(5) + ")))");
+            CHECK(settings.Save(file).Ok());
+            Settings later;
+            later.Load(file);
+            CHECK_MSG(later.StructureNamedOnly, "the choice is not kept with the settings");
+
+            CHECK(engine.LoadTable(WritePlayer("unnamed-only.CT", element(0, "Value 0000") + element(4, "")), false).Ok());
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&object[0]), "Player");
+            frames.Frames(workspace, 5);
+            adds("a structure where nothing is named", "");
+            menu("Leave Out Unnamed Fields");
+            adds("a structure where nothing is named, with every field", "Player (Value 0000" + at(0) + ", " + at(1) + ")");
+
+            // the right-click menu of the button, with the mouse on it until its tooltip shows
+            const ImGuiWindow* window = ImGui::FindWindowByName(InnerWindow("Structure Dissect").c_str())->RootWindow;
+            const ImGuiID button = ImHashStr(ICON_FA_LIST, 0, ImHashStr("Add the whole structure to the address list: a group header at the base, one entry per field at its offset. "
+                "Right-click to leave out unnamed fields", 0, window->ID));
+            for (float y = 0.0f; y < 200.0f && ImGui::GetCurrentContext()->HoveredId != button; y += 8.0f)
+            {
+                for (float x = 0.0f; x < window->Size.x && ImGui::GetCurrentContext()->HoveredId != button; x += 12.0f)
+                {
+                    ImGui::GetIO().AddMousePosEvent(window->Pos.x + x, window->Pos.y + y);
+                    frames.Frames(workspace, 1);
+                }
+            }
+            CHECK_MSG(ImGui::GetCurrentContext()->HoveredId == button, "the button for the whole structure was not found");
+            frames.Frames(workspace, 90);
+            for (const bool down : { true, false })
+            {
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, down);
+                frames.Frames(workspace, 2);
+            }
+            CHECK_MSG(frames.Activate(workspace, "##Popup_", "Leave Out Unnamed Fields") && settings.StructureNamedOnly, "a right-click on the button does not offer to leave out unnamed fields");
+        }
+
         // A pointer is not overwritten by accident: Enter without a change leaves it alone, and one that points to no memory asks first.
         void DissectGuardsPointers()
         {
@@ -6744,6 +6831,7 @@ namespace Manifold::Tests
             DissectEditsTheClickedValue();
             DissectGuardsPointers();
             DissectAddsEveryValue();
+            DissectLeavesOutUnnamedFields();
             DissectEditorKeepsTheRow();
             AssembleBoxMeansTheSame();
             AssembleBoxOnABreakpoint(target);
