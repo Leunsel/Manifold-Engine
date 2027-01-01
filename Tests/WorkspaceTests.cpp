@@ -3220,6 +3220,82 @@ namespace Manifold::Tests
             CHECK_MSG(ImGui::GetIO().WantTextInput, "after a double click on the value at no address, Enter no longer edits Value 1");
         }
 
+        // A pointer is not overwritten by accident: Enter without a change leaves it alone, and one that points to no memory asks first.
+        void DissectGuardsPointers()
+        {
+            static struct { const void* Pointer; std::int32_t Number; } object = {};
+            static const std::int32_t first = 1, second = 2;
+            Settings settings;
+            Engine engine(settings);
+            CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+            CHECK(engine.LoadTable(WritePlayer("pointer-guard.CT", "<Element Offset=\"0\" Vartype=\"Pointer\" Bytesize=\"8\" Description=\"target\"/>"
+                "<Element Offset=\"8\" Vartype=\"4 Bytes\" Bytesize=\"4\" Description=\"number\"/>"), false).Ok());
+            UiFrames frames;
+            FakeShell shell;
+            Workspace workspace(engine, shell);
+            workspace.OpenStructure(reinterpret_cast<std::uintptr_t>(&object), "Player");
+            frames.Frames(workspace, 5);
+            const auto edit = [&](ImGuiKey row) {
+                frames.Key(workspace, row, "Structure Dissect");
+                frames.Key(workspace, ImGuiKey_Enter, "Structure Dissect");
+                frames.Frames(workspace, 2);
+                CHECK_MSG(ImGui::GetIO().WantTextInput, "Enter opened no editor");
+            };
+            const auto holds = [&](const std::string& what, std::uint64_t expected) {
+                const std::uint64_t now = reinterpret_cast<std::uintptr_t>(object.Pointer);
+                CHECK_MSG(now == expected, what + ": the pointer is " + Hex(now) + ", not " + Hex(expected));
+            };
+            const std::uint64_t a = reinterpret_cast<std::uintptr_t>(&first);
+            const std::uint64_t b = reinterpret_cast<std::uintptr_t>(&second);
+
+            object.Pointer = &first;
+            edit(ImGuiKey_Home);
+            object.Pointer = &second;   // the game takes another object meanwhile
+            frames.Key(workspace, ImGuiKey_Enter);
+            frames.Frames(workspace, 2);
+            holds("Enter without a change", b);
+            object.Number = 5;
+            edit(ImGuiKey_End);
+            object.Number = 6;
+            frames.Key(workspace, ImGuiKey_Enter);
+            frames.Frames(workspace, 2);
+            CHECK_MSG(object.Number == 5, "Enter on a number no longer writes what the editor shows: " + std::to_string(object.Number));
+
+            edit(ImGuiKey_Home);
+            TypeOver(frames, workspace, Hex(a).c_str());
+            CHECK_MSG(!ShowsWindow("Confirm##workspace"), "a pointer to memory that can be read asked");
+            holds("a pointer to memory that can be read", a);
+
+            for (const char* text : { "64", "0" })
+            {
+                const std::string what = std::string("the pointer ") + text;
+                for (const char* answer : { "Cancel", "Write" })
+                {
+                    object.Pointer = &first;
+                    edit(ImGuiKey_Home);
+                    TypeOver(frames, workspace, text);
+                    holds(what + " before the answer", a);
+                    CHECK_MSG(ShowsWindow("Confirm##workspace"), what + " did not ask");
+                    frames.Activate(workspace, "Confirm##workspace", answer);
+                    frames.Frames(workspace, 2);
+                    holds(what + " after " + answer, answer[0] == 'C' ? a : std::stoull(text, nullptr, 16));
+                }
+            }
+
+            for (const bool reopened : { true, false })
+            {
+                object.Pointer = &first;
+                edit(ImGuiKey_Home);
+                TypeOver(frames, workspace, "64");
+                engine.CloseProcess();
+                if (reopened)
+                    CHECK(engine.OpenProcess(MakeProcessId(::GetCurrentProcessId())).Ok());
+                CHECK(frames.Activate(workspace, "Confirm##workspace", "Write"));
+                frames.Frames(workspace, 2);
+                holds(reopened ? "Write, answered after a process was opened meanwhile" : "Write, answered after the process was closed", a);
+            }
+        }
+
         // The editor of a value, a name or an offset is no higher than the row it is in: the rows below stay where they are.
         void DissectEditorKeepsTheRow()
         {
@@ -6633,6 +6709,7 @@ namespace Manifold::Tests
             DissectMarksDifferences();
             DissectAddressesStayInTheWindow();
             DissectEditsTheClickedValue();
+            DissectGuardsPointers();
             DissectEditorKeepsTheRow();
             AssembleBoxMeansTheSame();
             AssembleBoxOnABreakpoint(target);
