@@ -404,6 +404,48 @@ namespace Manifold::Tests
 
         // The bar of a splitter, seen with the mouse on it, fills the space between its two panes: it is behind neither of them,
         // it is as wide as in every other window, and the first pane follows it when it is dragged.
+        void BarBetween(UiFrames& frames, Workspace& workspace, const std::string& where, const char* firstPart, const char* secondPart)
+        {
+            const ImGuiWindow* first = ShownPane(firstPart);
+            const ImGuiWindow* second = ShownPane(secondPart);
+            CHECK_MSG(first && second, where + "not shown");
+            if (!first || !second)
+                return;
+            const ImRect a = first->Rect();
+            const ImRect b = second->Rect();
+            const int axis = b.Min.x >= a.Max.x ? 0 : 1;
+            ImVec2 mouse((a.Min.x + a.Max.x) * 0.5f, (a.Min.y + a.Max.y) * 0.5f);
+            mouse[axis] = (a.Max[axis] + b.Min[axis]) * 0.5f;
+            ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
+            frames.Frames(workspace, 10);
+            float from = FLT_MAX;
+            float to = -FLT_MAX;
+            for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            {
+                for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
+                {
+                    if (window->Active && vertex.col == ImGui::GetColorU32(ImGuiCol_SeparatorHovered))
+                    {
+                        from = std::min(from, vertex.pos[axis]);
+                        to = std::max(to, vertex.pos[axis]);
+                    }
+                }
+            }
+            CHECK_MSG(std::abs(from - a.Max[axis]) < 1.0f && std::abs(to - b.Min[axis]) < 1.0f,  // ImGui puts windows on whole pixels
+                where + Format("the bar goes from %.1f to %.1f, the space between the panes from %.1f to %.1f", from, to, a.Max[axis], b.Min[axis]));
+            CHECK_MSG(std::abs(to - from - 4.0f) < 0.5f, where + Format("the bar is %.1f px wide", to - from));
+            const float drag = a.GetSize()[axis] > b.GetSize()[axis] ? -20.0f : 20.0f;
+            mouse[axis] += drag;
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            frames.Frames(workspace, 2);
+            ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
+            frames.Frames(workspace, 3);
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            frames.Frames(workspace, 3);
+            const float grown = first->Size[axis] - a.GetSize()[axis];
+            CHECK_MSG(std::abs(grown - drag) < 2.0f, where + Format("the bar dragged by %.0f px, the first pane grew by %.1f px", drag, grown));
+        }
+
         void SplitterBars()
         {
             struct Panes
@@ -441,44 +483,7 @@ namespace Manifold::Tests
                 else if (*panes.Window)
                     CHECK(workspace.OpenNamed(panes.Window));
                 frames.Frames(workspace, 10);
-                const ImGuiWindow* first = ShownPane(panes.First);
-                const ImGuiWindow* second = ShownPane(panes.Second);
-                CHECK_MSG(first && second, where + "not shown");
-                if (!first || !second)
-                    continue;
-                const ImRect a = first->Rect();
-                const ImRect b = second->Rect();
-                const int axis = b.Min.x >= a.Max.x ? 0 : 1;
-                ImVec2 mouse((a.Min.x + a.Max.x) * 0.5f, (a.Min.y + a.Max.y) * 0.5f);
-                mouse[axis] = (a.Max[axis] + b.Min[axis]) * 0.5f;
-                ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
-                frames.Frames(workspace, 10);
-                float from = FLT_MAX;
-                float to = -FLT_MAX;
-                for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
-                {
-                    for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
-                    {
-                        if (window->Active && vertex.col == ImGui::GetColorU32(ImGuiCol_SeparatorHovered))
-                        {
-                            from = std::min(from, vertex.pos[axis]);
-                            to = std::max(to, vertex.pos[axis]);
-                        }
-                    }
-                }
-                CHECK_MSG(std::abs(from - a.Max[axis]) < 1.0f && std::abs(to - b.Min[axis]) < 1.0f,  // ImGui puts windows on whole pixels
-                    where + Format("the bar goes from %.1f to %.1f, the space between the panes from %.1f to %.1f", from, to, a.Max[axis], b.Min[axis]));
-                CHECK_MSG(std::abs(to - from - 4.0f) < 0.5f, where + Format("the bar is %.1f px wide", to - from));
-                const float drag = a.GetSize()[axis] > b.GetSize()[axis] ? -20.0f : 20.0f;
-                mouse[axis] += drag;
-                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-                frames.Frames(workspace, 2);
-                ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
-                frames.Frames(workspace, 3);
-                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-                frames.Frames(workspace, 3);
-                const float grown = first->Size[axis] - a.GetSize()[axis];
-                CHECK_MSG(std::abs(grown - drag) < 2.0f, where + Format("the bar dragged by %.0f px, the first pane grew by %.1f px", drag, grown));
+                BarBetween(frames, workspace, where, panes.First, panes.Second);
             }
             Profiler::SetEnabled(false);
         }
@@ -4439,6 +4444,74 @@ namespace Manifold::Tests
             ::CloseHandle(target.hThread);
         }
 
+        // The registers of a row are below the list of a watch and of a trace, with a splitter in between.
+        void RegisterSplitters(const std::filesystem::path& targetPath)
+        {
+            std::wstring command = L"\"" + targetPath.wstring() + L"\"";
+            STARTUPINFOW startup{ sizeof(startup) };
+            PROCESS_INFORMATION target{};
+            if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &target))
+            {
+                Skip("the test target could not be started");
+                return;
+            }
+            {
+                Settings settings;
+                Engine engine(settings);
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                bool opened = false;
+                for (int attempt = 0; attempt < 40 && !opened; ++attempt)
+                {
+                    ::Sleep(100);
+                    opened = engine.OpenProcess(MakeProcessId(target.dwProcessId)).Ok();
+                }
+                const std::uint8_t read[] = { 0x8B, 0x01, 0xC3 }; // mov eax,[rcx] / ret
+                const std::uint64_t watched = opened ? engine.Process()->Allocate(0x1000, PAGE_EXECUTE_READWRITE).ValueOr(0) : 0;
+                const std::uint64_t traced = watched + 0x100;
+                CHECK(watched && engine.Process()->Write(watched, read, sizeof(read)).Ok() && engine.Process()->Write(traced, read, sizeof(read)).Ok());
+                // Runs the code, clicks the first row it leaves in the list and looks at the bar below the list.
+                const auto check = [&](const char* window, const char* table, std::uint64_t code, const char* list, const char* registers)
+                    {
+                        for (int i = 0; i < 50 && watched && !ShownPane(registers); ++i)
+                        {
+                            CHECK(engine.Process()->CreateThread(code, watched, false).Ok());
+                            ::Sleep(100);
+                            const ImGuiWindow* shown = ImGui::FindWindowByName(window);
+                            const ImGuiTable* rows = shown ? ImGui::TableFindByID(ImHashStr(table, 0, shown->ID)) : nullptr;
+                            if (rows)
+                                ImGui::GetIO().AddMousePosEvent(rows->Columns[1].WorkMinX + 20.0f, rows->OuterRect.Min.y + 1.5f * (rows->RowPosY2 - rows->RowPosY1));
+                            frames.Frames(workspace, 2);
+                            for (const bool down : { true, false })
+                            {
+                                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                                frames.Frames(workspace, 1);
+                            }
+                            frames.Frames(workspace, 30); // not a double click with the next one
+                        }
+                        BarBetween(frames, workspace, std::string(window) + ": ", list, registers);
+                    };
+                workspace.StartWatch(Debug::WatchKind::InstructionAccesses, watched, 1);
+                frames.Frames(workspace, 3);
+                check("###watch1", "##entries", watched, "/##entries_", "/##details_");
+
+                workspace.OpenTrace(traced);
+                frames.Frames(workspace, 3);
+                // Tab reaches the dialog's fields, then its Trace button, which Space presses
+                for (int tab = 0; tab < 12 && !ShownPane("###trace1"); ++tab)
+                {
+                    frames.Key(workspace, ImGuiKey_Tab);
+                    frames.Key(workspace, ImGuiKey_Space);
+                }
+                check("###trace1", "##trace", traced, "/##trace_", "/##tracedetail_");
+            }
+            ::TerminateProcess(target.hProcess, 0);
+            ::WaitForSingleObject(target.hProcess, 3000);
+            ::CloseHandle(target.hProcess);
+            ::CloseHandle(target.hThread);
+        }
+
         // Several rows of a watch can be selected, and the button, the menu and Enter add all of them to the address list.
         void WatchWindowSelectsSeveral(const std::filesystem::path& targetPath)
         {
@@ -7377,6 +7450,7 @@ namespace Manifold::Tests
             HoneypotEdits();
             QuitResumesPausedProcess(target);
             DebuggerLeavesAfterScan(target);
+            RegisterSplitters(target);
             WatchWindowSelectsSeveral(target);
             ReopenedWindowsKeepTheirIds();
             InspectorCountsArrayElements(target);
