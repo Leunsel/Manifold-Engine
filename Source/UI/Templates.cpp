@@ -83,7 +83,7 @@ namespace Manifold::UI
     TemplateRunner::TemplateRunner(Workspace& workspace) : m_workspace(workspace), m_engine(workspace.Core()),
         m_inputs("templateinputs", ICON_FA_MAGIC, "Template inputs"),
         m_previewDialog("templatepreview", ICON_FA_EYE, "Template Preview", ImVec2(760.0f, 540.0f)),
-        m_failureDialog("templatefailure", ICON_FA_EXCLAMATION_TRIANGLE, "Template Generation Failed")
+        m_failureDialog("templatefailure", ICON_FA_EXCLAMATION_TRIANGLE, "Template Generation Failed", ImVec2(520.0f, 0.0f))
     {
     }
 
