@@ -569,7 +569,7 @@ namespace Manifold::UI
             item(ICON_FA_SYRINGE "  Inject a Library...", Command::InjectLibrary);
             ImGui::Separator();
             item(ICON_FA_PROJECT_DIAGRAM "  Dissect Code", Command::DissectCode);
-            item(ICON_FA_SITEMAP "  Dissect Data", Command::DissectData);
+            item(ICON_FA_SITEMAP "  Structure Dissect", Command::DissectData);
             item(ICON_FA_BAND_AID "  Scan for Patches", Command::ScanForPatches);
             if (CommandItem(ICON_FA_ROUTE "  Pointer Scan", Command::OpenPointerScan))
                 m_workspace.OpenPointerScan();
@@ -855,7 +855,7 @@ namespace Manifold::UI
         ImGui::SameLine(0.0f, Px(14.0f));
         button(ICON_FA_CODE, "Auto Assembler", Command::ViewerAutoAssemble);
         ImGui::SameLine();
-        button(ICON_FA_SITEMAP, "Dissect Data", Command::DissectData);
+        button(ICON_FA_SITEMAP, "Structure Dissect", Command::DissectData);
 
         const auto region = debugger.RegionAround(*m_engine.Process(), m_selected);
         std::string where = m_engine.Describe(m_selected);
@@ -2909,7 +2909,7 @@ namespace Manifold::UI
             item(ICON_FA_EDIT "  Edit the Value", Command::HexEditValue);
         if (ImGui::MenuItem(ICON_FA_CODE "  Disassemble This Address"))
             Navigate(address);
-        item(ICON_FA_SITEMAP "  Dissect Data at This Address", Command::DissectData);
+        item(ICON_FA_SITEMAP "  Structure Dissect at This Address", Command::DissectData);
         if (ImGui::MenuItem(ICON_FA_THUMBTACK "  Find Static Pointers to This Address"))
             m_workspace.FindStaticPointers(address);
         if (ImGui::MenuItem(ICON_FA_ROUTE "  Pointer Scan for This Address"))

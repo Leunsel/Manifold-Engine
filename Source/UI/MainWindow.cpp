@@ -1229,7 +1229,7 @@ namespace Manifold::UI
             RunResultCommand(Command::BrowseResult, index);
         if (CommandItem(ICON_FA_CODE "  Disassemble This Memory Region", Command::DisassembleResult))
             RunResultCommand(Command::DisassembleResult, index);
-        if (CommandItem(ICON_FA_SITEMAP "  Dissect Data at This Address", Command::DissectResult))
+        if (CommandItem(ICON_FA_SITEMAP "  Structure Dissect at This Address", Command::DissectResult))
             RunResultCommand(Command::DissectResult, index);
         if (Scan::ScanRecord focus; m_engine.Scanner().Record(index, focus))
         {
@@ -3710,7 +3710,7 @@ namespace Manifold::UI
                 RunRecordCommand(Command::BrowseRecord, &record);
             if (CommandItem(ICON_FA_CODE "  Disassemble This Memory Region", Command::DisassembleRecord))
                 RunRecordCommand(Command::DisassembleRecord, &record);
-            if (CommandItem(ICON_FA_SITEMAP "  Dissect Data at This Address", Command::DissectRecord))
+            if (CommandItem(ICON_FA_SITEMAP "  Structure Dissect at This Address", Command::DissectRecord))
                 RunRecordCommand(Command::DissectRecord, &record);
             if (ImGui::MenuItem(ICON_FA_THUMBTACK "  Find Static Pointers to This Address"))
                 m_workspace.FindStaticPointers(record.ResolvedAddress);

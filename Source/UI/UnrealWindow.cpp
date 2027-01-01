@@ -744,7 +744,7 @@ namespace Manifold::UI
                 ItemTooltip("Double click: Structure Dissect");
                 if (ImGui::BeginPopupContextItem("##instancemenu"))
                 {
-                    if (ImGui::MenuItem(ICON_FA_SITEMAP "  Dissect"))
+                    if (ImGui::MenuItem(ICON_FA_SITEMAP "  Structure Dissect"))
                         Dissect(object, "The object");
                     if (ImGui::MenuItem(ICON_FA_TH "  Show in the Hex View"))
                         m_workspace.RevealInMemoryViewer(object, 8, false, true);

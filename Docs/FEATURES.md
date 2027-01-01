@@ -403,7 +403,7 @@ Each runs in its own window with hit counts and the registers of the last hit. `
 
 ### Windows and tabs
 
-File → New Window (or *Dissect in a New Window* on any address) opens another dissect window. With *Open as Tabs* (Settings → Debugger, on by default) they join the first one as tabs, as Auto Assembler scripts do.
+File → New Window (or *Structure Dissect in a New Window* on any address) opens another dissect window. With *Open as Tabs* (Settings → Debugger, on by default) they join the first one as tabs, as Auto Assembler scripts do.
 
 ### Export and import
 

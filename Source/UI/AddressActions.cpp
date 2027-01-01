@@ -42,9 +42,9 @@ namespace Manifold::UI
             workspace.OpenMemoryViewer(address, false);
         if (item(ShowHex, ICON_FA_MEMORY "  Show in Hex View"))
             workspace.OpenMemoryViewer(address, true);
-        if (item(DissectHere, ICON_FA_SITEMAP "  Dissect Data at This Address"))
+        if (item(DissectHere, ICON_FA_SITEMAP "  Structure Dissect at This Address"))
             workspace.OpenStructure(address);
-        if (item(DissectHere, ICON_FA_CLONE "  Dissect in a New Window"))
+        if (item(DissectHere, ICON_FA_CLONE "  Structure Dissect in a New Window"))
             workspace.OpenStructure(address, {}, true);
         if (item(DissectHere, ICON_FA_THUMBTACK "  Find Static Pointers to This Address"))
             workspace.FindStaticPointers(address);

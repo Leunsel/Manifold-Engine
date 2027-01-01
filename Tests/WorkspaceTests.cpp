@@ -3955,7 +3955,7 @@ namespace Manifold::Tests
                 ImGui::LogFinish();
             });
             const std::string inside = Hex(reinterpret_cast<std::uintptr_t>(&values[0]) + 3);
-            CHECK_MSG(shown.find("Structure Dissect") != std::string::npos && shown.find(inside) == std::string::npos, "Dissect Data on the marked cell at " + Hex(reinterpret_cast<std::uintptr_t>(&values[0])) + " starts at " + inside);
+            CHECK_MSG(shown.find("Structure Dissect") != std::string::npos && shown.find(inside) == std::string::npos, "Structure Dissect on the marked cell at " + Hex(reinterpret_cast<std::uintptr_t>(&values[0])) + " starts at " + inside);
             frames.Key(workspace, ImGuiKey_Space, "##hexarea");
             frames.Frames(workspace, 1);
             CHECK_MSG(engine.SelectedHexAddress == values[0], "Follow Pointer on the marked cell, which holds " + Hex(values[0]) + ", went to " + Hex(engine.SelectedHexAddress));
