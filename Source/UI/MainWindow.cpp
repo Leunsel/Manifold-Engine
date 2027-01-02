@@ -73,9 +73,7 @@ namespace Manifold::UI
 
         std::string TypeText(const Table::MemoryRecord& record)
         {
-            if (record.Kind == Table::RecordKind::Script)
-                return "<script>";
-            if (record.Kind == Table::RecordKind::Group)
+            if (record.Kind != Table::RecordKind::Value)
                 return "";
             if (record.Type == Scan::ValueType::String)
                 return std::string(record.Unicode ? "Unicode[" : "String[") + std::to_string(record.Length) + "]";

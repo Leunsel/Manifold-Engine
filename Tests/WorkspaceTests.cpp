@@ -2243,6 +2243,22 @@ namespace Manifold::Tests
             }
         }
 
+        // As in Cheat Engine, a script has no type; its value says whether it is on.
+        void ScriptHasNoType()
+        {
+            TwoRecords list;
+            list.App.Table().AddScript("script", "[ENABLE]\n[DISABLE]\n");
+            std::string text;
+            list.Frames.Frame([&] {
+                ImGui::LogToBuffer();
+                list.Space.Draw();
+                text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                ImGui::LogFinish();
+            });
+            CHECK_MSG(text.find("<Disabled>") != std::string::npos, "the value of a script does not say that it is off");
+            CHECK_MSG(text.find("<script>") == std::string::npos, "a script has the type <script>");
+        }
+
         // What the menu of a record changes and the table file keeps counts as a change, so quitting asks.
         void MenuChangesCount()
         {
@@ -7785,6 +7801,7 @@ namespace Manifold::Tests
             PinnedGroupCoversTheRecord();
             ArrowFollowsTheGroupOptions();
             SwitchingOffHidesTheChildren();
+            ScriptHasNoType();
             MenuChangesCount();
             SignedForEverySelected();
             EnterInTheQuitPrompt();
