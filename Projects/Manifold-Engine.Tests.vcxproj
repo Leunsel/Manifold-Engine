@@ -395,6 +395,7 @@ python "$(ProjectDir)..\Tools\gen_buildinfo.py" "$(IntDir)Info\ManifoldBuild.h"<
     <ClCompile Include="..\Tutorials\Common\Crew.cpp" />
     <ClCompile Include="..\Tutorials\Basics\Stage.cpp" />
     <ClCompile Include="..\Tutorials\Game\Field.cpp" />
+    <ClCompile Include="..\Tutorials\Game\Places.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\Tests\TestKit.h" />

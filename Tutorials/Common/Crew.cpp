@@ -54,6 +54,33 @@ namespace Tutorial
                 break;
             }
         }
+
+        // Two rows of hills, the near ones with trees.
+        void Hills(const Pen& pen, float width, float top, const Air& air, float shift)
+        {
+            for (int row = 0; row < 2; ++row)
+            {
+                const ImVec4 hill = row == 0 ? Mix(air.Low, ManifoldTheme::Text, 0.05f) : Mix(air.Low, air.High, 0.55f);
+                const int count = 4 + row;
+                for (int i = 0; i <= count; ++i)
+                {
+                    const float x = width * (static_cast<float>(i) + 0.4f * Scatter(i + 10 * row)) / static_cast<float>(count) + shift * (row == 0 ? 0.3f : 0.6f);
+                    const float height = top * ((row == 0 ? 0.26f : 0.13f) + 0.12f * Scatter(i + 20 + 10 * row));
+                    const float half = width * 0.2f;
+                    pen.Disc(x, 0.0f, half, hill, height);
+                    if (row == 0)
+                        continue;
+                    for (int tree = 0; tree < 2; ++tree)
+                    {
+                        const float away = half * (0.7f * Scatter(i * 2 + tree) - 0.25f);
+                        const float foot = height * std::sqrt(1.0f - away * away / (half * half)) - 0.05f;
+                        const float size = 0.3f + 0.25f * Scatter(i * 2 + tree + 50);
+                        pen.Box(x + away - 0.05f, foot, x + away + 0.05f, foot + size, Mix(hill, air.High, 0.6f));
+                        pen.Disc(x + away, foot + size * 1.5f, size * 0.8f, Mix(hill, air.High, 0.45f), size);
+                    }
+                }
+            }
+        }
     }
 
     void Pen::Box(float left, float bottom, float right, float top, const ImVec4& color, float round, ImDrawFlags corners) const
@@ -126,9 +153,9 @@ namespace Tutorial
         return wild - std::floor(wild);
     }
 
-    void Chip(const Pen& pen, Face face, float step, bool hit)
+    void Chip(const Pen& pen, Face face, float step, bool hit, const ImVec4& color)
     {
-        const ImVec4 body = hit ? Mix(ManifoldTheme::Accent, ManifoldTheme::Text, 0.7f) : ManifoldTheme::Accent;
+        const ImVec4 body = hit ? Mix(color, ManifoldTheme::Text, 0.7f) : color;
         const ImVec4 dark = Mix(body, kInk, 0.45f);
         const float bob = step == 0.0f ? 0.02f * Swing(0.5f) : 0.05f * std::fabs(std::sin(step));
         for (const float side : { -1.0f, 1.0f })
@@ -235,21 +262,60 @@ namespace Tutorial
             top.Bow(0.48f, 0.54f, 0.58f, face == Face::Happy ? 0.42f : 0.5f, 0.7f, 0.54f, 0.05f, kInk);
     }
 
-    void Night(const Pen& pen, float width, float top, float depth, int mood, float shift)
+    void Owl(const Pen& pen, float look, bool asleep, float lamp)
     {
-        struct Colors
+        // By the light of her lamp, and by the moon when she sleeps.
+        const float dim = 0.5f * (1.0f - lamp);
+        constexpr ImVec4 kMoonlit(0.11f, 0.16f, 0.21f, 1.0f);
+        const ImVec4 feathers = Mix(ImVec4(0.52f, 0.37f, 0.26f, 1.0f), kMoonlit, dim);
+        const ImVec4 down = Mix(ImVec4(0.86f, 0.72f, 0.50f, 1.0f), kMoonlit, dim);
+        const ImVec4 dark = Mix(feathers, kInk, 0.4f);
+        const ImVec4 horn = Mix(ManifoldTheme::Warning, kMoonlit, dim);
+        const float breath = 0.05f * Swing(asleep ? 0.22f : 0.5f);
+        pen.Disc(0.0f, 0.85f, 0.88f, feathers, 0.85f + breath);
+        pen.Disc(0.0f, 0.66f, 0.58f, down, 0.6f + breath);
+        for (int i = 0; i < 5; ++i)
         {
-            ImVec4 High;
-            ImVec4 Low;
-        };
-        constexpr Colors kMoods[] = {
-            { ImVec4(0.035f, 0.055f, 0.090f, 1.0f), ImVec4(0.080f, 0.170f, 0.190f, 1.0f) },
-            { ImVec4(0.060f, 0.045f, 0.105f, 1.0f), ImVec4(0.215f, 0.125f, 0.205f, 1.0f) },
-            { ImVec4(0.035f, 0.045f, 0.100f, 1.0f), ImVec4(0.105f, 0.140f, 0.270f, 1.0f) },
-        };
-        const Colors& colors = kMoods[std::clamp(mood, 0, 2)];
-        const ImU32 high = ImGui::GetColorU32(colors.High);
-        const ImU32 low = ImGui::GetColorU32(colors.Low);
+            const float x = -0.3f + 0.3f * static_cast<float>(i % 3) + (i > 2 ? 0.15f : 0.0f);
+            const float y = i > 2 ? 0.28f : 0.54f;
+            pen.Bow(x - 0.1f, y + 0.05f, x, y - 0.08f, x + 0.1f, y + 0.05f, 0.05f, feathers);
+        }
+        for (const float side : { -1.0f, 1.0f })
+        {
+            pen.Disc(side * 0.84f, 0.84f + breath, 0.22f, dark, 0.6f);
+            pen.Box(side * 0.3f - 0.15f, -0.1f, side * 0.3f + 0.15f, 0.1f, horn, 0.08f);
+        }
+
+        // She bends over what she reads: the face sits low on the head.
+        const Pen head = pen.From(asleep ? -0.1f : 0.07f * look, asleep ? -0.2f + breath : 0.0f);
+        for (const float side : { -1.0f, 1.0f })
+            head.Tip(side * 0.36f, 2.1f, side * (asleep ? 1.06f : 0.8f), asleep ? 1.98f : 2.45f, side * 0.84f, 1.6f, dark);
+        head.Disc(0.0f, 1.62f, 0.86f, feathers, 0.62f);
+        for (const float side : { -1.0f, 1.0f })
+        {
+            const float x = side * 0.36f + 0.05f * look;
+            head.Disc(x, 1.43f, 0.40f, down, 0.38f);
+            if (asleep)
+                head.Bow(x - 0.2f, 1.46f, x, 1.30f, x + 0.2f, 1.46f, 0.07f, kInk);
+            else
+            {
+                head.Disc(x, 1.42f, 0.27f, ManifoldTheme::CodeLabel);
+                head.Disc(x + 0.13f * look, 1.31f, 0.14f, kInk);
+                // The lid, half closed: her eyes are down on the page.
+                head.Disc(x, 1.66f, 0.33f, Mix(feathers, down, 0.35f), Blinks(0.5f) ? 0.42f : 0.24f);
+            }
+        }
+        // Reading glasses, which slip when nobody holds the head up.
+        const float slip = asleep ? 0.2f : 0.0f;
+        for (const float side : { -1.0f, 1.0f })
+            head.Ring(side * 0.36f + 0.05f * look, 1.38f - slip * (1.0f + 0.5f * side), 0.33f, 0.05f, Mix(kPin, kMoonlit, dim));
+        head.Tip(-0.1f + 0.05f * look, 1.3f, 0.1f + 0.05f * look, 1.3f, 0.05f * look, 1.04f, horn);
+    }
+
+    void Sky(const Pen& pen, float width, float top, const Air& air, float shift, const ImVec2& moonAt, float moonSize)
+    {
+        const ImU32 high = ImGui::GetColorU32(air.High);
+        const ImU32 low = ImGui::GetColorU32(air.Low);
         pen.List->AddRectFilledMultiColor(pen.At(0.0f, top), pen.At(width, 0.0f), high, high, low, low);
         const int stars = static_cast<int>(width * 1.6f);
         for (int i = 0; i < stars; ++i)
@@ -259,16 +325,15 @@ namespace Tutorial
             const float size = 0.025f + 0.03f * Scatter(i + 200);
             pen.Box(x - size, y - size, x + size, y + size, WithAlpha(ManifoldTheme::Text, 0.15f + 0.55f * Scatter(i + 300) * Swing(0.13f + 0.1f * Scatter(i), Scatter(i + 400))));
         }
-        const float moon = top * 0.075f;
+        const float moon = top * moonSize;
         const ImVec4 pale(0.93f, 0.92f, 0.82f, 1.0f);
-        const float moonX = width * 0.76f + shift * 0.1f;
-        const float moonY = top * 0.80f;
-        for (const float halo : { 1.9f, 1.6f, 1.3f })
-            pen.Disc(moonX, moonY, moon * halo, WithAlpha(pale, 0.035f));
+        const float moonX = width * moonAt.x + shift * 0.1f;
+        const float moonY = top * moonAt.y;
+        Glow(pen, moonX, moonY, moon * 2.4f, moon * 2.4f, WithAlpha(pale, 0.22f));
         pen.Disc(moonX, moonY, moon, pale);
-        pen.Disc(moonX - moon * 0.3f, moonY + moon * 0.25f, moon * 0.2f, Mix(pale, colors.High, 0.18f));
-        pen.Disc(moonX + moon * 0.35f, moonY - moon * 0.2f, moon * 0.28f, Mix(pale, colors.High, 0.18f));
-        pen.Disc(moonX - moon * 0.15f, moonY - moon * 0.5f, moon * 0.13f, Mix(pale, colors.High, 0.18f));
+        pen.Disc(moonX - moon * 0.3f, moonY + moon * 0.25f, moon * 0.2f, Mix(pale, air.High, 0.18f));
+        pen.Disc(moonX + moon * 0.35f, moonY - moon * 0.2f, moon * 0.28f, Mix(pale, air.High, 0.18f));
+        pen.Disc(moonX - moon * 0.15f, moonY - moon * 0.5f, moon * 0.13f, Mix(pale, air.High, 0.18f));
 
         // Clouds on their way over.
         for (int i = 0; i < 3; ++i)
@@ -276,39 +341,18 @@ namespace Tutorial
             const float size = top * (0.05f + 0.025f * Scatter(i + 800));
             const float x = (width + size * 10.0f) * Phase(0.004f + 0.002f * Scatter(i + 810), Scatter(i + 820)) - size * 5.0f;
             const float y = top * (0.52f + 0.13f * static_cast<float>(i));
-            const ImVec4 cloud = Mix(Mix(colors.High, colors.Low, 0.75f), ManifoldTheme::Text, 0.05f);
+            const ImVec4 cloud = Mix(Mix(air.High, air.Low, 0.75f), ManifoldTheme::Text, 0.05f);
             pen.Box(x - size * 3.0f, y - size * 0.5f, x + size * 3.0f, y + size * 0.5f, cloud, size * 0.5f);
             pen.Disc(x - size, y + size * 0.4f, size, cloud);
             pen.Disc(x + size * 0.7f, y + size * 0.6f, size * 1.4f, cloud, size * 1.2f);
         }
+    }
 
-        // Two rows of hills, the near ones with trees.
-        for (int row = 0; row < 2; ++row)
-        {
-            const ImVec4 hill = row == 0 ? Mix(colors.Low, ManifoldTheme::Text, 0.05f) : Mix(colors.Low, colors.High, 0.55f);
-            const int count = 4 + row;
-            for (int i = 0; i <= count; ++i)
-            {
-                const float x = width * (static_cast<float>(i) + 0.4f * Scatter(i + 10 * row)) / static_cast<float>(count) + shift * (row == 0 ? 0.3f : 0.6f);
-                const float height = top * ((row == 0 ? 0.26f : 0.13f) + 0.12f * Scatter(i + 20 + 10 * row));
-                const float half = width * 0.2f;
-                pen.Disc(x, 0.0f, half, hill, height);
-                if (row == 0)
-                    continue;
-                for (int tree = 0; tree < 2; ++tree)
-                {
-                    const float away = half * (0.7f * Scatter(i * 2 + tree) - 0.25f);
-                    const float foot = height * std::sqrt(1.0f - away * away / (half * half)) - 0.05f;
-                    const float size = 0.3f + 0.25f * Scatter(i * 2 + tree + 50);
-                    pen.Box(x + away - 0.05f, foot, x + away + 0.05f, foot + size, Mix(hill, colors.High, 0.6f));
-                    pen.Disc(x + away, foot + size * 1.5f, size * 0.8f, Mix(hill, colors.High, 0.45f), size);
-                }
-            }
-        }
-
-        // The ground is a board: grass on top, tracks with a spark that runs along below.
+    void Ground(const Pen& pen, float width, float depth, const ImVec4& color)
+    {
+        // Grass on top, tracks with a spark that runs along below.
         const ImVec4 earth(0.085f, 0.095f, 0.115f, 1.0f);
-        const ImVec4 grass = Mix(earth, ManifoldTheme::Accent, 0.34f);
+        const ImVec4 grass = Mix(earth, color, 0.34f);
         pen.Box(0.0f, -depth, width, 0.0f, earth);
         const ImVec4 track = Mix(earth, ManifoldTheme::Accent, 0.22f);
         const float upper = -depth * 0.45f;
@@ -331,7 +375,10 @@ namespace Tutorial
             const float x = width * Scatter(i + 500);
             pen.Tip(x - 0.06f, -0.02f, x + 0.02f + 0.05f * Swing(0.2f, x * 0.1f), 0.1f + 0.12f * Scatter(i + 600), x + 0.06f, -0.02f, grass);
         }
-        // Fireflies.
+    }
+
+    void Fireflies(const Pen& pen, float width, float top)
+    {
         for (int i = 0; i < 5; ++i)
         {
             const float x = width * (0.1f + 0.8f * Scatter(i + 700)) + 0.8f * (Swing(0.05f, Scatter(i)) - 0.5f);
@@ -340,6 +387,20 @@ namespace Tutorial
             pen.Disc(x, y, 0.16f, WithAlpha(ManifoldTheme::CodeLabel, 0.12f * glow));
             pen.Disc(x, y, 0.045f, WithAlpha(ManifoldTheme::CodeLabel, 0.2f + 0.7f * glow));
         }
+    }
+
+    void Night(const Pen& pen, float width, float top, float depth, int mood, float shift)
+    {
+        constexpr Air kMoods[] = {
+            { ImVec4(0.035f, 0.055f, 0.090f, 1.0f), ImVec4(0.080f, 0.170f, 0.190f, 1.0f) },
+            { ImVec4(0.060f, 0.045f, 0.105f, 1.0f), ImVec4(0.215f, 0.125f, 0.205f, 1.0f) },
+            { ImVec4(0.035f, 0.045f, 0.100f, 1.0f), ImVec4(0.105f, 0.140f, 0.270f, 1.0f) },
+        };
+        const Air& air = kMoods[std::clamp(mood, 0, static_cast<int>(std::size(kMoods)) - 1)];
+        Sky(pen, width, top, air, shift);
+        Hills(pen, width, top, air, shift);
+        Ground(pen, width, depth);
+        Fireflies(pen, width, top);
     }
 
     void Sparks(const Pen& pen, float x, float y, float age, const ImVec4& color)
@@ -351,6 +412,27 @@ namespace Tutorial
             const float near = 0.5f + 0.7f * age;
             const float far = near + 0.28f * (1.0f - age);
             pen.Line(x + near * std::cos(angle), y + near * std::sin(angle), x + far * std::cos(angle), y + far * std::sin(angle), 0.09f, fading);
+        }
+    }
+
+    void Glow(const Pen& pen, float x, float y, float wide, float tall, const ImVec4& color)
+    {
+        constexpr int kCorners = 28;
+        const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+        const ImU32 edge = ImGui::GetColorU32(WithAlpha(color, 0.0f));
+        pen.List->PrimReserve(kCorners * 3, kCorners + 1);
+        const unsigned middle = pen.List->_VtxCurrentIdx;
+        for (int i = 0; i < kCorners; ++i)
+        {
+            pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(middle));
+            pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(middle + 1 + i));
+            pen.List->PrimWriteIdx(static_cast<ImDrawIdx>(middle + 1 + (i + 1) % kCorners));
+        }
+        pen.List->PrimWriteVtx(pen.At(x, y), white, ImGui::GetColorU32(color));
+        for (int i = 0; i < kCorners; ++i)
+        {
+            const float angle = 2.0f * kPi * static_cast<float>(i) / kCorners;
+            pen.List->PrimWriteVtx(pen.At(x + wide * std::cos(angle), y + tall * std::sin(angle)), white, edge);
         }
     }
 

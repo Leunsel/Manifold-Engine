@@ -970,7 +970,7 @@ A crash writes a minidump and a short report into `crashes`.
 
 ## Tutorials
 
-Help → Tutorial and Help → Game Tutorial start two programs to practise on. The first one teaches one technique per step: scanning for known, unknown and fractional values, finding the code that writes a value, pointers, code injection and code shared by friend and foe. The second one is a small game with three levels that cannot be won fairly. Both check the work itself: a button that is switched on from outside does not open the next step. [TUTORIALS.md](TUTORIALS.md) describes how.
+Help → Tutorial and Help → Game Tutorial start two programs to practise on. The first one teaches one technique per step: scanning for known, unknown and fractional values, finding the code that writes a value, pointers, code injection and code shared by friend and foe. The second one is a small game with six levels that cannot be won fairly and that get harder: freezing a value, moving through the world, telling friend from foe, a number that is encrypted, objects in a ring of pointers that move all the time, and code that checks itself. Hints of the last three come one at a time. Both check the work itself: a button that is switched on from outside does not open the next step. [TUTORIALS.md](TUTORIALS.md) describes how.
 
 ## Updates
 

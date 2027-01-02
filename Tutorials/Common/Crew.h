@@ -1,5 +1,7 @@
 #pragma once
 
+#include "UI/Theme.h"
+
 #include "imgui.h"
 
 namespace Tutorial
@@ -43,17 +45,33 @@ namespace Tutorial
     float Scatter(int index);
 
     // The figures stand at the zero of their pen and look to the right. Step is how far they have walked.
-    // You: a small chip with a face, 1.2 wide and 1.6 high.
-    void Chip(const Pen& pen, Face face, float step, bool hit);
+    // You: a small chip with a face, 1.2 wide and 1.6 high. Your friend has another colour.
+    void Chip(const Pen& pen, Face face, float step, bool hit, const ImVec4& color = ManifoldTheme::Accent);
     // Its cannon, pushed back by `recoil` (0 to 1).
     void Cannon(const Pen& pen, float recoil);
     // The other side: a round bug with feelers.
     void Bug(const Pen& pen, Face face, float step, bool hit);
 
-    // Night, hills and trees up to `top`, and the ground below. Shift moves the hills, the far ones less.
+    // An owl, 2 wide and 2.4 high, by the light of a lamp (0 to 1). It looks from -1 (left) to 1, asleep it does not look at all.
+    void Owl(const Pen& pen, float look, bool asleep, float lamp);
+
+    struct Air
+    {
+        ImVec4 High;
+        ImVec4 Low;
+    };
+
+    // Stars, clouds and a moon of that size at a share of the picture.
+    void Sky(const Pen& pen, float width, float top, const Air& air, float shift, const ImVec2& moon = ImVec2(0.76f, 0.80f), float size = 0.075f);
+    // A board with grass on it.
+    void Ground(const Pen& pen, float width, float depth, const ImVec4& grass = ManifoldTheme::Accent);
+    void Fireflies(const Pen& pen, float width, float top);
+    // All of that with two rows of hills up to `top`, and the ground below. Shift moves the hills, the far ones less.
     void Night(const Pen& pen, float width, float top, float depth, int mood, float shift);
     // Age runs from 0 to 1.
     void Sparks(const Pen& pen, float x, float y, float age, const ImVec4& color);
+    // Light that is strongest in its middle and gone at its edge.
+    void Glow(const Pen& pen, float x, float y, float wide, float tall, const ImVec4& color);
     void Dizzy(const Pen& pen, float x, float y);
     void Confetti(const Pen& pen, float width, float top);
     // A rounded bar that is filled as far as `share` says.

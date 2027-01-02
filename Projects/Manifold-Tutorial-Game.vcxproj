@@ -109,6 +109,7 @@
     <ClCompile Include="..\Tutorials\Common\Shell.cpp" />
     <ClCompile Include="..\Tutorials\Game\Field.cpp" />
     <ClCompile Include="..\Tutorials\Game\Main.cpp" />
+    <ClCompile Include="..\Tutorials\Game\Places.cpp" />
     <ClCompile Include="..\Tutorials\Game\World.cpp" />
     <ClCompile Include="..\Source\Layout\Audit.cpp" />
     <ClCompile Include="..\Source\Layout\Components.cpp" />
@@ -127,6 +128,7 @@
     <ClInclude Include="..\Tutorials\Common\Look.h" />
     <ClInclude Include="..\Tutorials\Common\Shell.h" />
     <ClInclude Include="..\Tutorials\Game\Field.h" />
+    <ClInclude Include="..\Tutorials\Game\Places.h" />
     <ClInclude Include="..\Tutorials\Game\World.h" />
   </ItemGroup>
   <ItemGroup>

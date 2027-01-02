@@ -11,9 +11,12 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -24,15 +27,20 @@ namespace Tutorial
 {
     namespace
     {
-        // The places of the ledger. Level 2 adds who fell (1 left, 2 right), level 3 one bit for every lamp.
-        constexpr std::uint32_t kText1 = 0;
-        constexpr std::uint32_t kPlay1 = 1;
-        constexpr std::uint32_t kText2 = 2;
-        constexpr std::uint32_t kPlay2 = 3;
-        constexpr std::uint32_t kText3 = kPlay2 + 3;
-        constexpr std::uint32_t kPlay3 = 7;
         constexpr std::uint32_t kAllLamps = (1u << kLamps) - 1;
-        constexpr std::uint32_t kEnd = kPlay3 + kAllLamps + 1;
+        constexpr std::uint32_t kBothFell = 3;
+
+        // How many places a level has in the ledger. What is done of it is how far its place lies behind the first: one bit for every
+        // lamp, one for each of two who fell (1 the first, 2 the second), 1 while the boss mends his shield, the rounds the hive lost.
+        constexpr std::uint32_t kPlaces[kLevels] = { 1, kAllLamps + 1, kBothFell, 2, kRounds, kBothFell + 1 };
+        // Every level's text lies before its places, the page of the end behind the last.
+        constexpr auto kText = [] {
+            std::array<std::uint32_t, kLevels + 1> texts{};
+            for (int i = 0; i < kLevels; ++i)
+                texts[i + 1] = texts[i] + 1 + kPlaces[i];
+            return texts;
+        }();
+        constexpr std::uint32_t kEnd = kText[kLevels];
 
         constexpr int kLeft = 1;
         constexpr int kRight = 2;
@@ -42,39 +50,58 @@ namespace Tutorial
         constexpr float kShotSpeed = 24.0f;
         constexpr float kOthersPause = 1.0f;
         constexpr int kOthersShot = 2;
+        // ∑ Shorter than your pause: nobody shoots again before the shield is whole.
+        constexpr float kMend = 0.3f;
+        static_assert(kMend < kPause);
+        constexpr float kBehind = 3.4f;
+        // The owl reads the whole code in about half a second.
+        constexpr int kReads = 4;
         constexpr float kStrange = 1000.0f;
+        constexpr float kNoteTime = 4.0f;
 
         enum Note
         {
             kNoNote,
             kShotDown,
             kCaught,
-            kTooStrange
+            kTooStrange,
+            kNoShield,
+            kFriendHit,
+            kFound
         };
 
+        // 0 for a text.
         int LevelOf(std::uint32_t place)
         {
-            if (place == kPlay1)
-                return 1;
-            if (place >= kPlay2 && place < kText3)
-                return 2;
-            return place >= kPlay3 && place < kEnd ? 3 : 0;
+            for (int level = 1; level <= kLevels; ++level)
+            {
+                if (place > kText[level - 1] && place < kText[level])
+                    return level;
+            }
+            return 0;
         }
 
-        // The level a text leads to, 4 for the last page.
+        // The level a text leads to, one more than there are for the last page.
         int TextOf(std::uint32_t place)
         {
-            if (place == kText1)
-                return 1;
-            if (place == kText2)
-                return 2;
-            return place == kText3 ? 3 : 4;
+            return static_cast<int>(std::find(std::begin(kText), std::end(kText), place) - std::begin(kText)) + 1;
+        }
+
+        constexpr std::uint32_t PlayOf(int level)
+        {
+            return kText[level - 1] + 1;
         }
 
         unsigned DoneOf(std::uint32_t place)
         {
             const int level = LevelOf(place);
-            return level == 2 ? place - kPlay2 : level == 3 ? place - kPlay3 : 0;
+            return level ? place - PlayOf(level) : 0;
+        }
+
+        bool Fell(std::uint32_t place, int who)
+        {
+            const int level = LevelOf(place);
+            return (level == kTwo || level == kOwl) && (DoneOf(place) >> who & 1) != 0;
         }
 
         // The highest stone between the two heights, -1 for none.
@@ -82,7 +109,7 @@ namespace Tutorial
         {
             constexpr float kNear = 0.001f;
             int found = -1;
-            for (int i = 0; i < (level == 3 ? kStoneCount : 1); ++i)
+            for (int i = 0; i < (level == kDoorLevel ? kStoneCount : 1); ++i)
             {
                 const Stone& stone = kStones[i];
                 if (x >= stone.Left && x <= stone.Right && from >= stone.Top - kNear && to <= stone.Top && (found < 0 || stone.Top > kStones[found].Top))
@@ -131,45 +158,107 @@ namespace Tutorial
                     return std::nullopt;
                 Cast cast{ world, m_arena.Check(world->You), {}, CountOf(level) };
                 bool whole = cast.You && Sane(*cast.You);
-                for (int i = 0; i < cast.Count; ++i)
+                Fighter* next = world->Others[0];
+                for (int i = 0; i < cast.Count && whole; ++i)
                 {
-                    cast.Others[i] = m_arena.Check(world->Others[i]);
-                    whole = whole && cast.Others[i] && Sane(*cast.Others[i]);
+                    Fighter* const other = level == kHive ? m_hive.Check(next) : m_arena.Check(world->Others[i]);
+                    whole = other && other != cast.You && Sane(*other) && (level != kHive || std::find(cast.Others, cast.Others + i, other) == cast.Others + i);
+                    cast.Others[i] = other;
+                    next = whole ? other->Next : nullptr;
                 }
+                // ∑ A ring that was cut shorter would be a hive with fewer bugs.
+                whole = whole && (level != kHive || next == cast.Others[0]);
                 return whole ? std::optional<Cast>(cast) : std::nullopt;
+            }
+
+            static void Place(Fighter& fighter, int side, float x, float facing)
+            {
+                // ∑ Alone in a ring: the script of the hive may still run when somebody else is hit.
+                fighter = { .X = x, .Health = kFull, .Shells = side == kYou ? kMagazine : 0, .Side = side, .Facing = facing, .Walk = 8.0f, .Jump = kJump, .Gravity = kGravity, .Next = &fighter };
+            }
+
+            // Who stands where and how healthy they are is new every time.
+            static void Settle(const Cast& cast)
+            {
+                constexpr int kLeast = 60;
+                std::random_device random;
+                int places[kSwarm];
+                for (int i = 0; i < kSwarm; ++i)
+                    places[i] = i;
+                std::shuffle(std::begin(places), std::end(places), random);
+                for (int i = 0; i < kSwarm; ++i)
+                {
+                    Place(*cast.Others[i], kThem, 9.5f + 3.0f * static_cast<float>(places[i]), -1.0f);
+                    cast.Others[i]->Health = kLeast + static_cast<int>(random() % (kMostInHive - kLeast + 1));
+                    cast.Others[i]->Next = cast.Others[(i + 1) % kSwarm];
+                }
+                cast.Field->Others[0] = cast.Others[0];
+                cast.Field->Swap = kSwapTime;
             }
 
             static void Arrange(const Cast& cast, int level)
             {
-                const auto place = [](Fighter& fighter, int side, float x, float facing) {
-                    fighter = { .X = x, .Health = kFull, .Shells = side == kYou ? kMagazine : 0, .Side = side, .Facing = facing, .Walk = 8.0f, .Jump = kJump, .Gravity = kGravity };
-                };
                 *cast.Field = { .Level = level };
-                place(*cast.You, kYou, level == 2 ? 12.0f : 3.0f, 1.0f);
-                for (int i = 0; i < cast.Count; ++i)
-                    place(*cast.Others[i], kThem, level == 2 && i == 0 ? 2.5f : 21.5f, level == 2 && i == 0 ? 1.0f : -1.0f);
+                Place(*cast.You, kYou, level == kTwo ? 12.0f : level == kOwl ? 6.0f : 3.0f, 1.0f);
                 for (int i = 0; i < kGuards; ++i)
                     cast.Field->Guards[i] = { kPosts[i].Right, i == 0 ? 4.0f : 0.8f };
+                switch (level)
+                {
+                case kShells:
+                    Place(*cast.Others[0], kThem, 21.5f, -1.0f);
+                    break;
+                case kTwo:
+                    Place(*cast.Others[0], kThem, 2.5f, 1.0f);
+                    Place(*cast.Others[1], kThem, 21.5f, -1.0f);
+                    break;
+                case kBoss:
+                    Place(*cast.Others[0], kThem, 19.5f, -1.0f);
+                    cast.Others[0]->Key = std::random_device()();
+                    cast.Others[0]->Health = static_cast<int>(kFull ^ cast.Others[0]->Key);
+                    break;
+                case kHive:
+                    Settle(cast);
+                    break;
+                case kOwl:
+                    Place(*cast.Others[0], kThem, 23.0f, -1.0f);
+                    Place(*cast.Others[1], kThem, 30.0f, -1.0f);
+                    Place(*cast.Others[kPip], kFriend, 2.5f, 1.0f);
+                    break;
+                default:
+                    break;
+                }
             }
 
-            static int CountOf(int level) { return level == 3 ? 0 : level; }
-
             // Everyone at the start again and at new addresses.
-            // ∑ The opponents of level 2 come back. The lamps of level 3 stay lit: walking the easy way once more teaches nothing.
+            // ∑ Whoever fell stands again. Only the lamps stay lit: walking the easy way once more teaches nothing.
             std::uint32_t Restart(std::uint32_t at, Note note)
             {
                 const int level = LevelOf(at);
-                if (!m_arena.Open())
+                if (!m_arena.Open() || (level == kHive && !m_hive.Open()))
                     return at;
-                const Cast cast{ m_arena.Place<World>(), m_arena.Place<Fighter>(), { m_arena.Place<Fighter>(), m_arena.Place<Fighter>() }, CountOf(level) };
+                Cast cast{ m_arena.Place<World>(), m_arena.Place<Fighter>(), {}, CountOf(level) };
+                for (int i = 0; i < cast.Count; ++i)
+                    cast.Others[i] = (level == kHive ? m_hive : m_arena).Place<Fighter>();
                 Arrange(cast, level);
                 cast.Field->You = cast.You;
-                for (int i = 0; i < cast.Count; ++i)
+                for (int i = 0; i < cast.Count && level != kHive; ++i)
                     cast.Field->Others[i] = cast.Others[i];
                 m_world = cast.Field;
                 m_note = note;
-                m_noteTime = 4.0f;
-                return level == 2 && at != kPlay2 && m_ledger.Move(at, kPlay2) ? kPlay2 : at;
+                m_noteTime = kNoteTime;
+                return level != kDoorLevel && at != PlayOf(level) && m_ledger.Move(at, PlayOf(level)) ? PlayOf(level) : at;
+            }
+
+            // The hive at new addresses.
+            void Swarm(Cast cast)
+            {
+                for (Fighter*& bug : cast.Others)
+                {
+                    // ∑ Whoever freezes the way to the old addresses finds nobody there who is still hurt.
+                    bug->Health = kMostInHive;
+                    bug = m_hive.Place<Fighter>();
+                }
+                Settle(cast);
             }
 
             std::uint32_t Step(std::uint32_t at)
@@ -183,7 +272,7 @@ namespace Tutorial
                     return Restart(at, m_arena.Check(m_world) && m_world->Level == level ? kTooStrange : kNoNote);
                 Fighter& you = *cast->You;
                 if (you.Health <= 0)
-                    return Restart(at, level == 3 ? kCaught : kShotDown);
+                    return Restart(at, level == kDoorLevel ? kCaught : kShotDown);
 
                 const float before = you.Y;
                 const float direction = static_cast<float>(((keys & kRight) != 0) - ((keys & kLeft) != 0));
@@ -196,22 +285,22 @@ namespace Tutorial
                 const int stone = StoneBetween(level, you.X, before, you.Y);
                 if (stone >= 0)
                     Task<Land>::Call(you, kStones[stone].Top);
-                return level == 3 ? Climb(at, *cast, stone) : Fight(at, *cast, keys);
+                return level == kDoorLevel ? Climb(at, *cast, stone) : Fight(at, *cast, keys);
             }
 
             bool Angry(std::uint32_t at, const Cast& cast) const
             {
-                return LevelOf(at) == 2 && (at != kPlay2 || cast.Others[0]->Health < kFull / 2 || cast.Others[1]->Health < kFull / 2);
+                return LevelOf(at) == kTwo && (DoneOf(at) != 0 || cast.Others[0]->Health < kFull / 2 || cast.Others[1]->Health < kFull / 2);
             }
 
-            static void Shoot(World& world, const Fighter& fighter, int side)
+            static void Shoot(World& world, const Fighter& fighter, int side, int target = 0)
             {
                 for (Shot& shot : world.Shots)
                 {
                     if (shot.Side == 0)
                     {
                         const float facing = fighter.Facing < 0.0f ? -1.0f : 1.0f;
-                        shot = { fighter.X + facing * 1.4f, fighter.Y + 1.0f, facing * kShotSpeed, side };
+                        shot = { fighter.X + facing * 1.4f, fighter.Y + 1.0f, facing * kShotSpeed, side, target };
                         return;
                     }
                 }
@@ -221,16 +310,25 @@ namespace Tutorial
             {
                 World& world = *cast.Field;
                 Fighter& you = *cast.You;
+                const int level = LevelOf(at);
+                if (level == kBoss)
+                    at = Mend(at, *cast.Others[0]);
+                else if (level == kOwl)
+                {
+                    const std::uint32_t now = Escort(at, cast);
+                    if (now != at || &world != m_world)
+                        return now;
+                }
                 // ∑ A shot flies nearly as long as your pause lasts. So a magazine without end and no pause alone do not bring both
                 //   opponents down in the second between two of their shots. Who changes one thing more, for example puts both at one place, does.
-                const bool flies = LevelOf(at) == 2 && std::any_of(std::begin(world.Shots), std::end(world.Shots), [](const Shot& shot) { return shot.Side == kYou; });
+                const bool flies = level == kTwo && std::any_of(std::begin(world.Shots), std::end(world.Shots), [](const Shot& shot) { return shot.Side == kYou; });
                 Task<Cool>::Call(you);
                 if (you.Shells <= 0)
                 {
                     if (you.Wait <= -kReload)
                     {
                         Task<Load>::Call(you);
-                        if (LevelOf(at) == 1)
+                        if (level == kShells)
                             Task<Repair>::Call(*cast.Others[0]);
                     }
                 }
@@ -239,12 +337,18 @@ namespace Tutorial
                     Task<Fire>::Call(you);
                     Shoot(world, you, kYou);
                     world.Alarm = 1;
+                    // ∑ No pause of theirs that could be frozen: your own shot is what brings the answer.
+                    for (int i = 0; i < kPip && level == kOwl; ++i)
+                    {
+                        for (int target = 0; target < 2 && !Fell(at, i); ++target)
+                            Shoot(world, *cast.Others[i], kThem, target);
+                    }
                 }
                 for (int i = 0; i < cast.Count; ++i)
                 {
                     Fighter& other = *cast.Others[i];
                     Task<Cool>::Call(other);
-                    if (LevelOf(at) == 2 && !(DoneOf(at) >> i & 1) && world.Alarm != 0 && other.Wait <= 0.0f)
+                    if (level == kTwo && !Fell(at, i) && world.Alarm != 0 && other.Wait <= 0.0f)
                     {
                         Task<Rest>::Call(other, kOthersPause);
                         Shoot(world, other, kThem);
@@ -256,12 +360,59 @@ namespace Tutorial
                         at = FlyYours(at, cast, shot);
                     else if (shot.Side != 0)
                         FlyTheirs(at, cast, shot);
-                    if (LevelOf(at) == 0)
+                    // ∑ A hive that was hit has moved: these addresses are the old ones.
+                    if (LevelOf(at) == 0 || (level == kHive && world.Others[0] != cast.Others[0]))
                         return at;
                     if (you.Health <= 0)
                         return Restart(at, kShotDown);
                 }
+                if (level == kHive)
+                {
+                    world.Swap -= kStep;
+                    if (!(world.Swap > 0.0f))
+                        Swarm(cast);
+                }
                 return at;
+            }
+
+            // The boss makes his shield whole again a moment after a hit.
+            // ∑ That he does is a place of the ledger: a pause frozen at nothing ends it at once, and one that never ends lets no shot through.
+            std::uint32_t Mend(std::uint32_t at, Fighter& boss)
+            {
+                const bool mends = DoneOf(at) != 0;
+                const bool broken = !mends && ShieldOf(boss) > kFull;
+                if (broken)
+                {
+                    m_note = kNoShield;
+                    m_noteTime = kNoteTime - kNoteOpens;
+                }
+                if (!broken && !(mends && !(boss.Wait > 0.0f)))
+                    return at;
+                Task<Scramble>::Call(boss, kFull, std::random_device()());
+                return mends && m_ledger.Move(at, at - 1) ? at - 1 : at;
+            }
+
+            // Your friend follows you, and the owl reads the code.
+            std::uint32_t Escort(std::uint32_t at, const Cast& cast)
+            {
+                Fighter& pip = *cast.Others[kPip];
+                if (pip.Health <= 0)
+                    return Restart(at, kFriendHit);
+                const Original& kept = Kept();
+                for (int i = 0; i < kReads; ++i)
+                    Task<Inspect>::Call(cast.Field->Owl, kept.Code, kept.Turned, kept.Size);
+                if (cast.Field->Owl.Found != 0)
+                {
+                    Restore();
+                    return Restart(at, kFound);
+                }
+                const float away = cast.You->X - pip.X;
+                const float direction = std::fabs(away) > (pip.SpeedX != 0.0f ? kBehind * 0.75f : kBehind) ? std::copysign(1.0f, away) : 0.0f;
+                Task<Walk>::Call(pip, direction, FieldWidth(kOwl));
+                if (direction != 0.0f)
+                    Task<Turn>::Call(pip, direction);
+                const bool there = std::fabs(cast.You->X - kDoor) < kDoorHalf && std::fabs(pip.X - kDoor) < kDoorHalf + kBehind && cast.You->Y < kBodyHeight && pip.Y < kBodyHeight;
+                return DoneOf(at) == kBothFell && there && m_ledger.Move(at, kEnd) ? kEnd : at;
             }
 
             std::uint32_t FlyYours(std::uint32_t at, const Cast& cast, Shot& shot)
@@ -269,27 +420,59 @@ namespace Tutorial
                 shot.X += shot.Speed * kStep;
                 if (!(shot.X > 0.0f && shot.X < FieldWidth(cast.Field->Level)))
                     shot.Side = 0;
-                for (int i = 0; i < cast.Count && shot.Side != 0; ++i)
+                const int level = LevelOf(at);
+                for (int i = 0; i < (level == kOwl ? kPip : cast.Count) && shot.Side != 0; ++i)
                 {
                     Fighter& other = *cast.Others[i];
-                    if ((DoneOf(at) >> i & 1) || !(std::fabs(shot.X - other.X) < 1.0f && shot.Y >= other.Y && shot.Y <= other.Y + kBodyHeight))
+                    if (Fell(at, i) || !(std::fabs(shot.X - other.X) < (level == kBoss ? kBossHalf : 1.0f) && shot.Y >= other.Y && shot.Y <= other.Y + kBodyHeight))
                         continue;
                     shot.Side = 0;
+                    if (level == kBoss)
+                        return HitBoss(at, other);
+                    const int before = other.Health;
                     Task<Damage>::Call(other, kShot);
-                    if (other.Health <= 0 && m_ledger.Move(at, at + (1u << i)))
+                    if (level == kHive)
+                        return HitHive(at, cast);
+                    // ∑ Code that does nothing to them wins nothing either, also when their health was typed in.
+                    if (other.Health < before && other.Health <= 0 && m_ledger.Move(at, at + (1u << i)))
                         at += 1u << i;
                 }
                 return at;
             }
 
-            // Their shots follow you.
+            std::uint32_t HitBoss(std::uint32_t at, Fighter& boss)
+            {
+                const unsigned shield = ShieldOf(boss);
+                if (DoneOf(at) != 0 || shield > kFull)
+                    return at;
+                const int left = std::max(static_cast<int>(shield) - kShot, 0);
+                Task<Scramble>::Call(boss, left, std::random_device()());
+                Task<Rest>::Call(boss, kMend);
+                // ∑ Code that makes the shield small before it is mixed does so with what is left as well.
+                const std::uint32_t to = left == 0 || ShieldOf(boss) == 0 ? kText[kBoss] : at + 1;
+                return m_ledger.Move(at, to) ? to : at;
+            }
+
+            // ∑ All of them at the moment of one hit: whoever lies there while another is awake would be up again before the next shot.
+            std::uint32_t HitHive(std::uint32_t at, const Cast& cast)
+            {
+                const bool all = std::all_of(std::begin(cast.Others), std::end(cast.Others), [](const Fighter* bug) { return bug->Health <= 0; });
+                if (all && m_ledger.Move(at, at + 1))
+                    ++at;
+                if (LevelOf(at) == kHive)
+                    Swarm(cast);
+                return at;
+            }
+
+            // Their shots follow you or your friend.
             void FlyTheirs(std::uint32_t at, const Cast& cast, Shot& shot) const
             {
-                Fighter& you = *cast.You;
-                const float x = you.X - shot.X;
-                const float y = you.Y + kBodyHeight / 2.0f - shot.Y;
+                Fighter& victim = LevelOf(at) == kOwl && shot.Target != 0 ? *cast.Others[kPip] : *cast.You;
+                const float x = victim.X - shot.X;
+                const float y = victim.Y + kBodyHeight / 2.0f - shot.Y;
                 const float away = std::sqrt(x * x + y * y);
-                const float reach = kShotSpeed * kStep;
+                // ∑ Nobody is out of their reach: from farther away than a field is wide a shot gets as fast as it takes.
+                const float reach = (away > FieldWidth(kOwl) ? away * 3.0f : kShotSpeed) * kStep;
                 if (away > reach + kBodyHalf)
                 {
                     shot.X += x / away * reach;
@@ -297,8 +480,8 @@ namespace Tutorial
                     return;
                 }
                 shot.Side = 0;
-                // ∑ All of your health at once, however much that is: a value that is written back ten times a second comes too late.
-                Task<Damage>::Call(you, Angry(at, cast) ? you.Health : kOthersShot);
+                // ∑ All of the health at once, however much that is: a value that is written back ten times a second comes too late.
+                Task<Damage>::Call(victim, LevelOf(at) == kOwl || Angry(at, cast) ? victim.Health : kOthersShot);
             }
 
             std::uint32_t Climb(std::uint32_t at, const Cast& cast, int stone)
@@ -314,11 +497,11 @@ namespace Tutorial
                 }
                 if (you.Health <= 0)
                     return Restart(at, kCaught);
-                const std::uint32_t lit = stone >= 1 && stone <= kLamps ? kPlay3 + (DoneOf(at) | 1u << (stone - 1)) : at;
+                const std::uint32_t lit = stone >= 1 && stone <= kLamps ? PlayOf(kDoorLevel) + (DoneOf(at) | 1u << (stone - 1)) : at;
                 if (lit != at && m_ledger.Move(at, lit))
                     at = lit;
-                if (stone == 0 && DoneOf(at) == kAllLamps && std::fabs(you.X - kDoor) < kDoorHalf && m_ledger.Move(at, kEnd))
-                    at = kEnd;
+                if (stone == 0 && DoneOf(at) == kAllLamps && std::fabs(you.X - kDoor) < kDoorHalf && m_ledger.Move(at, kText[kDoorLevel]))
+                    at = kText[kDoorLevel];
                 return at;
             }
 
@@ -347,6 +530,8 @@ namespace Tutorial
 
             Ledger m_ledger{ kEnd + 1 };
             Arena m_arena;
+            // ∑ The hive moves all the time. In a place of its own it never comes to where you and the world are.
+            Arena m_hive;
             World* m_world = nullptr;
             double m_rest = 0.0;
             // The keys: down in the window, held by a command, pressed by a command for one step.
@@ -358,7 +543,7 @@ namespace Tutorial
             std::uint32_t m_page = 0;
             bool m_whole = true;
             int m_note = kNoNote;
-            float m_noteTime = 0.0f;
+            float m_noteTime = 0.0f;  // what is left of kNoteTime
         };
 
         // Keys as on a keyboard, and what they do.
@@ -374,7 +559,7 @@ namespace Tutorial
             const char* Story;
             const char* Goal;
             Key Keys[3];
-            const char* Hint[5];
+            const char* Hint[5];  // from the boss on, one after the other
         };
 
         constexpr LevelText kTexts[] = {
@@ -386,7 +571,16 @@ namespace Tutorial
                     "Double-click the address to put it into the address list. The box in front of it freezes the value, and the magazine does not get empty any more.",
                     "The code is another way: right-click the address, choose Find Out What Writes to This Address and shoot. Right-click the instruction in the new window, choose Show in the Disassembler, right-click it there and choose Replace with Code That Does Nothing.",
                     "The shield is a value too." } },
-            { "Level 2: Two Against One",
+            { "Level 2: The Locked Door",
+                "The door opens when all six lamps are lit. A lamp lights up when you stand on its platform, and it stays lit. The guards are prickly and end your try when they touch you. Platform 6 is too high for a jump, and on the only step below it stands a guard who leaves no room for you.",
+                "Light all six lamps and walk to the open door.",
+                { { { "A", "D" }, "or the arrow keys walk" }, { { "Space", "W" }, "or Up jumps" } },
+                { "The picture shows your place: x to the right and y upwards. Both are values of the type Float. Scan for x, walk a little and scan for the new number. y comes 4 bytes after x.",
+                    "Write another place into them: x 32 and y 13 are in the air above platform 6.",
+                    "Tools > Structure Dissect at the address of x shows what else belongs to you. Some of these numbers never change: how fast you walk, how strong you jump and how heavy you are.",
+                    "Or look at the guards: find out what writes to your health when one of them touches you.",
+                    "The speedhack, below the scan options, makes the guard on the ground slow. It does not make you jump higher." } },
+            { "Level 3: Two Against One",
                 "You stand between two bugs, and their shots always find you. A hit takes 2 from your health. As soon as one of them has less than half of its health left, both get angry: from then on a single hit takes all the health you have. They do not shoot before you do. Only one of your shots can be in the air.",
                 "Shoot both of them down while you live.",
                 { { { "Space" }, "or a click into the picture shoots to the side you look at" }, { { "A", "D" }, "or the arrow keys turn you and walk" }, { { "W" }, "or Up jumps" } },
@@ -395,15 +589,33 @@ namespace Tutorial
                     "So the code has to look at who is hit. Everyone has the same structure in memory, and one number in it says who is who: 1 for you, 2 for them. Find Out What Addresses This Instruction Accesses lists everyone who was hit; Tools > Structure Dissect shows two of these addresses side by side.",
                     "Right-click the instruction in the disassembler and choose Create Script > Code injection. In the script, compare that number and jump over the instruction when it is you.",
                     "After a defeat everyone lies at a new address. The code stays where it is." } },
-            { "Level 3: The Locked Door",
-                "The door opens when all six lamps are lit. A lamp lights up when you stand on its platform, and it stays lit. The guards are prickly and end your try when they touch you. Platform 6 is too high for a jump, and on the only step below it stands a guard who leaves no room for you.",
-                "Light all six lamps and walk to the open door.",
-                { { { "A", "D" }, "or the arrow keys walk" }, { { "Space", "W" }, "or Up jumps" } },
-                { "The picture shows your place: x to the right and y upwards. Both are values of the type Float. Scan for x, walk a little and scan for the new number. y comes 4 bytes after x.",
-                    "Write another place into them: x 32 and y 13 are in the air above platform 6.",
-                    "Tools > Structure Dissect at the address of x shows what else belongs to you. Some of these numbers never change: how fast you walk, how strong you jump and how heavy you are.",
-                    "Or look at the guards: find out what writes to your health when one of them touches you.",
-                    "The speedhack, below the scan options, makes the guard on the ground slow. It does not make you jump higher." } }
+            { "Level 4: The Scrambled Shield",
+                "King Mumble is the fattest bug of them all, and he trusts nobody. He never writes down how much of his shield is left: he mixes the number with a key, and after every hit he takes a new one. A hit takes 15 from the shield. Before you can shoot again it is whole, and while he mends it your shots bounce off.",
+                "Hit the king so that nothing is left of his shield.",
+                { { { "Space" }, "or a click into the picture shoots" }, { { "A", "D" }, "or the arrow keys walk" }, { { "W" }, "or Up jumps" } },
+                { "The number in the picture is nowhere in memory, so you can not scan for it. But what stands there instead changes with every hit and rests in between, and a scan does not have to know a number for that.",
+                    "Value type 4 bytes, scan type Unknown initial value. Shoot once, wait a moment and scan for Changed value. Do nothing and scan for Unchanged value. After six rounds or so only about ten addresses are left. Two of them lie close together and, shown as hexadecimal, are almost the same number: you have found them.",
+                    "Find Out What Writes to This Address shows the instruction that writes the number. Look at what happens to it just above: xor mixes it with the key, and the key goes to the other address.",
+                    "The same xor takes the key away again: number xor key is the shield. So key xor 10 is a shield of 10, and the next hit takes it all. What fits no key at all he notices, and mends.",
+                    "Or stay with the code: above the xor the shield is still a plain number in a register. There it can become a number up to 15 before he mixes it, and the next hit takes it all." } },
+            { "Level 5: The Hive",
+                "Five bugs live in one hive and look after each other: whoever falls is up again at once as long as one of them is awake. After every hit, and every second anyway, they swap their places and are healthy again. How healthy that is, is their secret.",
+                "Bring all five down with a single shot, and do it three times.",
+                { { { "Space" }, "or a click into the picture shoots" }, { { "A", "D" }, "or the arrow keys walk" }, { { "W" }, "or Up jumps" } },
+                { "They swap their places in memory too. An address you have found is worth nothing a second later, but the code that takes health away is still the same as in level 3, and it always knows who was hit.",
+                    "Find Out What Addresses This Instruction Accesses at that code shows where a bug lay when you hit it. Nobody cleans up there: Tools > Structure Dissect still shows what it was made of. One of the numbers looks like an address.",
+                    "That number is the address of the next bug. Follow it from bug to bug, and after the fifth you are back at the first.",
+                    "So one bug leads to all of them. A script at the instruction can go round the ring: set the health of a bug to 0, load the address of the next one, and go on until it is the one you started with.",
+                    "It works without a script as well. Pointer Scan for the address of your shells with 2 levels finds the world of the game: a pointer that begins with Manifold-Tutorial-Game.exe leads there, and 8 bytes after the pointer to you stands the one to the first bug. Add five addresses with Pointer Offsets, each with one step more along the ring, and freeze the health of all five at 0." } },
+            { "Level 6: The Watchful Owl",
+                "Your friend Pip comes along. The two bugs before the door answer each of your shots with one at you and one at Pip, and a single hit takes all the health there is. Above them sits an owl. She does not look at you: she reads the code of the game, round after round. What is not as it was, she puts back, and everyone starts again.",
+                "Shoot both bugs down and bring Pip to the open door.",
+                { { { "Space" }, "or a click into the picture shoots" }, { { "A", "D" }, "or the arrow keys walk, Pip follows" }, { { "W" }, "or Up jumps" } },
+                { "Your script from level 3 does not survive here, and would not be enough. Before you change any code, the owl has to stop.",
+                    "She can only find a change by reading. Code has an address like every value, and somebody who reads there can be found like somebody who reads your health.",
+                    "Add the address of an instruction of the game to the address list, for example the one that takes health away, and choose Find Out What Accesses This Address. Running an instruction is not reading it, so only the owl is left. By default a breakpoint sits in a debug register and leaves the code as it is. One that is written into the code (int3) is a change as well, and she takes it out.",
+                    "Look at her code in the disassembler: she compares a byte with what it was and makes a note when they differ. One change is enough to keep her from ever noting anything, this one included.",
+                    "Then the health: there are three sides now, 1 for you, 2 for them and 3 for Pip. A script that only looks for you lets Pip down." } }
         };
 
         const char* NoteText(int note)
@@ -413,6 +625,9 @@ namespace Tutorial
             case kShotDown: return "Ouch! You were shot down. Everyone starts again, at new addresses.";
             case kCaught: return "Prickly! A guard caught you. You start again, the lamps stay lit.";
             case kTooStrange: return "Nobody can play with these values. You start again.";
+            case kNoShield: return "This number does not fit his key. The king shakes his head and mends his shield.";
+            case kFriendHit: return "Pip was hit! Everyone starts again, at new addresses.";
+            case kFound: return "Hoo! The owl found a change in the code and put it back. Everyone starts again.";
             default: return nullptr;
             }
         }
@@ -445,10 +660,18 @@ namespace Tutorial
             if (HintHeader())
             {
                 ImGui::Indent();
-                for (const char* line : kTexts[level - 1].Hint)
+                // The first levels tell it all. Later one hint leads to the next, and the last one tells the way.
+                static int opened[kLevels + 1];
+                const auto& hints = kTexts[level - 1].Hint;
+                const int count = static_cast<int>(std::count_if(std::begin(hints), std::end(hints), [](const char* line) { return line != nullptr; }));
+                const int shown = level < kBoss ? count : std::min(opened[level] + 1, count);
+                for (int i = 0; i < shown; ++i)
+                    Paragraphs(hints[i], ManifoldTheme::Label);
+                if (shown < count)
                 {
-                    if (line)
-                        Paragraphs(line, ManifoldTheme::Label);
+                    const std::string more = "Another Hint (" + std::to_string(shown) + " of " + std::to_string(count) + ")";
+                    if (Layout::Button(more, Layout::ButtonKind::Normal))
+                        ++opened[level];
                 }
                 ImGui::Unindent();
             }
@@ -460,13 +683,27 @@ namespace Tutorial
             const float room = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - ImGui::GetCursorScreenPos().y - ImGui::GetFontSize() * 0.5f;
             if (room < ImGui::GetFontSize() * 9.0f)
                 return;
-            World world{};
-            Fighter crew[3]{};
-            const Cast cast{ &world, &crew[0], { &crew[1], &crew[2] }, CountOf(level) };
-            Arrange(cast, level);
-            if (won)
-                crew[0].X = kDoor;
-            DrawField(&cast, { .Level = level, .Done = won ? kAllLamps : 0, .Won = won }, room);
+            // ∑ The hive settles anew in every picture, so it is arranged once for each page.
+            static World world{};
+            static Fighter crew[kSwarm + 1]{};
+            static int shown = 0;
+            Cast cast{ &world, &crew[0], {}, CountOf(level) };
+            for (int i = 0; i < cast.Count; ++i)
+                cast.Others[i] = &crew[i + 1];
+            if (const int page = won ? -level : level; page != shown)
+            {
+                shown = page;
+                Arrange(cast, level);
+                world.Swap = kSwapTime / 2.0f;
+                if (won)
+                {
+                    crew[0].X = kDoor + 0.4f;
+                    crew[kPip + 1].X = kDoor - 1.0f;
+                }
+            }
+            // As fast as in the game, and at leisure when it is over.
+            world.Owl.At = static_cast<int>(Phase(won ? 0.3f : 2.0f) * static_cast<float>(Kept().Size));
+            DrawField(&cast, { .Level = level, .Done = won ? kBothFell : 0, .Won = won, .Code = Kept().Size }, room);
         }
 
         void ShowChanged(Footer& footer)
@@ -479,18 +716,19 @@ namespace Tutorial
         void Game::ShowText()
         {
             const int level = TextOf(m_page);
-            Footer footer{ level < 4 ? ICON_FA_PLAY "  Play" : nullptr, Layout::ButtonKind::Accent, m_whole, "", "", {} };
+            const bool end = level > kLevels;
+            Footer footer{ !end ? ICON_FA_PLAY "  Play" : nullptr, Layout::ButtonKind::Accent, m_whole, "", "", {} };
             if (!m_whole)
                 ShowChanged(footer);
             BeginPage(62.0f);
-            Header(level == 4 ? ICON_FA_TROPHY : ICON_FA_GAMEPAD, level == 4 ? "All Three Levels Are Won" : level == 1 ? "A Game to Cheat In" : kTexts[level - 1].Title, nullptr, level, 3);
+            Header(end ? ICON_FA_TROPHY : ICON_FA_GAMEPAD, end ? "All Six Levels Are Won" : level == 1 ? "A Game to Cheat In" : kTexts[level - 1].Title, nullptr, level, kLevels);
             BeginBody(footer);
-            if (level == 2 || level == 3)
-                Banner(level == 2 ? "Level 1 is won!" : "Level 2 is won!", true);
-            if (level == 4)
+            if (level > 1 && !end)
+                Banner(("Level " + std::to_string(level - 1) + " is won!").c_str(), true);
+            if (end)
             {
-                Paragraphs("You found values and froze them, changed what the code does, told friend from foe in a structure and moved yourself through a world that was built to stop you. Other programs are bigger, but the work is the same.\n\n"
-                    "Every level has more than one way through. Start the tutorial again and try another one: win level 1 with the code instead of a frozen value, or level 3 without writing your place.\n\n"
+                Paragraphs("You froze values and moved yourself through a world that was built to stop you. You told friend from foe, read a number nobody writes down, went round a ring of pointers and sent a guard of the code to sleep. Other programs are bigger, but the work is the same.\n\n"
+                    "Every level has more than one way through. Start the tutorial again and try another one: win level 2 without writing your place, level 4 without any code, or level 5 without a script.\n\n"
                     "A script in the address list keeps a change you want to use again. File > Save writes it to a table.", ManifoldTheme::Label);
             }
             else
@@ -498,7 +736,7 @@ namespace Tutorial
                 const LevelText& text = kTexts[level - 1];
                 if (level == 1)
                 {
-                    Paragraphs("Three small levels, and playing well wins none of them. Open this program in Manifold Engine (Process > Open Process) and change the game until you can win.\n\n"
+                    Paragraphs("Six small levels, each one harder than the last, and playing well wins none of them. Open this program in Manifold Engine (Process > Open Process) and change the game until you can win.\n\n"
                         "The whole game world is yours: every value, every pointer and the code that works with them. The tutorial only looks at what happens in the game. A level is won when you really do there what the goal says.\n\n", ManifoldTheme::Label);
                     Layout::Heading(text.Title);
                 }
@@ -508,7 +746,7 @@ namespace Tutorial
                 ShowKeys(text);
                 ShowHint(level);
             }
-            ShowPreview(std::min(level, 3), level == 4);
+            ShowPreview(std::min(level, static_cast<int>(kLevels)), end);
             EndBody();
             if (EndPage(footer))
                 Next();
@@ -522,10 +760,10 @@ namespace Tutorial
             if (!m_whole)
                 ShowChanged(footer);
             BeginPage(1000.0f);
-            Header(ICON_FA_GAMEPAD, text.Title, nullptr, level, 3);
+            Header(ICON_FA_GAMEPAD, text.Title, nullptr, level, kLevels);
             BeginBody(footer);
             const auto cast = Look(level);
-            const Scene scene{ level, DoneOf(m_page), cast && Angry(m_page, *cast), m_noteTime > 0.0f ? NoteText(m_note) : nullptr, 4.0f - m_noteTime, false };
+            const Scene scene{ level, DoneOf(m_page), cast && Angry(m_page, *cast), m_noteTime > 0.0f ? NoteText(m_note) : nullptr, kNoteTime - m_noteTime, false, Kept().Size };
             // An open hint takes its room from the picture. How much it needs is known from the last frame.
             static float hint = 0.0f;
             const float line = ImGui::GetFrameHeightWithSpacing();
@@ -542,7 +780,7 @@ namespace Tutorial
 
             const auto down = [](ImGuiKey a, ImGuiKey b) { return ImGui::IsKeyDown(a) || ImGui::IsKeyDown(b); };
             const int keys = (down(ImGuiKey_A, ImGuiKey_LeftArrow) ? kLeft : 0) | (down(ImGuiKey_D, ImGuiKey_RightArrow) ? kRight : 0) | (down(ImGuiKey_W, ImGuiKey_UpArrow) ? kLeap : 0) |
-                (click ? kShoot : 0) | (ImGui::IsKeyDown(ImGuiKey_Space) ? (level == 3 ? kLeap : kShoot) : 0);
+                (click ? kShoot : 0) | (ImGui::IsKeyDown(ImGuiKey_Space) ? (level == kDoorLevel ? kLeap : kShoot) : 0);
             // The key that pressed Play does not shoot.
             m_released = m_released || keys == 0;
             m_window = m_released ? keys : 0;
@@ -579,12 +817,21 @@ namespace Tutorial
             const Fighter& you = *cast->You;
             char text[400];
             int length = std::snprintf(text, sizeof(text), "level=%d x=%.2f y=%.2f health=%d", level, you.X, you.Y, you.Health);
-            if (level == 1)
-                std::snprintf(text + length, sizeof(text) - length, " shells=%d shield=%d", you.Shells, cast->Others[0]->Health);
-            else if (level == 2)
-                std::snprintf(text + length, sizeof(text) - length, " shells=%d left=%d right=%d angry=%d", you.Shells, cast->Others[0]->Health, cast->Others[1]->Health, Angry(*place, *cast));
-            else
-                std::snprintf(text + length, sizeof(text) - length, " lamps=%u guard=%.2f", DoneOf(*place), cast->Field->Guards[0].X);
+            if (level != kDoorLevel)
+                length += std::snprintf(text + length, sizeof(text) - length, " shells=%d", you.Shells);
+            char* const more = text + length;
+            const std::size_t left = sizeof(text) - length;
+            switch (level)
+            {
+            case kShells: std::snprintf(more, left, " shield=%d", cast->Others[0]->Health); break;
+            case kDoorLevel: std::snprintf(more, left, " lamps=%u guard=%.2f", DoneOf(*place), cast->Field->Guards[0].X); break;
+            case kTwo: std::snprintf(more, left, " left=%d right=%d angry=%d", cast->Others[0]->Health, cast->Others[1]->Health, Angry(*place, *cast)); break;
+            case kBoss: std::snprintf(more, left, " shield=%u mends=%u", ShieldOf(*cast->Others[0]), DoneOf(*place)); break;
+            case kHive: std::snprintf(more, left, " rounds=%u", DoneOf(*place)); break;
+            default:
+                std::snprintf(more, left, " first=%d second=%d pip=%d pipx=%.2f", cast->Others[0]->Health, cast->Others[1]->Health, cast->Others[kPip]->Health, cast->Others[kPip]->X);
+                break;
+            }
             return text;
         }
 
@@ -631,5 +878,7 @@ namespace Tutorial
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ LPWSTR, _In_ int)
 {
+    // Before anyone can change it.
+    Tutorial::Kept();
     return Tutorial::Run(instance, L"Manifold Engine Game Tutorial", 1000, 720, Tutorial::g_program);
 }
