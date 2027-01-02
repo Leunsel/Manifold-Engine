@@ -2285,6 +2285,51 @@ namespace Manifold::Tests
             CHECK_MSG(bottom - top < ImGui::GetFrameHeight() + 2.0f, "the lines of the placeholder are " + std::to_string(bottom - top) + " px long, its header is " + std::to_string(ImGui::GetFrameHeight()) + " px high");
         }
 
+        // Escape takes back what is selected in the console of the Lua window, and ImGui does not leave the rows with it: it drew its focus frame around them.
+        // In the menu of a row it closes the menu only. An arrow key scrolls the rows, without the frame as well.
+        void EscapeInTheConsole()
+        {
+            TwoRecords list;
+            CHECK(list.App.Lua().Run("for i = 1, 200 do print(i) end", "test").Ok());
+            list.Space.OpenLua();
+            list.Draw(5);
+            ImGuiWindow* rows = nullptr;
+            for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            {
+                if (window->WasActive && std::string(window->Name).find("##consolerows") != std::string::npos)
+                    rows = window;
+            }
+            CHECK_MSG(rows, "no console");
+            if (!rows)
+                return;
+            const auto selected = [&]
+                {
+                    const ImU32 color = ImGui::GetColorU32(ManifoldTheme::WithAlpha(ManifoldTheme::Accent, 0.14f));
+                    return std::any_of(rows->DrawList->VtxBuffer.begin(), rows->DrawList->VtxBuffer.end(), [&](const ImDrawVert& vertex) { return vertex.col == color; });
+                };
+            ImGui::GetIO().AddMousePosEvent(rows->InnerRect.Min.x + 60.0f, rows->InnerRect.Min.y + 12.0f);
+            list.Draw(2);
+            for (const ImGuiMouseButton button : { ImGuiMouseButton_Left, ImGuiMouseButton_Right })
+            {
+                for (const bool down : { true, false })
+                {
+                    ImGui::GetIO().AddMouseButtonEvent(button, down);
+                    list.Draw(2);
+                }
+            }
+            CHECK_MSG(selected() && ImGui::GetCurrentContext()->OpenPopupStack.Size == 1, "a click and a right click select no row of the console or open no menu");
+            list.Frames.Key(list.Space, ImGuiKey_Escape);
+            list.Draw(2);
+            CHECK_MSG(selected() && ImGui::GetCurrentContext()->OpenPopupStack.Size == 0 && ImGui::GetCurrentContext()->NavWindow == rows, "Escape in the menu of a row does more than close it");
+            const float scroll = rows->Scroll.y;
+            list.Frames.Key(list.Space, ImGuiKey_UpArrow);
+            CHECK_MSG(rows->Scroll.y < scroll, "an arrow key does not scroll the rows");
+            CHECK_MSG(!ImGui::GetCurrentContext()->NavCursorVisible, "an arrow key puts ImGui's focus frame around the rows");
+            list.Frames.Key(list.Space, ImGuiKey_Escape);
+            CHECK_MSG(!selected(), "Escape leaves the row selected");
+            CHECK_MSG(ImGui::GetCurrentContext()->NavWindow == rows && !ImGui::GetCurrentContext()->NavCursorVisible, "Escape puts ImGui's focus frame around the rows");
+        }
+
         // What the menu of a record changes and the table file keeps counts as a change, so quitting asks.
         void MenuChangesCount()
         {
@@ -7829,6 +7874,7 @@ namespace Manifold::Tests
             SwitchingOffHidesTheChildren();
             ScriptHasNoType();
             EmptyListHasNoLines();
+            EscapeInTheConsole();
             MenuChangesCount();
             SignedForEverySelected();
             EnterInTheQuitPrompt();

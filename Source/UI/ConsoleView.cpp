@@ -755,6 +755,14 @@ namespace Manifold::UI
             m_selection.insert(shown.begin(), shown.end());
             m_anchor = shown.empty() ? 0 : shown.front();
         }
+        if (ImGui::IsWindowFocused())
+        {
+            // ∑ no focus frame around the rows: ImGui draws it after an arrow key, and when Escape makes it leave them
+            ImGui::SetNavCursorVisible(false);
+            if (EscapeLeavesWindow())
+                m_selection.clear();
+            HoldEscape();
+        }
         if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !ImGui::IsAnyItemHovered() && actions.Clear)
             ImGui::OpenPopup("##consolemenu");
         if (ImGui::BeginPopup("##consolemenu"))
