@@ -36,7 +36,7 @@ namespace Manifold::UI
     };
 
     int EmptyState(const char* icon, std::string_view title, std::string_view text, const std::vector<EmptyAction>& actions, bool card, std::string_view footer = {});
-    void TableSkeleton(ImVec2 min, ImVec2 max, const std::vector<SkeletonColumn>& columns, unsigned int seed, ImVec4 background);
+    void TableSkeleton(ImVec2 min, ImVec2 max, const std::vector<SkeletonColumn>& columns, unsigned int seed, ImVec4 background, bool linesInBody = true);
     unsigned int SkeletonNoise(unsigned int value);
 
     void BeginCard(const char* id, const char* title, ImVec2 size, ImGuiWindowFlags flags = 0);

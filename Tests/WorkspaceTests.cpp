@@ -2259,6 +2259,111 @@ namespace Manifold::Tests
             CHECK_MSG(text.find("<script>") == std::string::npos, "a script has the type <script>");
         }
 
+        // The placeholder of the empty address list has lines between its columns only in the header, like the list.
+        void EmptyListHasNoLines()
+        {
+            TwoRecords list;
+            list.App.Table().Clear();
+            list.Draw(3);
+            const ImU32 color = ImGui::GetColorU32(ManifoldTheme::WithAlpha(ManifoldTheme::Text, 0.04f));
+            float top = FLT_MAX;
+            float bottom = -FLT_MAX;
+            for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            {
+                if (!window->WasActive || std::string(window->Name).find("##addresslist") == std::string::npos)
+                    continue;
+                for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
+                {
+                    if (vertex.col == color)
+                    {
+                        top = std::min(top, vertex.pos.y);
+                        bottom = std::max(bottom, vertex.pos.y);
+                    }
+                }
+            }
+            CHECK_MSG(bottom > top, "the placeholder has no lines in its header");
+            CHECK_MSG(bottom - top < ImGui::GetFrameHeight() + 2.0f, "the lines of the placeholder are " + std::to_string(bottom - top) + " px long, its header is " + std::to_string(ImGui::GetFrameHeight()) + " px high");
+        }
+
+        // Escape takes back what is selected in the console of the Lua window, and ImGui does not leave the rows with it: it drew its focus frame around them.
+        // In the menu of a row it closes the menu only. An arrow key scrolls the rows, without the frame as well.
+        void EscapeInTheConsole()
+        {
+            TwoRecords list;
+            CHECK(list.App.Lua().Run("for i = 1, 200 do print(i) end", "test").Ok());
+            list.Space.OpenLua();
+            list.Draw(5);
+            ImGuiWindow* rows = nullptr;
+            for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            {
+                if (window->WasActive && std::string(window->Name).find("##consolerows") != std::string::npos)
+                    rows = window;
+            }
+            CHECK_MSG(rows, "no console");
+            if (!rows)
+                return;
+            const auto selected = [&]
+                {
+                    const ImU32 color = ImGui::GetColorU32(ManifoldTheme::WithAlpha(ManifoldTheme::Accent, 0.14f));
+                    return std::any_of(rows->DrawList->VtxBuffer.begin(), rows->DrawList->VtxBuffer.end(), [&](const ImDrawVert& vertex) { return vertex.col == color; });
+                };
+            ImGui::GetIO().AddMousePosEvent(rows->InnerRect.Min.x + 60.0f, rows->InnerRect.Min.y + 12.0f);
+            list.Draw(2);
+            for (const ImGuiMouseButton button : { ImGuiMouseButton_Left, ImGuiMouseButton_Right })
+            {
+                for (const bool down : { true, false })
+                {
+                    ImGui::GetIO().AddMouseButtonEvent(button, down);
+                    list.Draw(2);
+                }
+            }
+            CHECK_MSG(selected() && ImGui::GetCurrentContext()->OpenPopupStack.Size == 1, "a click and a right click select no row of the console or open no menu");
+            list.Frames.Key(list.Space, ImGuiKey_Escape);
+            list.Draw(2);
+            CHECK_MSG(selected() && ImGui::GetCurrentContext()->OpenPopupStack.Size == 0 && ImGui::GetCurrentContext()->NavWindow == rows, "Escape in the menu of a row does more than close it");
+            const float scroll = rows->Scroll.y;
+            list.Frames.Key(list.Space, ImGuiKey_UpArrow);
+            CHECK_MSG(rows->Scroll.y < scroll, "an arrow key does not scroll the rows");
+            CHECK_MSG(!ImGui::GetCurrentContext()->NavCursorVisible, "an arrow key puts ImGui's focus frame around the rows");
+            list.Frames.Key(list.Space, ImGuiKey_Escape);
+            CHECK_MSG(!selected(), "Escape leaves the row selected");
+            CHECK_MSG(ImGui::GetCurrentContext()->NavWindow == rows && !ImGui::GetCurrentContext()->NavCursorVisible, "Escape puts ImGui's focus frame around the rows");
+        }
+
+        // The keys of the address list move its selection and nothing else: ImGui does not go to the header with them, neither at the top of a short list nor in a scrolled one.
+        void ListKeysLeaveTheHeader()
+        {
+            for (const int groups : { 3, 60 })
+            {
+                TwoRecords list;
+                std::vector<int> ids = { list.Stays, list.Goes };
+                for (int i = 0; i < groups; ++i)
+                    ids.push_back(list.App.Table().AddGroup("group").Id);
+                list.Draw(3);
+                const ImGuiTable* table = list.List();
+                if (!table)
+                    return;
+                ImGui::SetScrollY(table->InnerWindow, table->InnerWindow->ScrollMax.y);
+                list.Draw(2);
+                list.ClickLast(ImGuiMouseButton_Left, 1);
+                const ImGuiContext& context = *ImGui::GetCurrentContext();
+                const ImGuiID clicked = context.NavId;
+                const int last = groups + 1;
+                const int page = std::max(last - 11, 0);
+                for (const auto& [key, wanted] : { std::pair(ImGuiKey_UpArrow, last - 1), { ImGuiKey_RightArrow, last - 1 }, { ImGuiKey_LeftArrow, last - 1 }, { ImGuiKey_DownArrow, last }, { ImGuiKey_UpArrow, last - 1 },
+                         { ImGuiKey_PageUp, page }, { ImGuiKey_PageDown, std::min(page + 10, last) }, { ImGuiKey_Home, 0 }, { ImGuiKey_UpArrow, 0 }, { ImGuiKey_End, last } })
+                {
+                    list.Frames.Key(list.Space, key);
+                    list.Draw(2);
+                    const std::vector<int>& selection = list.App.Table().Selection();
+                    const std::string where = std::string(ImGui::GetKeyName(key)) + " in a list of " + std::to_string(ids.size());
+                    CHECK_MSG(selection.size() == 1 && selection.front() == ids[static_cast<std::size_t>(wanted)], where + " does not select record " + std::to_string(wanted));
+                    CHECK_MSG(context.NavId == clicked, where + " moves ImGui's focus away from the record");
+                    CHECK_MSG(!context.NavCursorVisible, where + " shows ImGui's focus frame");
+                }
+            }
+        }
+
         // What the menu of a record changes and the table file keeps counts as a change, so quitting asks.
         void MenuChangesCount()
         {
@@ -7802,6 +7907,9 @@ namespace Manifold::Tests
             ArrowFollowsTheGroupOptions();
             SwitchingOffHidesTheChildren();
             ScriptHasNoType();
+            EmptyListHasNoLines();
+            EscapeInTheConsole();
+            ListKeysLeaveTheHeader();
             MenuChangesCount();
             SignedForEverySelected();
             EnterInTheQuitPrompt();
