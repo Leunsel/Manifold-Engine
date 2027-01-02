@@ -162,6 +162,8 @@ namespace Manifold::UI
         ImGui::SameLine(0.0f, Px(18.0f));
         ImGui::Checkbox("Stop the process", &m_editBreak);
         ItemTooltip("Off: the condition and changes run and the process keeps going, so the register changes stick without stopping it.");
+        if (m_editType == 0 && !m_editExisting && m_workspace.OnlyInt3Left())
+            ImGui::TextWrapped("All four debug registers are in use: this becomes a software breakpoint (int3).");
         if (!m_editError.empty())
         {
             ImGui::Spacing();
@@ -616,6 +618,8 @@ namespace Manifold::UI
         Muted("Stop early when this holds (optional):");
         ImGui::SetNextItemWidth(-1.0f);
         InputTextWithHint("##tracestop", "never", m_stopCondition);
+        if (m_workspace.OnlyInt3Left())
+            ImGui::TextWrapped("All four debug registers are in use: this becomes a software breakpoint (int3).");
         if (!m_error.empty())
         {
             ImGui::Spacing();

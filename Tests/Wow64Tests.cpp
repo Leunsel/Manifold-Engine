@@ -828,6 +828,7 @@ namespace Manifold::Tests
     void CheckDetachWhilePaused(const std::filesystem::path& targetPath);
     void CheckDetachWhileScanPauses(const std::filesystem::path& targetPath);
     void CheckStepFromHardware(const std::filesystem::path& targetPath);
+    void CheckLoopsInRegisters(const std::filesystem::path& targetPath);
     void CheckMono(Engine& engine);
     void CheckIl2CppTarget(const std::filesystem::path& targetPath);
     void CheckManagedDumperTarget(const std::filesystem::path& targetPath);
@@ -950,6 +951,7 @@ namespace Manifold::Tests
         RuntimeLog::SetVerbose(true);
         {
             Settings settings;
+            settings.UseHardwareExecuteBreakpoints = false;   // most checks are about the int3; CheckLoopsInRegisters has the rest
             Engine engine(settings);
             const Status opened = engine.OpenProcess(MakeProcessId(target.Info.dwProcessId));
             CHECK_MSG(opened.Ok(), opened.Text);
@@ -985,6 +987,7 @@ namespace Manifold::Tests
         CheckDetachWhilePaused(targetPath);
         CheckDetachWhileScanPauses(targetPath);
         CheckStepFromHardware(targetPath);
+        CheckLoopsInRegisters(targetPath);
         CheckManaged32(targetPath);
         return Totals().Failures - before;
     }

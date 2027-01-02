@@ -214,6 +214,10 @@ namespace Manifold::UI
         bool OnlySpinnersAnimating() const;
         void AddAddress(std::uint64_t address, Scan::ValueType type, std::string description = {});
         void Confirm(std::string title, std::string text, std::function<void()> yes, std::string yesLabel = "Yes");
+        // Code breakpoints go into a debug register. Where none is free the next one would be an int3: this asks first.
+        void AskBeforeInt3(std::function<void()> set);
+        bool OnlyInt3Left() const;
+        void ToggleBreakpoint(std::uint64_t address);
         // Asks when one of these writes changes the plain copy of a value the game's Anti-Cheat Toolkit watches; write gets the
         // addresses whose hidden value is to move along. Without such a copy it runs at once.
         struct PlainWrite

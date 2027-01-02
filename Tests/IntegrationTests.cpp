@@ -46,6 +46,7 @@ namespace Manifold::Tests
     void CheckDetachWhilePaused(const std::filesystem::path& targetPath);
     void CheckDetachWhileScanPauses(const std::filesystem::path& targetPath);
     void CheckStepFromHardware(const std::filesystem::path& targetPath);
+    void CheckLoopsInRegisters(const std::filesystem::path& targetPath);
     void CheckMono(Engine& engine);
     void CheckIl2CppTarget(const std::filesystem::path& targetPath);
     void CheckManagedDumperTarget(const std::filesystem::path& targetPath);
@@ -849,6 +850,7 @@ namespace Manifold::Tests
         RuntimeLog::SetVerbose(true);
         Settings settings;
         settings.ScanMapped = false;
+        settings.UseHardwareExecuteBreakpoints = false;   // most checks are about the int3; CheckLoopsInRegisters has the rest
         Engine engine(settings);
         const Status opened = engine.OpenProcess(MakeProcessId(target.Info.dwProcessId));
         CHECK_MSG(opened.Ok(), opened.Text);
@@ -1462,6 +1464,12 @@ namespace Manifold::Tests
             CheckTemplatesOverBreakpoints(engine);
             CheckScriptsOverBreakpoints(engine);
             CheckWatchesOnOneInstruction(engine, false);
+            engine.Debugger().SetPreferHardware(true);
+            CheckBreakActions(engine, false);
+            CheckStepOut(engine, false);
+            CheckTraceOneThread(engine, false);
+            CheckWatchesOnOneInstruction(engine, false);
+            engine.Debugger().SetPreferHardware(false);
             CHECK(process.ReadRaw(damage, &afterBreakpoints, 1) && afterBreakpoints == original[0]);
             CheckMono(engine);
 
@@ -1814,6 +1822,7 @@ namespace Manifold::Tests
         CheckDetachWhilePaused(targetPath);
         CheckDetachWhileScanPauses(targetPath);
         CheckStepFromHardware(targetPath);
+        CheckLoopsInRegisters(targetPath);
         CheckIl2CppTarget(targetPath);
         CheckManagedDumperTarget(targetPath);
         CHECK_MSG(UnheldLockNotes() == 0, std::to_string(UnheldLockNotes()) + " calls into the game ran without the Mono lock; the log names the places");

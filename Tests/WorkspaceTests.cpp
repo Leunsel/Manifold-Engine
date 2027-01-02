@@ -3939,6 +3939,87 @@ namespace Manifold::Tests
             ImGui::GetPlatformIO().Platform_SetClipboardTextFn = nullptr;
         }
 
+        // F5 puts a breakpoint into a debug register, and where all four are in use it asks before the fifth becomes an int3. So does a watch on code,
+        // and the dialogs that set one say so.
+        void FifthBreakpointAsks(Engine& engine, UiFrames& frames, Workspace& workspace, std::uint64_t place)
+        {
+            const auto at = [&](int i) { return place + static_cast<std::uint64_t>(i) * 5; };
+            const auto kind = [&](int i) {
+                for (const Debug::Breakpoint& breakpoint : engine.Debugger().Breakpoints())
+                {
+                    if (breakpoint.Address == at(i))
+                        return std::string(breakpoint.Hardware ? "register" : "int3");
+                }
+                return std::string("none");
+            };
+            const auto asks = [&] { return ShowsWindow("Confirm##workspace"); };
+            const auto press = [&](int i) {
+                workspace.OpenMemoryViewer(at(i), false);
+                frames.Frames(workspace, 3);
+                frames.Press(workspace, InnerWindow("##codearea"), ImGuiKey_F5, 0);
+                frames.Frames(workspace, 2);
+            };
+            const auto says = [&](const char* dialog) {
+                std::string drawn;
+                frames.Frames(workspace, 2);
+                frames.Frame([&] {
+                    ImGui::LogToBuffer();
+                    workspace.Draw();
+                    drawn = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                    ImGui::LogFinish();
+                });
+                CHECK_MSG(ShowsWindow(dialog), std::string(dialog) + " did not open");
+                frames.Press(workspace, InnerWindow(dialog), ImGuiKey_Escape, 0);
+                frames.Frames(workspace, 2);
+                return drawn.find("debug registers are in use") != std::string::npos;
+            };
+            for (int i = 0; i < 4; ++i)
+            {
+                workspace.OpenBreakpointEditor(at(4), Debug::BreakpointType::Execute, 1);
+                CHECK_MSG(!says("Breakpoint##edit"), "the editor speaks of an int3 with " + std::to_string(i) + " breakpoints");
+                press(i);
+                CHECK_MSG(!asks() && kind(i) == "register", "breakpoint " + std::to_string(i + 1) + " of F5: " + kind(i) + (asks() ? ", asks" : ""));
+            }
+            press(4);
+            CHECK_MSG(asks() && kind(4) == "none", "the fifth breakpoint: " + kind(4) + (asks() ? "" : ", does not ask"));
+            frames.Activate(workspace, "Confirm##workspace", "Cancel");
+            CHECK_MSG(!asks() && kind(4) == "none", "the fifth breakpoint after Cancel: " + kind(4));
+            press(4);
+            frames.Activate(workspace, "Confirm##workspace", "Use int3");
+            CHECK_MSG(!asks() && kind(4) == "int3", "the fifth breakpoint after Use int3: " + kind(4));
+            press(4);
+            CHECK_MSG(!asks() && kind(4) == "none", "F5 on the int3 leaves " + kind(4) + (asks() ? " and asks" : ""));
+
+            workspace.OpenBreakpointEditor(at(4), Debug::BreakpointType::Execute, 1);
+            CHECK_MSG(says("Breakpoint##edit"), "the editor does not say that the fifth breakpoint is an int3");
+            workspace.OpenBreakpointEditor(at(0), Debug::BreakpointType::Execute, 1);
+            CHECK_MSG(!says("Breakpoint##edit"), "the editor speaks of an int3 for the breakpoint that has a register");
+            workspace.OpenTrace(at(4));
+            CHECK_MSG(says("Break and trace##start"), "the trace does not say that its breakpoint is an int3");
+
+            workspace.StartWatch(Debug::WatchKind::InstructionAccesses, at(4), 1);
+            frames.Frames(workspace, 2);
+            std::uint8_t raw = 0;
+            CHECK_MSG(asks() && engine.Process()->ReadRaw(at(4), &raw, 1) && raw == 0xB8, std::string("a watch on code with no register left ") + (asks() ? "has its int3 before the answer" : "does not ask"));
+            frames.Activate(workspace, "Confirm##workspace", "Use int3");
+            CHECK_MSG(engine.Process()->ReadRaw(at(4), &raw, 1) && raw == 0xCC && ShowsWindow("###watch"), "the watch after Use int3 has no int3");
+            press(3);
+            CHECK_MSG(!asks() && kind(3) == "none", "F5 on a breakpoint in a register leaves " + kind(3) + (asks() ? " and asks" : ""));
+            press(3);
+            CHECK_MSG(!asks() && kind(3) == "register", "a register that is free again is not taken: " + kind(3) + (asks() ? ", asks" : ""));
+
+            // Who has switched the debug registers off is not asked.
+            engine.Options().UseHardwareExecuteBreakpoints = false;
+            engine.Debugger().SetPreferHardware(false);
+            press(5);
+            CHECK_MSG(!asks() && kind(5) == "int3", "with the setting off F5 gives " + kind(5) + (asks() ? " and asks" : ""));
+            for (const Debug::Breakpoint& breakpoint : engine.Debugger().Breakpoints())
+            {
+                if (!breakpoint.WatchId)
+                    CHECK(engine.Debugger().RemoveBreakpoint(breakpoint.Address).Ok());
+            }
+        }
+
         // It starts with the instruction of the listing also where a breakpoint has put its int3.
         void AssembleBoxOnABreakpoint(const std::filesystem::path& targetPath)
         {
@@ -3953,6 +4034,8 @@ namespace Manifold::Tests
             {
                 Settings settings;
                 Engine engine(settings);
+                const bool registers = settings.UseHardwareExecuteBreakpoints;
+                settings.UseHardwareExecuteBreakpoints = false;   // most of these checks are about the int3
                 bool opened = false;
                 for (int attempt = 0; attempt < 40 && !opened; ++attempt)
                 {
@@ -3967,6 +4050,11 @@ namespace Manifold::Tests
                 UiFrames frames;
                 FakeShell shell;
                 Workspace workspace(engine, shell);
+                workspace.OpenMemoryViewer(reinterpret_cast<std::uint64_t>(at), false);
+                frames.Frames(workspace, 5);
+                settings.UseHardwareExecuteBreakpoints = registers;
+                engine.Debugger().SetPreferHardware(registers);
+                FifthBreakpointAsks(engine, frames, workspace, reinterpret_cast<std::uint64_t>(at) + 600);
                 workspace.OpenMemoryViewer(reinterpret_cast<std::uint64_t>(at), false);
                 frames.Frames(workspace, 5);
                 const ImGuiWindow* area = ImGui::FindWindowByName(InnerWindow("##codearea").c_str());
@@ -4458,6 +4546,7 @@ namespace Manifold::Tests
             }
             {
                 Settings settings;
+                settings.UseHardwareExecuteBreakpoints = false;   // the lists must not show the int3
                 Engine engine(settings);
                 UiFrames frames;
                 FakeShell shell;
@@ -4779,6 +4868,7 @@ namespace Manifold::Tests
                 }
                 {
                     Settings settings;
+                    settings.UseHardwareExecuteBreakpoints = false;   // it is an int3 that is left in the process
                     settings.UseInProcessDebugger = way != Way::Switch;
                     settings.ActiveScriptsOnQuit = QuitPolicy::Disable;
                     Engine engine(settings);

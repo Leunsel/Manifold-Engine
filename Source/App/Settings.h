@@ -136,7 +136,7 @@ namespace Manifold
 
         bool VerboseLog = false;
         bool LogDebugStrings = true;
-        bool UseHardwareExecuteBreakpoints = false;
+        bool UseHardwareExecuteBreakpoints = true;
         bool UseInProcessDebugger = false;
         bool UseInProcessForHiddenThreads = false;
         bool ShowRegistersOnBreak = true;

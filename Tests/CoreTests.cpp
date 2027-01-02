@@ -1329,6 +1329,12 @@ data:
         CHECK(read.RecentTables == written.RecentTables && read.LegacyThemeColors == written.LegacyThemeColors && read.LegacyThemeSizes == written.LegacyThemeSizes &&
             read.Theme.Custom == written.Theme.Custom && read.Shortcuts == written.Shortcuts);
         CHECK(plain.count("legacyeditor") == 0 && plain.count("nopsledbest") == 0);
+
+        // Every file written before says HardwareExecute=0, whether the user chose that or never looked: the new default counts there too.
+        Settings fromBefore;
+        std::ofstream(folder / "before.ini") << "[Debugger]\nHardwareExecute=0\nVerboseLog=1\n";
+        CHECK(fromBefore.Load(folder / "before.ini") && fromBefore.VerboseLog);
+        CHECK_MSG(fromBefore.UseHardwareExecuteBreakpoints, "code breakpoints do not use the debug registers after an update");
         std::error_code ignored;
         std::filesystem::remove_all(folder, ignored);
     }

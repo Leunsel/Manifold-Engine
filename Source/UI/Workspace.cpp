@@ -1121,17 +1121,56 @@ namespace Manifold::UI
 
     void Workspace::StartWatch(Debug::WatchKind kind, std::uint64_t address, int size)
     {
-        Status status = m_engine.EnsureDebugger();
-        int id = 0;
-        if (status)
-            status = m_engine.Debugger().StartWatch(kind, address, size, id);
-        if (!status)
+        if (const Status attached = m_engine.EnsureDebugger(); !attached)
         {
-            Report(status);
+            Report(attached);
             return;
         }
-        m_watches.push_back(std::make_unique<WatchWindow>(*this, FreeNumber(m_watches), id, kind, address, size));
-        StartAtTop(m_watches.back()->WindowId());
+        const auto start = [this, kind, address, size]()
+            {
+                int id = 0;
+                const Status status = m_engine.Debugger().StartWatch(kind, address, size, id);
+                if (!status)
+                {
+                    Report(status);
+                    return;
+                }
+                m_watches.push_back(std::make_unique<WatchWindow>(*this, FreeNumber(m_watches), id, kind, address, size));
+                StartAtTop(m_watches.back()->WindowId());
+            };
+        if (kind == Debug::WatchKind::Accesses || kind == Debug::WatchKind::Writes)
+            start();
+        else
+            AskBeforeInt3(start);
+    }
+
+    bool Workspace::OnlyInt3Left() const
+    {
+        const Debug::Debugger& debugger = m_engine.Debugger();
+        return m_engine.Options().UseHardwareExecuteBreakpoints && !debugger.UsingVeh() && debugger.FreeHardwareSlots() <= 0;
+    }
+
+    void Workspace::AskBeforeInt3(std::function<void()> set)
+    {
+        if (!OnlyInt3Left())
+        {
+            set();
+            return;
+        }
+        Confirm("Software Breakpoint", "All four debug registers are in use. Set a software breakpoint (int3) here?\n\nIt changes the code of the program: "
+            "a script that is switched on or off over it removes it and can crash the program.", std::move(set), "Use int3");
+    }
+
+    void Workspace::ToggleBreakpoint(std::uint64_t address)
+    {
+        const Status attached = m_engine.EnsureDebugger();
+        const auto toggle = [this, address]() { Report(m_engine.Debugger().ToggleBreakpoint(address)); };
+        if (!attached)
+            Report(attached);
+        else if (m_engine.Debugger().HasBreakpoint(address))
+            toggle();
+        else
+            AskBeforeInt3(toggle);
     }
 
     Status Workspace::UseVehForWatches()

@@ -262,6 +262,8 @@ namespace Manifold::Debug
         bool BreaksOnException(std::uint32_t code, std::uint64_t address) const;
         void VehWriteExceptionBreak();
         Status ApplyHardware(std::uint32_t onlyThread = 0);
+        std::uint64_t WantedRegisters(std::uint64_t (&addresses)[4]) const;
+        void RearmThreads();
         void LeaveOut(ThreadState& thread);
         void CheckHiddenThreads(bool force);
         void CountHidden();
@@ -360,6 +362,7 @@ namespace Manifold::Debug
         bool m_breakRequested = false;
         std::uint64_t m_lastHardwareTick = 0;
         std::uint64_t m_lastHiddenCheck = 0;
+        std::uint64_t m_lastRearm = 0;
         std::uint32_t m_mainThread = 0;
         std::atomic<int> m_hiddenThreads{ 0 };
         std::atomic<bool> m_mainThreadHidden{ false };

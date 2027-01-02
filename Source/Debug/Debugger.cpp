@@ -33,6 +33,8 @@ namespace Manifold::Debug
         constexpr std::uint64_t kAttachSettleMilliseconds = 2000;
         constexpr std::uint64_t kDetachDrainMilliseconds = 500;
         constexpr std::uint64_t kHiddenCheckMilliseconds = 15;
+        constexpr std::uint64_t kRearmMilliseconds = 250;
+        constexpr std::uint64_t kHandlerMilliseconds = 2000;
         constexpr std::uint64_t kNoBreakpoint = ~0ull;
         constexpr int kThreadHideFromDebugger = 0x11;
 
@@ -179,6 +181,16 @@ namespace Manifold::Debug
                     m_wow.Dr3 = static_cast<DWORD>(address[3]);
                     m_wow.Dr7 = static_cast<DWORD>(dr7);
                 }
+            }
+            std::uint64_t DebugAddress(int slot) const
+            {
+                const std::uint64_t at[4] = { m_is64 ? m_native.Dr0 : m_wow.Dr0, m_is64 ? m_native.Dr1 : m_wow.Dr1, m_is64 ? m_native.Dr2 : m_wow.Dr2, m_is64 ? m_native.Dr3 : m_wow.Dr3 };
+                return at[slot];
+            }
+            bool HasDebugRegisters(const std::uint64_t (&address)[4], std::uint64_t dr7) const
+            {
+                constexpr std::uint64_t kSlots = 0xFFFF00FF; // what is on and what it waits for, without the bits the processor sets itself
+                return ((Dr7() ^ dr7) & kSlots) == 0 && DebugAddress(0) == address[0] && DebugAddress(1) == address[1] && DebugAddress(2) == address[2] && DebugAddress(3) == address[3];
             }
             void ClearDr6()
             {
@@ -398,8 +410,9 @@ namespace Manifold::Debug
         UniqueHandle Owned;
         std::uint32_t Id = 0;
         std::uint64_t Reinsert = 0;
-        std::uint64_t FaultStack = 0; // where the stack was when the instruction of a step faulted
+        std::uint64_t FaultStack = 0; // where the stack was when an instruction faulted whose handler may come back to it
         std::uint64_t FaultAddress = 0;
+        std::uint64_t FaultUntil = 0; // as long as a detach waits for its handler
         std::uint64_t StepInstruction = 0;
         std::uint64_t StepFirst = 0;
         std::uint64_t StepLast = 0;
@@ -774,10 +787,8 @@ namespace Manifold::Debug
         thread.StepWrites = instruction.Memory.Written;
     }
 
-    Status Debugger::ApplyHardware(std::uint32_t onlyThread)
+    std::uint64_t Debugger::WantedRegisters(std::uint64_t (&addresses)[4]) const
     {
-        m_lastHardwareTick = ::GetTickCount64();
-        std::uint64_t addresses[4] = {};
         std::uint64_t dr7 = 0;
         for (const auto& [address, breakpoint] : m_breakpoints)
         {
@@ -789,6 +800,32 @@ namespace Manifold::Debug
             dr7 |= TypeBits(breakpoint.Type) << (16 + slot * 4);
             dr7 |= (breakpoint.Type == BreakpointType::Execute ? 0 : LengthBits(breakpoint.Size)) << (18 + slot * 4);
         }
+        return dr7;
+    }
+
+    // ∑ A thread that started or worked in a handler of the process when a breakpoint was set goes on with the debug registers it had before,
+    //   and would never stop there. Each look switches to every thread, so it is not taken as often as the one for hidden threads.
+    void Debugger::RearmThreads()
+    {
+        const std::uint64_t now = ::GetTickCount64();
+        if (now - m_lastRearm < kRearmMilliseconds)
+            return;
+        m_lastRearm = now;
+        std::uint64_t addresses[4] = {};
+        const std::uint64_t dr7 = WantedRegisters(addresses);
+        for (const auto& [id, thread] : m_threads)
+        {
+            ContextHolder context(m_is64Bit);
+            if (!thread->Hidden && context.Read(thread->Handle, ContextHolder::Scope::DebugRegisters) && !context.HasDebugRegisters(addresses, dr7))
+                ApplyHardware(id);
+        }
+    }
+
+    Status Debugger::ApplyHardware(std::uint32_t onlyThread)
+    {
+        m_lastHardwareTick = ::GetTickCount64();
+        std::uint64_t addresses[4] = {};
+        const std::uint64_t dr7 = WantedRegisters(addresses);
         Status result;
         int armed = 0;
         int failed = 0;
@@ -1740,6 +1777,7 @@ namespace Manifold::Debug
             const std::uint64_t dr6 = thread.Reinsert && m_simulateMissingStepBits ? context.Dr6() & ~0xFull : context.Dr6();
             bool handled = false;
             bool write = false;
+            bool stale = false;
 
             for (int slot = 0; slot < 4; ++slot)
             {
@@ -1747,8 +1785,11 @@ namespace Manifold::Debug
                     continue;
                 handled = true;
                 auto found = std::find_if(m_breakpoints.begin(), m_breakpoints.end(), [&](const auto& item) { return item.second.Hardware && item.second.Slot == slot; });
-                if (found == m_breakpoints.end())
+                if (found == m_breakpoints.end() || found->second.Address != (found->second.Type == BreakpointType::Execute ? context.Ip() : context.DebugAddress(slot)))
+                {
+                    stale = true;
                     continue;
+                }
                 Breakpoint& breakpoint = found->second;
                 const Disasm::RegisterValues values = context.Values();
                 if (breakpoint.Type == BreakpointType::Execute)
@@ -1882,6 +1923,10 @@ namespace Manifold::Debug
             }
             if (write)
                 context.Write();
+            // ∑ A thread that starts, or comes back from a handler of the process, goes on with the debug registers it had before. It would
+            //   stop at a breakpoint that is gone for ever, and without a debugger that ends the process.
+            if (stale)
+                ApplyHardware(event.dwThreadId);
             return handled ? DBG_CONTINUE : DBG_EXCEPTION_NOT_HANDLED;
         }
 
@@ -1900,10 +1945,20 @@ namespace Manifold::Debug
             reason = DescribeException(m_cause);
             breakpointAddress = 0;
         }
-        if (ContextHolder context(m_is64Bit); (thread.Reinsert || thread.Stepping) && context.Read(thread.Handle, ContextHolder::Scope::Control) && context.Sp() >= thread.FaultStack)
+        const std::uint64_t now = ::GetTickCount64();
+        const bool stepped = thread.Reinsert || thread.Stepping;
+        const bool armed = thread.Armed || now - m_lastHardwareTick < kStaleHardwareMilliseconds;
+        if (ContextHolder context(m_is64Bit); (stepped || armed) && context.Read(thread.Handle, ContextHolder::Scope::Control))
         {
-            thread.FaultStack = context.Sp();
-            thread.FaultAddress = context.Ip();
+            // ∑ In 64 bit a handler that goes back to the fault of a step ends in the trap of that step. Registers alone give no such sign, and the
+            //   thread may work deeper in its stack for ever.
+            const bool first = !thread.FaultStack || now >= thread.FaultUntil;
+            thread.FaultUntil = std::max(first ? 0 : thread.FaultUntil, stepped ? ~0ull : now + kHandlerMilliseconds);
+            if (first || context.Sp() >= thread.FaultStack)
+            {
+                thread.FaultStack = context.Sp();
+                thread.FaultAddress = context.Ip();
+            }
         }
         return DBG_EXCEPTION_NOT_HANDLED;
     }
@@ -1993,7 +2048,10 @@ namespace Manifold::Debug
                 std::unique_lock lock(m_lock);
                 RunTasks();
                 if (AnyHardware())
+                {
                     CheckHiddenThreads(false);
+                    RearmThreads();
+                }
             }
             if (!::WaitForDebugEventEx(&event, 10))
                 continue;
@@ -2203,6 +2261,7 @@ namespace Manifold::Debug
         {
             // CleanUp counts as a use of the hardware breakpoints; without any, a single step is the program's own.
             const std::uint64_t hardwareTick = AnyHardware() ? ::GetTickCount64() : m_lastHardwareTick;
+            const bool mayBeLate = m_is64Bit || ::GetTickCount64() - hardwareTick < kStaleHardwareMilliseconds;
             CleanUp();
             m_lastHardwareTick = hardwareTick;
             // ∑ What the threads ran into before the clean-up is still queued, the step a resume from an int3
@@ -2212,7 +2271,7 @@ namespace Manifold::Debug
             // ∑ In 64 bit a handler of the process that still works on a fault goes on with the flags of the fault, the trap flag of
             //   the debugger's step among them: that step is yet to come, within one more wait after the handler ended. A thread that has
             //   not come to its handler yet still stands at the fault.
-            bool late = m_is64Bit;
+            bool late = mayBeLate;
             const std::uint64_t until = ::GetTickCount64() + kDetachDrainMilliseconds;
             while (!exited && ::GetTickCount64() < until)
             {
@@ -2220,15 +2279,19 @@ namespace Manifold::Debug
                 {
                     if (!late)
                         break;
-                    late = std::any_of(m_threads.begin(), m_threads.end(), [this](const auto& item)
-                        {
-                            ContextHolder context(m_is64Bit);
-                            return item.second->FaultStack && context.Read(item.second->Handle, ContextHolder::Scope::Control) &&
-                                (context.Sp() < item.second->FaultStack || (context.Sp() == item.second->FaultStack && context.Ip() == item.second->FaultAddress));
-                        });
+                    late = false;
+                    for (const auto& [threadId, thread] : m_threads)
+                    {
+                        ContextHolder context(m_is64Bit);
+                        if (thread->FaultStack && ::GetTickCount64() < thread->FaultUntil && context.Read(thread->Handle, ContextHolder::Scope::Control) &&
+                            (context.Sp() < thread->FaultStack || (context.Sp() == thread->FaultStack && context.Ip() == thread->FaultAddress)))
+                            late = true;
+                        if (!thread->Hidden && context.Read(thread->Handle, ContextHolder::Scope::DebugRegisters) && context.Dr7() && ApplyHardware(threadId))
+                            late = true;
+                    }
                     continue;
                 }
-                late = m_is64Bit;
+                late = mayBeLate;
                 DWORD status = DBG_CONTINUE;
                 bool enterBreak = false;
                 std::string reason;
