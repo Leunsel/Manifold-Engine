@@ -2207,7 +2207,7 @@ namespace Manifold::UI
                 columns.push_back({ 0.8f, ManifoldTheme::Muted, 0.09f });
             }
             columns.push_back({ 1.3f, ManifoldTheme::Text, 0.06f });
-            TableSkeleton(origin, ImVec2(origin.x + available.x, origin.y + available.y), columns, 11, ManifoldTheme::Card);
+            TableSkeleton(origin, ImVec2(origin.x + available.x, origin.y + available.y), columns, 11, ManifoldTheme::Card, false);
 
             const std::vector<std::string>& recent = engine.Options().RecentTables;
             const std::string last = recent.empty() ? std::string() : recent.front();

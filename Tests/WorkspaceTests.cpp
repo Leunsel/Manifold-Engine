@@ -2259,6 +2259,32 @@ namespace Manifold::Tests
             CHECK_MSG(text.find("<script>") == std::string::npos, "a script has the type <script>");
         }
 
+        // The placeholder of the empty address list has lines between its columns only in the header, like the list.
+        void EmptyListHasNoLines()
+        {
+            TwoRecords list;
+            list.App.Table().Clear();
+            list.Draw(3);
+            const ImU32 color = ImGui::GetColorU32(ManifoldTheme::WithAlpha(ManifoldTheme::Text, 0.04f));
+            float top = FLT_MAX;
+            float bottom = -FLT_MAX;
+            for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+            {
+                if (!window->WasActive || std::string(window->Name).find("##addresslist") == std::string::npos)
+                    continue;
+                for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
+                {
+                    if (vertex.col == color)
+                    {
+                        top = std::min(top, vertex.pos.y);
+                        bottom = std::max(bottom, vertex.pos.y);
+                    }
+                }
+            }
+            CHECK_MSG(bottom > top, "the placeholder has no lines in its header");
+            CHECK_MSG(bottom - top < ImGui::GetFrameHeight() + 2.0f, "the lines of the placeholder are " + std::to_string(bottom - top) + " px long, its header is " + std::to_string(ImGui::GetFrameHeight()) + " px high");
+        }
+
         // What the menu of a record changes and the table file keeps counts as a change, so quitting asks.
         void MenuChangesCount()
         {
@@ -7802,6 +7828,7 @@ namespace Manifold::Tests
             ArrowFollowsTheGroupOptions();
             SwitchingOffHidesTheChildren();
             ScriptHasNoType();
+            EmptyListHasNoLines();
             MenuChangesCount();
             SignedForEverySelected();
             EnterInTheQuitPrompt();

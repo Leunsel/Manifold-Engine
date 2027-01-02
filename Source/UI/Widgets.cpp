@@ -330,7 +330,7 @@ namespace Manifold::UI
         return clicked;
     }
 
-    void TableSkeleton(ImVec2 min, ImVec2 max, const std::vector<SkeletonColumn>& columns, unsigned int seed, ImVec4 background)
+    void TableSkeleton(ImVec2 min, ImVec2 max, const std::vector<SkeletonColumn>& columns, unsigned int seed, ImVec4 background, bool linesInBody)
     {
         if (columns.empty() || max.x <= min.x || max.y <= min.y)
             return;
@@ -364,7 +364,7 @@ namespace Manifold::UI
             if (labelWidth > 0.0f)
                 draw->AddRectFilled(ImVec2(starts[i] + inset, top), ImVec2(starts[i] + inset + labelWidth, top + bar), ImGui::GetColorU32(ManifoldTheme::WithAlpha(ManifoldTheme::Muted, 0.18f)), rounding);
             if (i > 0)
-                draw->AddLine(ImVec2(starts[i], min.y), ImVec2(starts[i], max.y), ImGui::GetColorU32(ManifoldTheme::WithAlpha(ManifoldTheme::Text, 0.04f)), Px(1.0f));
+                draw->AddLine(ImVec2(starts[i], min.y), ImVec2(starts[i], linesInBody ? max.y : min.y + header), ImGui::GetColorU32(ManifoldTheme::WithAlpha(ManifoldTheme::Text, 0.04f)), Px(1.0f));
         }
 
         float y = min.y + header;
