@@ -951,6 +951,7 @@ namespace Manifold::Tests
         RuntimeLog::SetVerbose(true);
         {
             Settings settings;
+            settings.UseHardwareExecuteBreakpoints = false;   // most checks are about the int3; CheckLoopsInRegisters has the rest
             Engine engine(settings);
             const Status opened = engine.OpenProcess(MakeProcessId(target.Info.dwProcessId));
             CHECK_MSG(opened.Ok(), opened.Text);

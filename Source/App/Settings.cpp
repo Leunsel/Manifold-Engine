@@ -144,7 +144,8 @@ namespace Manifold
             { "Updates", "Skipped", &Settings::UpdateSkipped },
             { "Debugger", "VerboseLog", &Settings::VerboseLog },
             { "Debugger", "LogDebugStrings", &Settings::LogDebugStrings },
-            { "Debugger", "HardwareExecute", &Settings::UseHardwareExecuteBreakpoints },
+            // ∑ Not HardwareExecute any more: every file from the time when it was off by default says 0 there, chosen or not.
+            { "Debugger", "HardwareCode", &Settings::UseHardwareExecuteBreakpoints },
             { "Debugger", "RegistersOnBreak", &Settings::ShowRegistersOnBreak },
             { "Debugger", "InProcess", &Settings::UseInProcessDebugger },
             { "Debugger", "VehForHidden", &Settings::UseInProcessForHiddenThreads },

@@ -2131,7 +2131,7 @@ namespace Manifold::UI
         }
 
         list.Section("Breakpoints");
-        if (list.Row("Hardware Code Breakpoints", "Use one of the four debug registers and leave the code unchanged.", toggle))
+        if (list.Row("Hardware Code Breakpoints", "Use one of the four debug registers and leave the code unchanged. Asks when all four are in use.", toggle))
         {
             changed |= ToggleSwitch("##hardware", &settings.UseHardwareExecuteBreakpoints);
             list.EndRow();

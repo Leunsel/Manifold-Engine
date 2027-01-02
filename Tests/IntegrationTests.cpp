@@ -850,6 +850,7 @@ namespace Manifold::Tests
         RuntimeLog::SetVerbose(true);
         Settings settings;
         settings.ScanMapped = false;
+        settings.UseHardwareExecuteBreakpoints = false;   // most checks are about the int3; CheckLoopsInRegisters has the rest
         Engine engine(settings);
         const Status opened = engine.OpenProcess(MakeProcessId(target.Info.dwProcessId));
         CHECK_MSG(opened.Ok(), opened.Text);
@@ -1463,6 +1464,12 @@ namespace Manifold::Tests
             CheckTemplatesOverBreakpoints(engine);
             CheckScriptsOverBreakpoints(engine);
             CheckWatchesOnOneInstruction(engine, false);
+            engine.Debugger().SetPreferHardware(true);
+            CheckBreakActions(engine, false);
+            CheckStepOut(engine, false);
+            CheckTraceOneThread(engine, false);
+            CheckWatchesOnOneInstruction(engine, false);
+            engine.Debugger().SetPreferHardware(false);
             CHECK(process.ReadRaw(damage, &afterBreakpoints, 1) && afterBreakpoints == original[0]);
             CheckMono(engine);
 

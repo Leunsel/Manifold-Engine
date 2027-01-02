@@ -1195,12 +1195,7 @@ namespace Manifold::UI
             {
                 const float mouseX = ImGui::GetIO().MousePos.x;
                 if (mouseX < origin.x + gutter)
-                {
-                    Status status = m_engine.EnsureDebugger();
-                    if (status)
-                        status = debugger.ToggleBreakpoint(line.Address);
-                    m_workspace.Report(status);
-                }
+                    m_workspace.ToggleBreakpoint(line.Address);
                 else if (mouseX >= textX && mouseX < commentX && line.Target && (line.Kind == Disasm::Flow::Jump || line.Kind == Disasm::Flow::Call || line.Kind == Disasm::Flow::ConditionalJump))
                     Navigate(*line.Target);
                 else
@@ -1624,14 +1619,7 @@ namespace Manifold::UI
                 m_workspace.Report(status);
             }
             break;
-        case Command::ToggleBreakpoint:
-        {
-            Status status = m_engine.EnsureDebugger();
-            if (status)
-                status = debugger.ToggleBreakpoint(m_selected);
-            m_workspace.Report(status);
-            break;
-        }
+        case Command::ToggleBreakpoint: m_workspace.ToggleBreakpoint(m_selected); break;
         case Command::SetInstructionPointer:
             if (debugger.Broken())
             {

@@ -1091,10 +1091,11 @@ namespace Manifold::UI
                             ImGui::MenuItem(ICON_FA_CODE "  Show in Disassembler", nullptr, false, false);
                         if (ImGui::MenuItem(ICON_FA_CIRCLE "  Set a Breakpoint", nullptr, false, address != 0))
                         {
-                            Status status = m_engine.EnsureDebugger();
-                            if (status)
-                                status = m_engine.Debugger().SetBreakpoint(address, Debug::BreakpointType::Execute, 1, false);
-                            m_workspace.Report(status);
+                            const auto set = [this, address]() { m_workspace.Report(m_engine.Debugger().SetBreakpoint(address, Debug::BreakpointType::Execute, 1, false)); };
+                            if (const Status attached = m_engine.EnsureDebugger(); attached)
+                                m_workspace.AskBeforeInt3(set);
+                            else
+                                m_workspace.Report(attached);
                         }
                         if (ImGui::MenuItem(ICON_FA_COPY "  Copy the Name"))
                             ImGui::SetClipboardText((m_selectedName + ":" + method).c_str());

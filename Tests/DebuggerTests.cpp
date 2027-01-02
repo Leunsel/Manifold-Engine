@@ -2024,6 +2024,7 @@ namespace Manifold::Tests
             {
                 Settings settings;
                 settings.UseInProcessDebugger = veh;
+                settings.UseHardwareExecuteBreakpoints = false;   // it is an int3 that is left in the process
                 auto engine = std::make_unique<Engine>(settings);
                 CHECK(engine->OpenProcess(MakeProcessId(target.dwProcessId)).Ok());
                 const std::uint8_t loop[] = { 0x90, 0x90, 0xF3, 0x90, 0xEB, 0xFA }; // nop, nop, pause, jmp to the first
@@ -2066,7 +2067,7 @@ namespace Manifold::Tests
         }
     }
 
-    // The same with the breakpoints in the debug registers.
+    // The same with the breakpoints in the debug registers, as they are unless the user switches that off.
     void CheckLoopsInRegisters(const std::filesystem::path& targetPath)
     {
         g_registers = true;
@@ -2593,6 +2594,7 @@ namespace Manifold::Tests
         {
             Settings settings;
             settings.UseInProcessDebugger = veh;
+            settings.UseHardwareExecuteBreakpoints = false;   // CheckWritesKeepBreakpoints is about the int3
             Engine engine(settings);
             const Status opened = engine.OpenProcess(MakeProcessId(info.dwProcessId));
             CHECK_MSG(opened.Ok(), opened.Text);
