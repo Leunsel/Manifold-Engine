@@ -1994,6 +1994,255 @@ namespace Manifold::Tests
             }
         }
 
+        // Records nested one in the other, the fourth with the arrow of a freeze mode, in a list too narrow for the deepest.
+        struct NestedRecords : TwoRecords
+        {
+            std::vector<int> Ids;
+            const ImGuiTable* Rows = nullptr;
+            float Height = ImGui::GetFontSize() + 2.0f + ImGui::GetStyle().CellPadding.y * 2.0f;
+
+            explicit NestedRecords(float windowHeight)
+            {
+                ImGui::GetIO().DisplaySize = ImVec2(700.0f, windowHeight);
+                Table::MemoryRecord* parent = nullptr;
+                for (int depth = 0; depth < 20; ++depth)
+                {
+                    parent = depth == 3 ? &App.Table().AddValue("value", "0", Scan::ValueType::FourBytes, parent) : &App.Table().AddGroup("group", parent);
+                    parent->Active = depth == 3;
+                    parent->Freeze = depth == 3 ? Table::FreezeMode::AllowIncrease : Table::FreezeMode::Normal;
+                    Ids.push_back(parent->Id);
+                }
+                Draw(3);
+                Rows = List();
+            }
+
+            float Middle(int depth) const { return Rows->RowPosY1 - Height * (static_cast<float>(Ids.size() - depth) - 0.5f); }
+
+            ImGuiID Checkbox(int depth) const { return ImHashStr("##active", 0, ImHashData(&Ids[static_cast<std::size_t>(depth)], sizeof(int), Rows->ID)); }
+
+            // Where the checkbox of a record takes the mouse: the first pixel and how many.
+            std::pair<float, float> Box(int depth, float end)
+            {
+                std::pair<float, float> box(-1.0f, 0.0f);
+                for (float x = Rows->OuterRect.Min.x; x < end; x += 1.0f)
+                {
+                    ImGui::GetIO().AddMousePosEvent(x, Middle(depth));
+                    Draw(2);
+                    if (ImGui::GetCurrentContext()->HoveredId == Checkbox(depth))
+                        box = { box.second > 0.0f ? box.first : x, box.second + 1.0f };
+                }
+                return box;
+            }
+
+            // Whether something is drawn on the end of "Description", "Address" or "Type" between two heights.
+            bool Line(float top, float bottom) const
+            {
+                for (const ImDrawVert& vertex : Rows->InnerWindow->DrawList->VtxBuffer)
+                {
+                    for (int column = 1; column < 4; ++column)
+                    {
+                        if (std::abs(vertex.pos.x - Rows->Columns[column].MaxX) < 1.5f && vertex.pos.y >= top && vertex.pos.y <= bottom)
+                            return true;
+                    }
+                }
+                return false;
+            }
+
+            // Where the description of a record begins, seen from behind its checkbox and its arrow.
+            float Description(int depth, float behind) const
+            {
+                float first = FLT_MAX;
+                for (const ImDrawVert& vertex : Rows->InnerWindow->DrawList->VtxBuffer)
+                {
+                    if (vertex.pos.x > behind && std::abs(vertex.pos.y - Middle(depth)) < Height * 0.5f - 1.0f)
+                        first = std::min(first, vertex.pos.x);
+                }
+                return first;
+            }
+        };
+
+        // As in Cheat Engine, the checkbox of a record moves in with its depth, at every width of "Active". The description stays in line
+        // while the column has room for the checkbox, and is pushed on by it, and by the arrow of a freeze mode, where it has none.
+        void CheckboxFollowsTheDepth()
+        {
+            NestedRecords list(2000.0f);
+            if (!list.Rows)
+                return;
+            CHECK_MSG(list.Line(list.Rows->OuterRect.Min.y, list.Rows->OuterRect.Min.y + 1.0f), "no lines between the columns in the header");
+            CHECK_MSG(!list.Line(list.Rows->InnerRect.Max.y - 1.0f, list.Rows->InnerRect.Max.y + 1.0f), "the lines between the columns go down to the end of the list");
+            ImGuiIO& io = ImGui::GetIO();
+            const float edge = list.Rows->OuterRect.Min.x;
+            const float arrow = 2.0f + ImGui::CalcTextSize(ICON_FA_ARROW_UP).x;
+            for (const float wanted : { 0.0f, 140.0f, 10.0f })
+            {
+                if (wanted > 0.0f)
+                {
+                    const float header = list.Rows->OuterRect.Min.y + list.Height * 0.5f;
+                    io.AddMousePosEvent(list.Rows->Columns[0].MaxX, header);
+                    list.Draw(2);
+                    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+                    list.Draw(2);
+                    io.AddMousePosEvent(edge + wanted, header);
+                    list.Draw(2);
+                    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+                    list.Draw(3);
+                }
+                const float column = list.Rows->Columns[0].MaxX - edge;
+                const std::string where = " with \"Active\" " + std::to_string(column) + " px wide";
+                CHECK_MSG(wanted == 0.0f || std::abs(column - wanted) < 8.0f, "dragged to " + std::to_string(wanted) + " px," + where);
+                const auto [left, width] = list.Box(0, edge + 130.0f);
+                const float text = list.Description(0, left + width + 2.0f);
+                CHECK_MSG(width > 10.0f, "depth 0: " + std::to_string(width) + " px of the checkbox take the mouse" + where);
+                for (int depth = 1; depth < 5; ++depth)
+                {
+                    const float in = 16.0f * static_cast<float>(depth);
+                    const auto [x, w] = list.Box(depth, edge + 130.0f);
+                    CHECK_MSG(x - left == in && w == width, "depth " + std::to_string(depth) + ": the checkbox is " + std::to_string(x - left) + " px further in than at depth 0, " + std::to_string(w) + " of " +
+                        std::to_string(width) + " px take the mouse" + where);
+                    const float more = depth == 3 ? arrow : 0.0f;
+                    const float moved = list.Description(depth, x + w + 2.0f + more) - text;
+                    CHECK_MSG((wanted == 0.0f && depth > 2) || moved == (wanted == 10.0f ? in + more : 0.0f), "depth " + std::to_string(depth) + ": the description is " + std::to_string(moved) + " px further in than at depth 0" + where);
+                }
+                const auto [x, w] = list.Box(19, list.Rows->Columns[1].MaxX + 20.0f);
+                CHECK_MSG(w == width && x + w <= list.Rows->Columns[1].MaxX, "depth 19: " + std::to_string(w) + " px of the checkbox take the mouse, from " + std::to_string(x) + ", the description ends at " +
+                    std::to_string(list.Rows->Columns[1].MaxX) + where);
+            }
+        }
+
+        // A record without children keeps no room for the arrow it does not have: its text begins where that of a record at depth 0 does.
+        void RecordWithoutChildrenIsTight()
+        {
+            TwoRecords list;
+            list.App.Table().AddValue("goes", "0", Scan::ValueType::Double, &list.App.Table().AddGroup("group"));
+            list.Draw(3);
+            const ImGuiTable* table = list.List();
+            if (!table)
+                return;
+            const float height = ImGui::GetFontSize() + 2.0f + ImGui::GetStyle().CellPadding.y * 2.0f;
+            const auto text = [&](float rows)
+                {
+                    float first = FLT_MAX;
+                    for (const ImDrawVert& vertex : table->InnerWindow->DrawList->VtxBuffer)
+                    {
+                        if (vertex.pos.x > table->Columns[1].MinX + 1.0f && std::abs(vertex.pos.y - (table->RowPosY1 - height * rows)) < height * 0.5f - 1.0f)
+                            first = std::min(first, vertex.pos.x);
+                    }
+                    return first;
+                };
+            CHECK_MSG(text(0.5f) == text(2.5f), "the text in the group begins " + std::to_string(text(0.5f) - text(2.5f)) + " px behind the same text outside of it");
+        }
+
+        // The group pinned to the top of the list covers a record, whose checkbox and arrow cannot be clicked through it.
+        void PinnedGroupCoversTheRecord()
+        {
+            NestedRecords list(700.0f);
+            if (!list.Rows)
+                return;
+            ImGui::SetScrollY(list.Rows->InnerWindow, list.Height * 6.0f); // the two records above, then depth 0 to 3
+            list.Draw(3);
+            const float end = list.Rows->OuterRect.Min.x + 130.0f;
+            CHECK_MSG(list.Box(5, end).second > 10.0f, "the record below the pinned group has no checkbox");
+            ImGui::GetIO().AddMousePosEvent(end, list.Middle(4));
+            list.Draw(2);
+            CHECK_MSG(ImGui::GetCurrentContext()->HoveredId == ImHashStr("##stickygroup", 0, list.Rows->ID), "no group is pinned over the record at depth 4");
+            const float bottom = list.Middle(4) + list.Height * 0.5f;
+            CHECK_MSG(!list.Line(bottom - 2.0f, bottom + 2.0f), "the pinned group has lines between the columns");
+            const auto [x, w] = list.Box(4, end);
+            CHECK_MSG(w == 0.0f, std::to_string(w) + " px of the checkbox under the pinned group take the mouse, from " + std::to_string(x));
+            for (float at = list.Rows->Columns[1].WorkMinX; at < end + 30.0f && list.App.Table().FindById(list.Ids[4])->Expanded; at += 4.0f)
+            {
+                ImGui::GetIO().AddMousePosEvent(at, list.Middle(4));
+                list.Draw(2);
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+                list.Draw(1);
+                ImGui::GetIO().AddMousePosEvent(at, 1.0f); // let go elsewhere, so that the list does not scroll to the pinned group
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+                list.Draw(2);
+            }
+            CHECK_MSG(list.App.Table().FindById(list.Ids[4])->Expanded, "a click on the pinned group folds the group under it");
+        }
+
+        // The arrow of a record does what its group options allow. Hide Children When Deactivated alone ties the children to the checkbox, and the arrow is
+        // muted; with Allow Manual Collapse and Expand it opens and closes them at any time, also while the record is off.
+        void ArrowFollowsTheGroupOptions()
+        {
+            struct Case { bool Hide, Manual, Always, Active, Shown, Moves; };
+            for (const Case& one : { Case{ false, false, false, false, true, true }, { true, false, false, true, true, false }, { true, false, false, false, false, false },
+                     { true, true, false, true, true, true }, { true, true, false, false, false, true }, { true, true, true, true, false, false } })
+            {
+                for (const bool group : { false, true })
+                {
+                    TwoRecords list;
+                    Table::AddressList& table = list.App.Table();
+                    Table::MemoryRecord& record = group ? table.AddGroup("parent") : table.AddScript("parent", "[ENABLE]\n[DISABLE]\n");
+                    table.AddGroup("child", &record);
+                    record.Options.HideChildren = one.Hide;
+                    record.Options.AllowManualExpand = one.Manual;
+                    record.Options.AlwaysHideChildren = one.Always;
+                    record.Active = one.Active;
+                    list.Draw(3);
+                    const ImGuiTable* rows = list.List();
+                    if (!rows)
+                        return;
+                    const std::string where = std::string(group ? "group" : "script") + (one.Hide ? ", hide" : "") + (one.Manual ? ", manual" : "") + (one.Always ? ", always hide" : "") + (one.Active ? ", on" : ", off");
+                    CHECK_MSG(record.ChildrenVisible() == one.Shown, where + ": the children are " + (record.ChildrenVisible() ? "shown" : "hidden"));
+                    const float height = ImGui::GetFontSize() + 2.0f + ImGui::GetStyle().CellPadding.y * 2.0f;
+                    const ImVec2 arrow(rows->Columns[1].WorkMinX + 3.0f, rows->RowPosY1 - height * (record.ChildrenVisible() ? 1.5f : 0.5f));
+                    ImU32 color = 0;
+                    for (const ImDrawVert& vertex : rows->InnerWindow->DrawList->VtxBuffer)
+                    {
+                        if (color == 0 && std::abs(vertex.pos.x - arrow.x) < 6.0f && std::abs(vertex.pos.y - arrow.y) < height * 0.5f - 1.0f)
+                            color = vertex.col;
+                    }
+                    CHECK_MSG(color == ImGui::GetColorU32(one.Moves ? ManifoldTheme::Label : ManifoldTheme::Muted), where + ": the arrow looks as if it " + (one.Moves ? "did nothing" : "could be clicked"));
+                    for (const bool shown : { one.Moves ? !one.Shown : one.Shown, one.Shown })
+                    {
+                        ImGui::GetIO().AddMousePosEvent(arrow.x, rows->RowPosY1 - height * (record.ChildrenVisible() ? 1.5f : 0.5f));
+                        list.Draw(2);
+                        for (const bool down : { true, false })
+                        {
+                            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                            list.Draw(2);
+                        }
+                        CHECK_MSG(record.ChildrenVisible() == shown, where + ": after a click on the arrow the children are " + (record.ChildrenVisible() ? "shown" : "hidden"));
+                    }
+                }
+            }
+        }
+
+        // Hide Children When Deactivated hides the children each time the record is switched off, also when they were opened by hand while it was off before.
+        void SwitchingOffHidesTheChildren()
+        {
+            for (const bool group : { true, false })
+            {
+                for (const bool queued : { false, true })
+                {
+                    TwoRecords list;
+                    Table::AddressList& table = list.App.Table();
+                    const int id = (group ? table.AddGroup("parent") : table.AddScript("parent", "{$lua}\n[ENABLE]\nlocal on = 1\n[DISABLE]\nlocal on = 0\n")).Id;
+                    table.AddGroup("child", table.FindById(id));
+                    table.FindById(id)->Options.HideChildren = table.FindById(id)->Options.AllowManualExpand = true;
+                    table.FindById(id)->ShowChildren(true);
+                    const std::string where = std::string(group ? "group" : "script") + (queued ? ", queued" : ", at once");
+                    for (const bool active : { true, false })
+                    {
+                        if (queued)
+                            list.App.RequestActive(*table.FindById(id), active);
+                        else
+                            CHECK(list.App.SetActive(*table.FindById(id), active).Ok());
+                        for (int i = 0; i < 400 && (table.FindById(id)->Active != active || list.App.ActivationPending(id)); ++i)
+                        {
+                            list.App.Tick();
+                            list.Draw(1);
+                            ::Sleep(5);
+                        }
+                        CHECK_MSG(table.FindById(id)->Active == active, where + ": not switched " + (active ? "on: " : "off: ") + table.FindById(id)->LastError);
+                        CHECK_MSG(table.FindById(id)->ChildrenVisible() == active, where + ": switched " + (active ? "on, the children are hidden" : "off, the children are shown"));
+                    }
+                }
+            }
+        }
+
         // What the menu of a record changes and the table file keeps counts as a change, so quitting asks.
         void MenuChangesCount()
         {
@@ -7531,6 +7780,11 @@ namespace Manifold::Tests
             GroupingKeepsGroups();
             RecordMenuIsShort();
             AddressListHasPadding();
+            CheckboxFollowsTheDepth();
+            RecordWithoutChildrenIsTight();
+            PinnedGroupCoversTheRecord();
+            ArrowFollowsTheGroupOptions();
+            SwitchingOffHidesTheChildren();
             MenuChangesCount();
             SignedForEverySelected();
             EnterInTheQuitPrompt();

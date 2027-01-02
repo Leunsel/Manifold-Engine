@@ -105,6 +105,7 @@ namespace Manifold::Table
         bool DropDownOnly = false;
         bool DropDownDescriptionOnly = false;
         bool Expanded = true;
+        bool ExpandedWhileOff = false; // opened by hand although Hide Children When Deactivated hides the children; not saved
         bool AddressGroupHeader = false;
         bool DontSave = false;
         bool Async = false;
@@ -138,6 +139,8 @@ namespace Manifold::Table
         void SetBits(std::int64_t start, std::int64_t length);
         bool IsPointer() const { return !Offsets.empty(); }
         bool ChildrenVisible() const;
+        bool CanToggleChildren() const;
+        void ShowChildren(bool show);
         bool IsDescendantOf(const MemoryRecord* other) const;
         std::unique_ptr<MemoryRecord> Clone(const std::function<int()>& nextId) const;
     };

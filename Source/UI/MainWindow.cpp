@@ -123,11 +123,6 @@ namespace Manifold::UI
             return -1;
         }
 
-        bool CanToggleChildren(const Table::MemoryRecord& record)
-        {
-            return !record.Children.empty() && !(record.Options.HideChildren && !record.Active) && !record.Options.AlwaysHideChildren;
-        }
-
         bool TableHandlesScriptEdit(Lua::LuaEngine& lua, Table::MemoryRecord& record)
         {
             const std::string description = record.Description;
@@ -2150,10 +2145,10 @@ namespace Manifold::UI
             ImGui::SameLine();
         ImGui::SetCursorPosX(groupsX);
         if (IconButton(ICON_FA_EXPAND_ALT, WithKeys("Expand Every Group", Command::ExpandGroups).c_str()))
-            list.ForEach([](Table::MemoryRecord& record) { if (!record.Children.empty()) record.Expanded = true; });
+            list.ForEach([](Table::MemoryRecord& record) { if (!record.Children.empty()) record.ShowChildren(true); });
         ImGui::SameLine(0.0f, gap);
         if (IconButton(ICON_FA_COMPRESS_ALT, WithKeys("Collapse Every Group", Command::CollapseGroups).c_str()))
-            list.ForEach([](Table::MemoryRecord& record) { if (!record.Children.empty()) record.Expanded = false; });
+            list.ForEach([](Table::MemoryRecord& record) { if (!record.Children.empty()) record.ShowChildren(false); });
         ImGui::SameLine();
         ImGui::SetCursorPosX(filterX);
         ImGui::SetNextItemWidth(filterWidth);
@@ -2200,8 +2195,9 @@ namespace Manifold::UI
             ImGui::EndPopup();
         };
 
-        const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_PadOuterX |
-                                      ImGuiTableFlags_SizingStretchProp;
+        // ∑ lines only in the header, as in Cheat Engine: the checkboxes lie over the end of "Active", and a line there would take their clicks
+        const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoBordersInBody |
+                                      ImGuiTableFlags_PadOuterX | ImGuiTableFlags_SizingStretchProp;
         if (list.Count() == 0)
         {
             const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -2376,7 +2372,7 @@ namespace Manifold::UI
         if (!record)
             return;
         for (Table::MemoryRecord* parent = record->Parent; parent; parent = parent->Parent)
-            parent->Expanded = true;
+            parent->ShowChildren(true);
         if (!RowMatches(*record))
         {
             m_tableFilter.clear();
@@ -2809,7 +2805,7 @@ namespace Manifold::UI
         case Command::CollapseGroups:
         {
             const bool expand = command == Command::ExpandGroups;
-            list.ForEach([expand](Table::MemoryRecord& item) { if (!item.Children.empty()) item.Expanded = expand; });
+            list.ForEach([expand](Table::MemoryRecord& item) { if (!item.Children.empty()) item.ShowChildren(expand); });
             break;
         }
         case Command::CutRecords:
@@ -2843,13 +2839,16 @@ namespace Manifold::UI
         m_spots.push_back({ record.Id, ImGui::GetCursorScreenPos().y });
         bool active = record.Active;
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, Px(3.0f, 1.0f));
-        {
-            const bool arrow = record.Active && record.Kind == Table::RecordKind::Value && record.Freeze != Table::FreezeMode::Normal;
-            const float used = ImGui::GetFrameHeight() + (arrow ? Px(2.0f) + ImGui::CalcTextSize(ICON_FA_ARROW_UP).x : 0.0f);
-            const float spare = ImGui::GetContentRegionAvail().x - used;
-            if (spare > 0.0f)
-                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::floor(spare * 0.5f));
-        }
+        // ∑ as in Cheat Engine: the checkbox moves in with the depth, over the description where "Active" is too narrow, and pushes it on from there
+        const ImGuiTable* table = ImGui::GetCurrentTable();
+        const ImVec2 cell = ImGui::GetCursorScreenPos();
+        const bool arrow = record.Active && record.Kind == Table::RecordKind::Value && record.Freeze != Table::FreezeMode::Normal;
+        const float used = ImGui::GetFrameHeight() + (arrow ? Px(2.0f) + ImGui::CalcTextSize(ICON_FA_ARROW_UP).x : 0.0f);
+        const float left = std::max(cell.x, std::min(cell.x + Px(16.0f) * static_cast<float>(depth), table->Columns[1].WorkMaxX - used));
+        const float indent = std::max(0.0f, left + used + Px(4.0f) - table->Columns[1].WorkMinX);
+        ImGui::SetCursorScreenPos(ImVec2(left, cell.y));
+        const ImRect clip = ImGui::GetCurrentWindow()->ClipRect;
+        ImGui::PushClipRect(ImVec2(clip.Min.x, std::max(clip.Min.y, m_stickyBottom)), ImVec2(std::max(clip.Max.x, left + used), clip.Max.y), false);
         if (engine.ActivationPending(record.Id))
         {
             Spinner(ImGui::GetFrameHeight(), ManifoldTheme::Accent);
@@ -2871,10 +2870,10 @@ namespace Manifold::UI
             ImGui::SameLine(0.0f, Px(2.0f));
             ImGui::TextColored(ManifoldTheme::Warning, "%s", record.Freeze == Table::FreezeMode::AllowIncrease ? ICON_FA_ARROW_UP : ICON_FA_ARROW_DOWN);
         }
+        ImGui::PopClipRect();
 
         ImGui::TableNextColumn();
         const bool selected = list.Selected(record.Id);
-        const float indent = Px(16.0f) * static_cast<float>(depth);
         if (indent > 0.0f)
             ImGui::Indent(indent);
         // ∑ Cut and the table's own handlers can delete the record while its row is drawn
@@ -2890,17 +2889,12 @@ namespace Manifold::UI
         const bool hasChildren = !record.Children.empty();
         if (hasChildren)
         {
-            const bool canToggle = !(record.Options.HideChildren && !record.Active) && !record.Options.AlwaysHideChildren;
+            const bool canToggle = record.CanToggleChildren();
             ImGui::PushStyleColor(ImGuiCol_Text, canToggle ? ManifoldTheme::Label : ManifoldTheme::Muted);
             ImGui::TextUnformatted(record.ChildrenVisible() ? ICON_FA_CARET_DOWN : ICON_FA_CARET_RIGHT);
             ImGui::PopStyleColor();
-            if (canToggle && ImGui::IsItemClicked())
-                record.Expanded = !record.Expanded;
-            ImGui::SameLine(0.0f, Px(5.0f));
-        }
-        else if (depth > 0)
-        {
-            ImGui::Dummy(ImVec2(Px(8.0f), 0.0f));
+            if (canToggle && ImGui::IsItemClicked() && ImGui::GetMousePos().y >= m_stickyBottom)
+                record.ShowChildren(!record.ChildrenVisible());
             ImGui::SameLine(0.0f, Px(5.0f));
         }
         const char* icon = record.Kind == Table::RecordKind::Script ? ICON_FA_CODE " " : record.Kind == Table::RecordKind::Group ? ICON_FA_FOLDER " " : "";
@@ -3204,8 +3198,8 @@ namespace Manifold::UI
             const bool filtering = !m_tableFilter.empty() || m_filterActiveOnly || m_filterKind != 0;
             if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
             {
-                if (!filtering && CanToggleChildren(*record) && record->ChildrenVisible())
-                    record->Expanded = false;
+                if (!filtering && record->CanToggleChildren() && record->ChildrenVisible())
+                    record->ShowChildren(false);
                 else if (record->Parent)
                 {
                     for (int i = 0; i < static_cast<int>(m_rows.size()); ++i)
@@ -3215,8 +3209,8 @@ namespace Manifold::UI
                     }
                 }
             }
-            else if (!filtering && CanToggleChildren(*record) && !record->ChildrenVisible())
-                record->Expanded = true;
+            else if (!filtering && record->CanToggleChildren() && !record->ChildrenVisible())
+                record->ShowChildren(true);
             else if (current < last && m_rows[static_cast<std::size_t>(current + 1)].Depth > m_rows[static_cast<std::size_t>(current)].Depth)
                 target = current + 1;
         }
@@ -3336,6 +3330,7 @@ namespace Manifold::UI
 
     std::function<void()> MainWindow::StickyHeader()
     {
+        m_stickyBottom = 0.0f;
         ImGuiTable* table = ImGui::GetCurrentTable();
         if (!table || m_spots.size() < 2)
             return {};
@@ -3381,6 +3376,7 @@ namespace Manifold::UI
         };
         const ImVec2 min(table->InnerClipRect.Min.x, bodyTop);
         const ImVec2 max(table->InnerClipRect.Max.x, bodyTop + rowHeight);
+        m_stickyBottom = max.y;
         const ImVec4 card = ManifoldTheme::Card;
         const ImVec4 fill(card.x + (ManifoldTheme::Text.x - card.x) * 0.05f, card.y + (ManifoldTheme::Text.y - card.y) * 0.05f, card.z + (ManifoldTheme::Text.z - card.z) * 0.05f, 1.0f);
 
@@ -3450,34 +3446,6 @@ namespace Manifold::UI
         for (const Table::MemoryRecord* group : chain)
             path += (path.empty() ? "" : "  >  ") + group->Description;
 
-        struct Border
-        {
-            float X = 0.0f;
-            ImU32 Color = 0;
-        };
-        std::vector<Border> borders;
-        const float textStart = table->Columns[1].MinX;
-        const float textEnd = std::min(x, max.x) + Px(6.0f);
-        for (int order = 0; order < table->ColumnsCount; ++order)
-        {
-            const int index = table->DisplayOrderToIndex[order];
-            const ImGuiTableColumn& column = table->Columns[index];
-            if (!column.IsEnabled || column.NextEnabledColumn == -1)
-                continue;
-            if (column.MaxX > table->InnerClipRect.Max.x || column.MaxX <= column.ClipRect.Min.x)
-                continue;
-            if (column.MaxX >= textStart && column.MaxX <= textEnd)
-                continue;
-            const bool hovered = table->HoveredColumnBorder == index;
-            const bool resized = table->ResizedColumn == index && table->InstanceInteracted == table->InstanceCurrent;
-            ImU32 color = table->BorderColorLight;
-            if (resized || hovered)
-                color = ImGui::GetColorU32(resized ? ImGuiCol_SeparatorActive : ImGuiCol_SeparatorHovered);
-            else if (table->FreezeColumnsCount == order + 1)
-                color = table->BorderColorStrong;
-            borders.push_back({ column.MaxX, color });
-        }
-
         ImGui::PushClipRect(min, max, false);
         // ∑ the header's click area lies over the whole table but is submitted while the table is in its first column;
         //   it is no content of that column (the column would measure the table's width and its auto-fit would follow)
@@ -3499,13 +3467,11 @@ namespace Manifold::UI
 
         return [draw = ImGui::GetWindowDrawList(), clip = table->InnerClipRect, min, max, fillColor = ImGui::GetColorU32(fill),
                    borderColor = ImGui::GetColorU32(ManifoldTheme::Border), shade = ImGui::GetColorU32(ManifoldTheme::Shadow), fade = ImGui::GetColorU32(ManifoldTheme::WithAlpha(ManifoldTheme::Shadow, 0.0f)),
-                   line = Px(1.0f), shadow = Px(6.0f), pieces = std::move(pieces), borders = std::move(borders)]()
+                   line = Px(1.0f), shadow = Px(6.0f), pieces = std::move(pieces)]()
             {
                 draw->PushClipRect(clip.Min, clip.Max, false);
                 draw->AddRectFilledMultiColor(ImVec2(min.x, max.y), ImVec2(max.x, max.y + shadow), shade, shade, fade, fade);
                 draw->AddRectFilled(min, max, fillColor);
-                for (const Border& border : borders)
-                    draw->AddLineV(border.X, min.y, max.y, border.Color, 1.0f);
                 draw->AddLine(ImVec2(min.x, max.y - 0.5f), ImVec2(max.x, max.y - 0.5f), borderColor, line);
                 for (const Piece& piece : pieces)
                     draw->AddText(piece.Pos, piece.Color, piece.Text.c_str());
@@ -3563,11 +3529,11 @@ namespace Manifold::UI
             draw->PushClipRect(table->InnerClipRect.Min, table->InnerClipRect.Max, false);
             const ImU32 accent = ImGui::GetColorU32(ManifoldTheme::Accent);
             const float indent = Px(16.0f) * static_cast<float>(depth + (zone == Zone::FirstChild ? 1 : 0));
-            const float left = table->Columns[1].MinX + ImGui::GetStyle().CellPadding.x + indent;
+            const float left = table->Columns[0].WorkMinX + indent;
             const float right = table->InnerClipRect.Max.x - Px(4.0f);
             if (zone == Zone::Into)
             {
-                const ImVec2 boxMin(table->Columns[1].MinX + Px(2.0f), min.y + Px(1.0f));
+                const ImVec2 boxMin(table->Columns[0].MinX + Px(2.0f), min.y + Px(1.0f));
                 const ImVec2 boxMax(right, max.y - Px(1.0f));
                 draw->AddRectFilled(boxMin, boxMax, ImGui::GetColorU32(ManifoldTheme::WithAlpha(ManifoldTheme::Accent, 0.14f)), Px(4.0f));
                 draw->AddRect(boxMin, boxMax, accent, Px(4.0f), 0, Px(1.5f));
@@ -3606,7 +3572,7 @@ namespace Manifold::UI
         case Zone::Into:
             for (Table::MemoryRecord* item : moving)
                 list.Move(*item, &record, -1);
-            record.Expanded = true;
+            record.ShowChildren(true);
             break;
         }
         list.ClearSelection();
