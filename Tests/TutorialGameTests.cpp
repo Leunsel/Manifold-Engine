@@ -828,15 +828,20 @@ namespace Manifold::Tests
                 const std::uint64_t inspect = hero.Function(kInspect);
                 const std::vector<Debug::WatchEntry> readers = learner.Watch(Debug::WatchKind::Accesses, damage, [&] { hero.Tick(2000); });
                 CHECK_MSG(readers.size() == 1 && readers.front().Instruction > inspect, std::to_string(readers.size()) + " instructions read the code");
-                // An ordinary breakpoint is a change too: she takes it out, and everyone starts again.
-                const std::uint64_t you = hero.Fighter(0);
-                std::uint8_t first = 0;
-                learner.Watch(Debug::WatchKind::InstructionAccesses, damage, [&] {
-                    hero.Tick(1500);
-                    CHECK(hero.Game.Read(damage, &first, 1));
-                });
-                CHECK_EQ(first, 0x29);
-                CHECK(hero.Fighter(0) != you);
+                // A breakpoint in a debug register leaves the code as it is. An int3 is a change too: she takes it out, and everyone starts again.
+                for (const bool int3 : { false, true })
+                {
+                    const std::uint64_t you = hero.Fighter(0);
+                    std::uint8_t first = 0;
+                    learner.Core().Options().UseHardwareExecuteBreakpoints = !int3;
+                    learner.Watch(Debug::WatchKind::InstructionAccesses, damage, [&] {
+                        CHECK_EQ(learner.Core().Debugger().FreeHardwareSlots(), int3 ? 4 : 3);
+                        hero.Tick(1500);
+                        CHECK(hero.Game.Read(damage, &first, 1));
+                    });
+                    CHECK_EQ(first, 0x29);
+                    CHECK_MSG((hero.Fighter(0) != you) == int3, int3 ? "the owl does not see an int3" : "the owl sees a breakpoint in a debug register");
+                }
                 // Her note, somewhere below the instruction that reads.
                 std::uint64_t note = inspect;
                 while (learner.Read(note).Mnemonic != "ret" && !(learner.Read(note).Mnemonic == "mov" && learner.Read(note).Memory.Written && learner.Read(note).Length == 7))

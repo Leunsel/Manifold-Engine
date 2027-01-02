@@ -613,7 +613,7 @@ namespace Tutorial
                 { { { "Space" }, "or a click into the picture shoots" }, { { "A", "D" }, "or the arrow keys walk, Pip follows" }, { { "W" }, "or Up jumps" } },
                 { "Your script from level 3 does not survive here, and would not be enough. Before you change any code, the owl has to stop.",
                     "She can only find a change by reading. Code has an address like every value, and somebody who reads there can be found like somebody who reads your health.",
-                    "Add the address of an instruction of the game to the address list, for example the one that takes health away, and choose Find Out What Accesses This Address. Running an instruction is not reading it, so only the owl is left. An ordinary breakpoint in the code is a change as well, and she takes it out.",
+                    "Add the address of an instruction of the game to the address list, for example the one that takes health away, and choose Find Out What Accesses This Address. Running an instruction is not reading it, so only the owl is left. By default a breakpoint sits in a debug register and leaves the code as it is. One that is written into the code (int3) is a change as well, and she takes it out.",
                     "Look at her code in the disassembler: she compares a byte with what it was and makes a note when they differ. One change is enough to keep her from ever noting anything, this one included.",
                     "Then the health: there are three sides now, 1 for you, 2 for them and 3 for Pip. A script that only looks for you lets Pip down." } }
         };
