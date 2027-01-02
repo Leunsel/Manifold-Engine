@@ -123,11 +123,6 @@ namespace Manifold::UI
             return -1;
         }
 
-        bool CanToggleChildren(const Table::MemoryRecord& record)
-        {
-            return !record.Children.empty() && !(record.Options.HideChildren && !record.Active) && !record.Options.AlwaysHideChildren;
-        }
-
         bool TableHandlesScriptEdit(Lua::LuaEngine& lua, Table::MemoryRecord& record)
         {
             const std::string description = record.Description;
@@ -2150,10 +2145,10 @@ namespace Manifold::UI
             ImGui::SameLine();
         ImGui::SetCursorPosX(groupsX);
         if (IconButton(ICON_FA_EXPAND_ALT, WithKeys("Expand Every Group", Command::ExpandGroups).c_str()))
-            list.ForEach([](Table::MemoryRecord& record) { if (!record.Children.empty()) record.Expanded = true; });
+            list.ForEach([](Table::MemoryRecord& record) { if (!record.Children.empty()) record.ShowChildren(true); });
         ImGui::SameLine(0.0f, gap);
         if (IconButton(ICON_FA_COMPRESS_ALT, WithKeys("Collapse Every Group", Command::CollapseGroups).c_str()))
-            list.ForEach([](Table::MemoryRecord& record) { if (!record.Children.empty()) record.Expanded = false; });
+            list.ForEach([](Table::MemoryRecord& record) { if (!record.Children.empty()) record.ShowChildren(false); });
         ImGui::SameLine();
         ImGui::SetCursorPosX(filterX);
         ImGui::SetNextItemWidth(filterWidth);
@@ -2377,7 +2372,7 @@ namespace Manifold::UI
         if (!record)
             return;
         for (Table::MemoryRecord* parent = record->Parent; parent; parent = parent->Parent)
-            parent->Expanded = true;
+            parent->ShowChildren(true);
         if (!RowMatches(*record))
         {
             m_tableFilter.clear();
@@ -2810,7 +2805,7 @@ namespace Manifold::UI
         case Command::CollapseGroups:
         {
             const bool expand = command == Command::ExpandGroups;
-            list.ForEach([expand](Table::MemoryRecord& item) { if (!item.Children.empty()) item.Expanded = expand; });
+            list.ForEach([expand](Table::MemoryRecord& item) { if (!item.Children.empty()) item.ShowChildren(expand); });
             break;
         }
         case Command::CutRecords:
@@ -2894,12 +2889,12 @@ namespace Manifold::UI
         const bool hasChildren = !record.Children.empty();
         if (hasChildren)
         {
-            const bool canToggle = !(record.Options.HideChildren && !record.Active) && !record.Options.AlwaysHideChildren;
+            const bool canToggle = record.CanToggleChildren();
             ImGui::PushStyleColor(ImGuiCol_Text, canToggle ? ManifoldTheme::Label : ManifoldTheme::Muted);
             ImGui::TextUnformatted(record.ChildrenVisible() ? ICON_FA_CARET_DOWN : ICON_FA_CARET_RIGHT);
             ImGui::PopStyleColor();
             if (canToggle && ImGui::IsItemClicked() && ImGui::GetMousePos().y >= m_stickyBottom)
-                record.Expanded = !record.Expanded;
+                record.ShowChildren(!record.ChildrenVisible());
             ImGui::SameLine(0.0f, Px(5.0f));
         }
         const char* icon = record.Kind == Table::RecordKind::Script ? ICON_FA_CODE " " : record.Kind == Table::RecordKind::Group ? ICON_FA_FOLDER " " : "";
@@ -3203,8 +3198,8 @@ namespace Manifold::UI
             const bool filtering = !m_tableFilter.empty() || m_filterActiveOnly || m_filterKind != 0;
             if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
             {
-                if (!filtering && CanToggleChildren(*record) && record->ChildrenVisible())
-                    record->Expanded = false;
+                if (!filtering && record->CanToggleChildren() && record->ChildrenVisible())
+                    record->ShowChildren(false);
                 else if (record->Parent)
                 {
                     for (int i = 0; i < static_cast<int>(m_rows.size()); ++i)
@@ -3214,8 +3209,8 @@ namespace Manifold::UI
                     }
                 }
             }
-            else if (!filtering && CanToggleChildren(*record) && !record->ChildrenVisible())
-                record->Expanded = true;
+            else if (!filtering && record->CanToggleChildren() && !record->ChildrenVisible())
+                record->ShowChildren(true);
             else if (current < last && m_rows[static_cast<std::size_t>(current + 1)].Depth > m_rows[static_cast<std::size_t>(current)].Depth)
                 target = current + 1;
         }
@@ -3577,7 +3572,7 @@ namespace Manifold::UI
         case Zone::Into:
             for (Table::MemoryRecord* item : moving)
                 list.Move(*item, &record, -1);
-            record.Expanded = true;
+            record.ShowChildren(true);
             break;
         }
         list.ClearSelection();

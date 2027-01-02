@@ -2162,6 +2162,87 @@ namespace Manifold::Tests
             CHECK_MSG(list.App.Table().FindById(list.Ids[4])->Expanded, "a click on the pinned group folds the group under it");
         }
 
+        // The arrow of a record does what its group options allow. Hide Children When Deactivated alone ties the children to the checkbox, and the arrow is
+        // muted; with Allow Manual Collapse and Expand it opens and closes them at any time, also while the record is off.
+        void ArrowFollowsTheGroupOptions()
+        {
+            struct Case { bool Hide, Manual, Always, Active, Shown, Moves; };
+            for (const Case& one : { Case{ false, false, false, false, true, true }, { true, false, false, true, true, false }, { true, false, false, false, false, false },
+                     { true, true, false, true, true, true }, { true, true, false, false, false, true }, { true, true, true, true, false, false } })
+            {
+                for (const bool group : { false, true })
+                {
+                    TwoRecords list;
+                    Table::AddressList& table = list.App.Table();
+                    Table::MemoryRecord& record = group ? table.AddGroup("parent") : table.AddScript("parent", "[ENABLE]\n[DISABLE]\n");
+                    table.AddGroup("child", &record);
+                    record.Options.HideChildren = one.Hide;
+                    record.Options.AllowManualExpand = one.Manual;
+                    record.Options.AlwaysHideChildren = one.Always;
+                    record.Active = one.Active;
+                    list.Draw(3);
+                    const ImGuiTable* rows = list.List();
+                    if (!rows)
+                        return;
+                    const std::string where = std::string(group ? "group" : "script") + (one.Hide ? ", hide" : "") + (one.Manual ? ", manual" : "") + (one.Always ? ", always hide" : "") + (one.Active ? ", on" : ", off");
+                    CHECK_MSG(record.ChildrenVisible() == one.Shown, where + ": the children are " + (record.ChildrenVisible() ? "shown" : "hidden"));
+                    const float height = ImGui::GetFontSize() + 2.0f + ImGui::GetStyle().CellPadding.y * 2.0f;
+                    const ImVec2 arrow(rows->Columns[1].WorkMinX + 3.0f, rows->RowPosY1 - height * (record.ChildrenVisible() ? 1.5f : 0.5f));
+                    ImU32 color = 0;
+                    for (const ImDrawVert& vertex : rows->InnerWindow->DrawList->VtxBuffer)
+                    {
+                        if (color == 0 && std::abs(vertex.pos.x - arrow.x) < 6.0f && std::abs(vertex.pos.y - arrow.y) < height * 0.5f - 1.0f)
+                            color = vertex.col;
+                    }
+                    CHECK_MSG(color == ImGui::GetColorU32(one.Moves ? ManifoldTheme::Label : ManifoldTheme::Muted), where + ": the arrow looks as if it " + (one.Moves ? "did nothing" : "could be clicked"));
+                    for (const bool shown : { one.Moves ? !one.Shown : one.Shown, one.Shown })
+                    {
+                        ImGui::GetIO().AddMousePosEvent(arrow.x, rows->RowPosY1 - height * (record.ChildrenVisible() ? 1.5f : 0.5f));
+                        list.Draw(2);
+                        for (const bool down : { true, false })
+                        {
+                            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                            list.Draw(2);
+                        }
+                        CHECK_MSG(record.ChildrenVisible() == shown, where + ": after a click on the arrow the children are " + (record.ChildrenVisible() ? "shown" : "hidden"));
+                    }
+                }
+            }
+        }
+
+        // Hide Children When Deactivated hides the children each time the record is switched off, also when they were opened by hand while it was off before.
+        void SwitchingOffHidesTheChildren()
+        {
+            for (const bool group : { true, false })
+            {
+                for (const bool queued : { false, true })
+                {
+                    TwoRecords list;
+                    Table::AddressList& table = list.App.Table();
+                    const int id = (group ? table.AddGroup("parent") : table.AddScript("parent", "{$lua}\n[ENABLE]\nlocal on = 1\n[DISABLE]\nlocal on = 0\n")).Id;
+                    table.AddGroup("child", table.FindById(id));
+                    table.FindById(id)->Options.HideChildren = table.FindById(id)->Options.AllowManualExpand = true;
+                    table.FindById(id)->ShowChildren(true);
+                    const std::string where = std::string(group ? "group" : "script") + (queued ? ", queued" : ", at once");
+                    for (const bool active : { true, false })
+                    {
+                        if (queued)
+                            list.App.RequestActive(*table.FindById(id), active);
+                        else
+                            CHECK(list.App.SetActive(*table.FindById(id), active).Ok());
+                        for (int i = 0; i < 400 && (table.FindById(id)->Active != active || list.App.ActivationPending(id)); ++i)
+                        {
+                            list.App.Tick();
+                            list.Draw(1);
+                            ::Sleep(5);
+                        }
+                        CHECK_MSG(table.FindById(id)->Active == active, where + ": not switched " + (active ? "on: " : "off: ") + table.FindById(id)->LastError);
+                        CHECK_MSG(table.FindById(id)->ChildrenVisible() == active, where + ": switched " + (active ? "on, the children are hidden" : "off, the children are shown"));
+                    }
+                }
+            }
+        }
+
         // What the menu of a record changes and the table file keeps counts as a change, so quitting asks.
         void MenuChangesCount()
         {
@@ -7702,6 +7783,8 @@ namespace Manifold::Tests
             CheckboxFollowsTheDepth();
             RecordWithoutChildrenIsTight();
             PinnedGroupCoversTheRecord();
+            ArrowFollowsTheGroupOptions();
+            SwitchingOffHidesTheChildren();
             MenuChangesCount();
             SignedForEverySelected();
             EnterInTheQuitPrompt();

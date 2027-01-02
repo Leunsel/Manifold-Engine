@@ -324,6 +324,7 @@ namespace Manifold
             }
             record->LastError.clear();
             record->Active = active;
+            record->ExpandedWhileOff = false;
             if (!active)
                 record->ScriptMemory.Values.clear();
             LOG_SUCCESS("Table", std::string(active ? "Enabled " : "Disabled ") + description);
@@ -390,6 +391,7 @@ namespace Manifold
             record->FrozenBytes = std::move(bytes);
         }
         record->Active = active;
+        record->ExpandedWhileOff = false;
         return Status::Success();
     }
 
@@ -860,6 +862,7 @@ namespace Manifold
         }
         record->LastError.clear();
         record->Active = running->Active;
+        record->ExpandedWhileOff = false;
         if (!running->Active)
             record->ScriptMemory.Values.clear();
         NoteOutcome(running->RecordId, Status::Success());

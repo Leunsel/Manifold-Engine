@@ -44,11 +44,19 @@ namespace Manifold::Table
             return false;
         if (Options.AlwaysHideChildren)
             return false;
-        if (Options.HideChildren && !Active)
-            return false;
-        if (Options.AllowManualExpand || Kind == RecordKind::Group || !Options.HideChildren)
-            return Expanded;
-        return true;
+        if (!CanToggleChildren())
+            return Active;
+        return Options.HideChildren && !Active ? ExpandedWhileOff : Expanded;
+    }
+
+    bool MemoryRecord::CanToggleChildren() const
+    {
+        return !Children.empty() && !Options.AlwaysHideChildren && (!Options.HideChildren || Options.AllowManualExpand);
+    }
+
+    void MemoryRecord::ShowChildren(bool show)
+    {
+        (Options.HideChildren && Options.AllowManualExpand && !Active ? ExpandedWhileOff : Expanded) = show;
     }
 
     bool MemoryRecord::IsDescendantOf(const MemoryRecord* other) const
