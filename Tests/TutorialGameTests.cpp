@@ -679,6 +679,8 @@ namespace Manifold::Tests
                 {
                     hit();
                     CHECK(learner.Scan(Scan::ValueType::FourBytes, "", false, Scan::Compare::Changed));
+                    hero.Hold("left", 150);
+                    hero.Hold("right", 150);
                     hero.Tick(300);
                     CHECK(learner.Scan(Scan::ValueType::FourBytes, "", false, Scan::Compare::Unchanged));
                 }
