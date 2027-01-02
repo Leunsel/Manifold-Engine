@@ -1672,6 +1672,40 @@ namespace Manifold::Tests
 
     namespace
     {
+        // The thread that runs in the few bytes from here on gets its stack pointer lowered, as a call would do it.
+        bool DeeperStack(Engine& engine, std::uint64_t from)
+        {
+            bool found = false;
+            const HANDLE list = ::CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            THREADENTRY32 entry{ sizeof(entry) };
+            for (BOOL more = ::Thread32First(list, &entry); more && !found; more = ::Thread32Next(list, &entry))
+            {
+                const HANDLE thread = entry.th32OwnerProcessID == Raw(engine.Process()->Id()) ? ::OpenThread(THREAD_ALL_ACCESS, FALSE, entry.th32ThreadID) : nullptr;
+                if (!thread)
+                    continue;
+                ::SuspendThread(thread);
+                CONTEXT native{};
+                WOW64_CONTEXT wow{};
+                native.ContextFlags = CONTEXT_CONTROL;
+                wow.ContextFlags = WOW64_CONTEXT_CONTROL;
+                const auto here = [&](std::uint64_t ip) { return ip >= from && ip < from + 0x20; };
+                if (engine.Process()->Is64Bit() && ::GetThreadContext(thread, &native) && here(native.Rip))
+                {
+                    native.Rsp -= 0x100;
+                    found = ::SetThreadContext(thread, &native) != FALSE;
+                }
+                else if (!engine.Process()->Is64Bit() && ::Wow64GetThreadContext(thread, &wow) && here(wow.Eip))
+                {
+                    wow.Esp -= 0x100;
+                    found = ::Wow64SetThreadContext(thread, &wow) != FALSE;
+                }
+                ::ResumeThread(thread);
+                ::CloseHandle(thread);
+            }
+            ::CloseHandle(list);
+            return found;
+        }
+
         long long DetachTime(Engine& engine)
         {
             const auto from = std::chrono::steady_clock::now();
@@ -1687,7 +1721,8 @@ namespace Manifold::Tests
         const char* const kAtBreakpoint = "at a breakpoint on an instruction that faults";
         const char* const kAtException = "at the exception of an instruction with a breakpoint";
         const char* const kAtStepped = "at the exception of a stepped instruction";
-        for (const char* const place : { kInHandler, kAtBreakpoint, kAtException, kAtStepped })
+        const char* const kLater = "while its handler worked, when the thread came to the instruction again later";
+        for (const char* const place : { kInHandler, kAtBreakpoint, kAtException, kAtStepped, kLater })
         {
             WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [&](Engine& engine, std::uint64_t) // pause, jmp to the pause
                 {
@@ -1705,13 +1740,20 @@ namespace Manifold::Tests
                         debugger.Resume(place == kAtStepped ? Debug::ResumeMode::StepInto : Debug::ResumeMode::Continue);
                         CHECK(WaitForBreak(engine, serial, 3000) && debugger.Break().Exception.Raised);
                     }
-                    else if (place == kInHandler)
+                    else if (place == kInHandler || place == kLater)
                     {
                         debugger.Resume(Debug::ResumeMode::Continue);
                         Wait(engine, 100);
                     }
+                    std::uint32_t hold = place == kLater;
+                    CHECK(process->Write(at["hold"], &hold, sizeof(hold)).Ok());
                     const long long took = DetachTime(engine);
-                    CHECK_MSG(place != kAtBreakpoint || took < 300, "a detach at a breakpoint on an instruction that faults took " + std::to_string(took) + " ms");
+                    if (place == kLater)
+                        Wait(engine, 200);
+                    hold = 0;
+                    process->Write(at["hold"], &hold, sizeof(hold));
+                    // ∑ With registers it waits for the handler, which goes on with those of the fault, half a second at most.
+                    CHECK_MSG(place != kAtBreakpoint || took < (g_registers ? 800 : 300), "a detach at a breakpoint on an instruction that faults took " + std::to_string(took) + " ms");
                     const auto passes = [&]()
                         {
                             std::uint32_t count = 0;
@@ -1736,6 +1778,50 @@ namespace Manifold::Tests
                 const long long took = DetachTime(engine);
                 CHECK_MSG(took < 300, "a detach after a fault that went on without the trap flag took " + std::to_string(took) + " ms");
             });
+        if (!g_registers)
+            return;
+        // Nor does a fault of some time ago, when the thread works deeper in its stack by now.
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t code) // pause, jmp to the pause
+            {
+                auto at = FaultRounds(engine, 0, false);
+                const std::uint32_t hold = 1;
+                CHECK(engine.Debugger().SetBreakpoint(code + 0x800, Debug::BreakpointType::Execute, 1, false).Ok()); // nothing runs there
+                const auto started = engine.Process()->Write(at["hold"], &hold, sizeof(hold)).Ok() ? engine.Process()->CreateThread(at["start"], 0, false) : Status::Fail(ErrorCode::NoProcess);
+                CHECK(started.Ok());
+                Wait(engine, 200);
+                CHECK_MSG(DeeperStack(engine, at["stay"]), "no thread stays where it should");
+                Wait(engine, 2200);
+                const long long took = DetachTime(engine);
+                CHECK_MSG(took < 300, "a detach took " + std::to_string(took) + " ms for a fault of 2 s ago");
+            });
+        // The handler of a second fault, deeper in the stack, is waited for also when the first one is 2 s old by then.
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t) // pause, jmp to the pause
+            {
+                const std::shared_ptr<Target::Process> process = engine.Process();
+                Debug::Debugger& debugger = engine.Debugger();
+                auto at = FaultRounds(engine, 600, true);
+                std::uint32_t hold = 1;
+                CHECK(debugger.SetBreakpoint(at["bad"], Debug::BreakpointType::Execute, 1, false).Ok() && process->Write(at["hold"], &hold, sizeof(hold)).Ok());
+                CHECK(process->CreateThread(at["start"], 0, false).Ok() && WaitForBreak(engine, 0, 3000));
+                const std::uint64_t serial = debugger.Break().Serial;
+                debugger.Resume(Debug::ResumeMode::Continue);
+                const auto first = std::chrono::steady_clock::now();
+                const auto sinceFirst = [&] { return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - first).count()); };
+                Wait(engine, 1000);
+                CHECK_MSG(DeeperStack(engine, at["stay"]), "no thread stays where it should");
+                Wait(engine, 1700 - sinceFirst());
+                hold = 0;
+                CHECK(process->Write(at["hold"], &hold, sizeof(hold)).Ok() && WaitForBreak(engine, serial, 3000));
+                debugger.Resume(Debug::ResumeMode::Continue);
+                CHECK_MSG(sinceFirst() < 1950, "the second fault came late, after " + std::to_string(sinceFirst()) + " ms");
+                Wait(engine, 2060 - sinceFirst());
+                debugger.Detach();
+                const auto passes = [&] { return process->ReadValue<std::uint32_t>(at["passes"]).value_or(0); };
+                const std::uint32_t before = passes();
+                for (int i = 0; i < 60 && passes() < before + 2; ++i)
+                    Wait(engine, 50);
+                CHECK_MSG(process->Alive() && passes() >= before + 2, "the target ended after a detach while the handler of a second fault worked");
+            });
     }
 
     // A breakpoint set while a thread works in a handler stops it later on: it comes back with the debug registers of its fault, where the breakpoint is missing.
@@ -1749,6 +1835,37 @@ namespace Manifold::Tests
                 Wait(engine, 100);
                 StopAt(engine, at["stay"]);
             });
+    }
+
+    // A breakpoint that is removed while a thread works in a handler does not hold the thread afterwards, which goes on with the debug registers of its
+    // fault; nor does it stop it for the breakpoint that got the register since, or end it once the debugger is gone.
+    void CheckRemovedInHandler(const std::filesystem::path& targetPath)
+    {
+        const std::string kRemoved = "removed", kReplaced = "replaced by another", kByData = "replaced by one on data", kDetached = "removed and the debugger detached";
+        for (const std::string& what : { kRemoved, kReplaced, kByData, kDetached })
+        {
+            WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [&](Engine& engine, std::uint64_t code) // pause, jmp to the pause
+                {
+                    const std::shared_ptr<Target::Process> process = engine.Process(); // the engine closes one that ended
+                    Debug::Debugger& debugger = engine.Debugger();
+                    auto at = FaultRounds(engine, 200, true);
+                    CHECK(debugger.SetBreakpoint(at["bad"], Debug::BreakpointType::Execute, 1, false).Ok() && process->CreateThread(at["start"], 0, false).Ok());
+                    CHECK(WaitForBreak(engine, 0, 3000));
+                    debugger.Resume(Debug::ResumeMode::Continue);
+                    Wait(engine, 50);
+                    CHECK(debugger.RemoveBreakpoint(at["bad"]).Ok());
+                    if (what == kReplaced || what == kByData) // nothing runs there or writes to it
+                        CHECK(debugger.SetBreakpoint(code + 0x800, what == kByData ? Debug::BreakpointType::Write : Debug::BreakpointType::Execute, 1, false).Ok());
+                    if (what == kDetached)
+                        debugger.Detach();
+                    const auto passes = [&] { return process->ReadValue<std::uint32_t>(at["passes"]).value_or(0); };
+                    const std::uint32_t before = passes();
+                    for (int i = 0; i < 40 && passes() < before + 3; ++i)
+                        Wait(engine, 50);
+                    CHECK_MSG(!debugger.Broken(), "a breakpoint " + what + " while a thread worked in a handler stops it at " + Place(debugger.Break(), at["bad"]));
+                    CHECK_MSG(process->Alive() && passes() >= before + 3, "a thread came round " + std::to_string(passes() - before) + " times in 2 s after a breakpoint was " + what + " while it worked in a handler");
+                });
+        }
     }
 
     // A detach at an exception leaves the thread, which works in its handler by then, where it is: the handler counts in memory. 64 bit.
@@ -1953,7 +2070,14 @@ namespace Manifold::Tests
     void CheckLoopsInRegisters(const std::filesystem::path& targetPath)
     {
         g_registers = true;
+        CheckDetachAtBreakpoint(targetPath);
+        CheckDetachWhilePaused(targetPath);
+        CheckDetachAtFault(targetPath);
         CheckSetInHandler(targetPath);
+        CheckRemovedInHandler(targetPath);
+        CheckGoOnFromBreakpoint(targetPath);
+        CheckStepOverToBreakpoint(targetPath);
+        CheckStepOverRecursion(targetPath);
         g_registers = false;
     }
 
