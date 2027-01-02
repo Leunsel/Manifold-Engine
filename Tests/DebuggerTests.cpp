@@ -998,6 +998,8 @@ namespace Manifold::Tests
 
     namespace
     {
+        bool g_registers = false;   // the breakpoints of a loop go into the debug registers, not as int3s
+
         // The Windows debugger, or the in-process one, on a target of its own with a thread that runs this code round and round;
         // the bytes have to mean the same in 32 and 64 bit. The target has to outlive it.
         void WithLoop(const std::filesystem::path& targetPath, std::initializer_list<std::uint8_t> code, const std::function<void(Engine&, std::uint64_t)>& body, const std::wstring& arguments = {}, bool veh = false)
@@ -1011,6 +1013,7 @@ namespace Manifold::Tests
             {
                 Settings settings;
                 settings.UseInProcessDebugger = veh;
+                settings.UseHardwareExecuteBreakpoints = g_registers;
                 Engine engine(settings);
                 const Status opened = engine.OpenProcess(MakeProcessId(target.dwProcessId));
                 CHECK_MSG(opened.Ok(), opened.Text);
@@ -1735,6 +1738,19 @@ namespace Manifold::Tests
             });
     }
 
+    // A breakpoint set while a thread works in a handler stops it later on: it comes back with the debug registers of its fault, where the breakpoint is missing.
+    void CheckSetInHandler(const std::filesystem::path& targetPath)
+    {
+        WithLoop(targetPath, { 0xF3, 0x90, 0xEB, 0xFC }, [](Engine& engine, std::uint64_t) // pause, jmp to the pause
+            {
+                auto at = FaultRounds(engine, 200, true);
+                const std::uint32_t hold = 1;
+                CHECK(engine.Process()->Write(at["hold"], &hold, sizeof(hold)).Ok() && engine.Process()->CreateThread(at["start"], 0, false).Ok());
+                Wait(engine, 100);
+                StopAt(engine, at["stay"]);
+            });
+    }
+
     // A detach at an exception leaves the thread, which works in its handler by then, where it is: the handler counts in memory. 64 bit.
     void CheckDetachKeepsPlace(const std::filesystem::path& targetPath)
     {
@@ -1931,6 +1947,14 @@ namespace Manifold::Tests
             EndTestTarget(target, exit);
             CHECK_MSG(exit == STILL_ACTIVE, std::string(veh ? "in-process" : "windows") + ": the target ended with " + Hex(exit, 8) + " after " + way + " during a scan that pauses it");
         }
+    }
+
+    // The same with the breakpoints in the debug registers.
+    void CheckLoopsInRegisters(const std::filesystem::path& targetPath)
+    {
+        g_registers = true;
+        CheckSetInHandler(targetPath);
+        g_registers = false;
     }
 
     // A hardware breakpoint where the thread stands already does not stop it before the instruction ran.

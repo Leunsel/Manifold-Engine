@@ -828,6 +828,7 @@ namespace Manifold::Tests
     void CheckDetachWhilePaused(const std::filesystem::path& targetPath);
     void CheckDetachWhileScanPauses(const std::filesystem::path& targetPath);
     void CheckStepFromHardware(const std::filesystem::path& targetPath);
+    void CheckLoopsInRegisters(const std::filesystem::path& targetPath);
     void CheckMono(Engine& engine);
     void CheckIl2CppTarget(const std::filesystem::path& targetPath);
     void CheckManagedDumperTarget(const std::filesystem::path& targetPath);
@@ -985,6 +986,7 @@ namespace Manifold::Tests
         CheckDetachWhilePaused(targetPath);
         CheckDetachWhileScanPauses(targetPath);
         CheckStepFromHardware(targetPath);
+        CheckLoopsInRegisters(targetPath);
         CheckManaged32(targetPath);
         return Totals().Failures - before;
     }

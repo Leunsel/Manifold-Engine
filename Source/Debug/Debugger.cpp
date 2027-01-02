@@ -33,6 +33,7 @@ namespace Manifold::Debug
         constexpr std::uint64_t kAttachSettleMilliseconds = 2000;
         constexpr std::uint64_t kDetachDrainMilliseconds = 500;
         constexpr std::uint64_t kHiddenCheckMilliseconds = 15;
+        constexpr std::uint64_t kRearmMilliseconds = 250;
         constexpr std::uint64_t kNoBreakpoint = ~0ull;
         constexpr int kThreadHideFromDebugger = 0x11;
 
@@ -179,6 +180,16 @@ namespace Manifold::Debug
                     m_wow.Dr3 = static_cast<DWORD>(address[3]);
                     m_wow.Dr7 = static_cast<DWORD>(dr7);
                 }
+            }
+            std::uint64_t DebugAddress(int slot) const
+            {
+                const std::uint64_t at[4] = { m_is64 ? m_native.Dr0 : m_wow.Dr0, m_is64 ? m_native.Dr1 : m_wow.Dr1, m_is64 ? m_native.Dr2 : m_wow.Dr2, m_is64 ? m_native.Dr3 : m_wow.Dr3 };
+                return at[slot];
+            }
+            bool HasDebugRegisters(const std::uint64_t (&address)[4], std::uint64_t dr7) const
+            {
+                constexpr std::uint64_t kSlots = 0xFFFF00FF; // what is on and what it waits for, without the bits the processor sets itself
+                return ((Dr7() ^ dr7) & kSlots) == 0 && DebugAddress(0) == address[0] && DebugAddress(1) == address[1] && DebugAddress(2) == address[2] && DebugAddress(3) == address[3];
             }
             void ClearDr6()
             {
@@ -774,10 +785,8 @@ namespace Manifold::Debug
         thread.StepWrites = instruction.Memory.Written;
     }
 
-    Status Debugger::ApplyHardware(std::uint32_t onlyThread)
+    std::uint64_t Debugger::WantedRegisters(std::uint64_t (&addresses)[4]) const
     {
-        m_lastHardwareTick = ::GetTickCount64();
-        std::uint64_t addresses[4] = {};
         std::uint64_t dr7 = 0;
         for (const auto& [address, breakpoint] : m_breakpoints)
         {
@@ -789,6 +798,32 @@ namespace Manifold::Debug
             dr7 |= TypeBits(breakpoint.Type) << (16 + slot * 4);
             dr7 |= (breakpoint.Type == BreakpointType::Execute ? 0 : LengthBits(breakpoint.Size)) << (18 + slot * 4);
         }
+        return dr7;
+    }
+
+    // ∑ A thread that started or worked in a handler of the process when a breakpoint was set goes on with the debug registers it had before,
+    //   and would never stop there. Each look switches to every thread, so it is not taken as often as the one for hidden threads.
+    void Debugger::RearmThreads()
+    {
+        const std::uint64_t now = ::GetTickCount64();
+        if (now - m_lastRearm < kRearmMilliseconds)
+            return;
+        m_lastRearm = now;
+        std::uint64_t addresses[4] = {};
+        const std::uint64_t dr7 = WantedRegisters(addresses);
+        for (const auto& [id, thread] : m_threads)
+        {
+            ContextHolder context(m_is64Bit);
+            if (!thread->Hidden && context.Read(thread->Handle, ContextHolder::Scope::DebugRegisters) && !context.HasDebugRegisters(addresses, dr7))
+                ApplyHardware(id);
+        }
+    }
+
+    Status Debugger::ApplyHardware(std::uint32_t onlyThread)
+    {
+        m_lastHardwareTick = ::GetTickCount64();
+        std::uint64_t addresses[4] = {};
+        const std::uint64_t dr7 = WantedRegisters(addresses);
         Status result;
         int armed = 0;
         int failed = 0;
@@ -1993,7 +2028,10 @@ namespace Manifold::Debug
                 std::unique_lock lock(m_lock);
                 RunTasks();
                 if (AnyHardware())
+                {
                     CheckHiddenThreads(false);
+                    RearmThreads();
+                }
             }
             if (!::WaitForDebugEventEx(&event, 10))
                 continue;
