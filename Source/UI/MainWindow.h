@@ -204,6 +204,7 @@ namespace Manifold::UI
         };
         std::vector<ListRow> m_rows;
         std::vector<RowSpot> m_spots;
+        float m_stickyBottom = 0.0f; // where the group pinned over the rows ended in the last frame
         int m_anchorRecord = -1;
         int m_scrollToRecord = -1;
         int m_inlineEdit = -1;
