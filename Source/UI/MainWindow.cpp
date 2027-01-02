@@ -34,6 +34,15 @@ namespace Manifold::UI
 {
     namespace
     {
+        constexpr float kStackedFound = 160.0f;
+        constexpr float kStackedScan = 150.0f;
+
+        // Where the found list and the scan settings do not fit side by side, the list lies above.
+        bool Stacked()
+        {
+            return ImGui::GetContentRegionAvail().x < Px(260.0f) + Px(300.0f) + SplitterWidth();
+        }
+
         constexpr float kTitleHeight = 36.0f;
         constexpr float kStatusHeight = 24.0f;
         constexpr const char* kRecordDrag = "MANIFOLD_RECORD";
@@ -236,9 +245,15 @@ namespace Manifold::UI
             const float available = ImGui::GetContentRegionAvail().y;
             if (m_topHeight <= 0.0f)
                 m_topHeight = std::floor(available * 0.52f);
-            m_topHeight = std::clamp(m_topHeight, Px(200.0f), std::max(Px(200.0f), available - Px(140.0f)));
-            float bottom = available - m_topHeight - SplitterWidth();
-            Splitter("##split", false, SplitterWidth(), &m_topHeight, &bottom, Px(200.0f), Px(120.0f));
+            // ∑ What the placeholders of both parts need. Docked tool windows can leave less than that, then both parts give way alike.
+            const float room = available - SplitterWidth();
+            const float scan = Stacked() ? Px(kStackedFound + kStackedScan) + SplitterWidth() : Px(255.0f);
+            const float fit = std::min(1.0f, room / (scan + Px(188.0f)));
+            const float leastTop = std::floor(scan * fit);
+            const float leastBottom = std::floor(Px(188.0f) * fit);
+            m_topHeight = std::clamp(m_topHeight, leastTop, std::max(leastTop, room - leastBottom));
+            float bottom = room - m_topHeight;
+            Splitter("##split", false, SplitterWidth(), &m_topHeight, &bottom, leastTop, leastBottom);
             {
                 PROFILE_ZONE("Scanner and found list");
                 ScanArea(m_topHeight);
@@ -1011,13 +1026,16 @@ namespace Manifold::UI
         const float total = ImGui::GetContentRegionAvail().x;
         const ImVec2 start = ImGui::GetCursorPos();
         const float gap = SplitterWidth();
-        if (total < Px(260.0f) + Px(300.0f) + gap)
+        if (Stacked())
         {
-            float top = std::floor(height * m_stackShare);
+            const float fit = std::min(1.0f, (height - gap) / Px(kStackedFound + kStackedScan));
+            const float leastTop = std::floor(Px(kStackedFound) * fit);
+            const float leastBottom = std::floor(Px(kStackedScan) * fit);
+            float top = std::clamp(std::floor(height * m_stackShare), leastTop, std::max(leastTop, height - gap - leastBottom));
             float bottom = height - top - gap;
             ResultsCard(total, top);
             ImGui::SetCursorPos(start);
-            if (Splitter("##scanstack", false, gap, &top, &bottom, Px(90.0f), Px(150.0f)))
+            if (Splitter("##scanstack", false, gap, &top, &bottom, leastTop, leastBottom))
                 m_stackShare = top / height;
             ImGui::SetCursorPos(ImVec2(start.x, start.y + top + gap));
             ScanCard(total, bottom);
@@ -1039,7 +1057,7 @@ namespace Manifold::UI
     {
         Engine& engine = m_engine;
         Scan::Scanner& scanner = engine.Scanner();
-        BeginCard("##results", nullptr, ImVec2(width, height), ImGuiWindowFlags_NoScrollbar);
+        BeginCard("##results", nullptr, ImVec2(width, height), ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         const std::uint64_t count = scanner.Count();
         std::string found = scanner.HasResults() ? Grouped(count) + (scanner.ScanNumber() > 0 ? Format("  ·  scan %d  ·  %.2f s", scanner.ScanNumber(), scanner.LastSeconds()) : "") : "no scan yet";
         // ∑ Only spilled results are worth a word: they make the next scans wait on the disk.
@@ -2095,7 +2113,7 @@ namespace Manifold::UI
     {
         Engine& engine = m_engine;
         Table::AddressList& list = engine.Table();
-        BeginCard("##addresslist", nullptr, ImVec2(0.0f, height), ImGuiWindowFlags_NoScrollbar);
+        BeginCard("##addresslist", nullptr, ImVec2(0.0f, height), ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::AlignTextToFramePadding();
         CardTitle(ICON_FA_LIST, "Address List", list.Count() ? std::to_string(list.Count()) + (list.Count() == 1 ? " record" : " records") : "");
         const ImGuiStyle& style = ImGui::GetStyle();

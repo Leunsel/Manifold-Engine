@@ -488,6 +488,71 @@ namespace Manifold::Tests
             Profiler::SetEnabled(false);
         }
 
+        // Neither part of the main window gets smaller than what its placeholder needs, and the wheel moves none, in a main window of any size.
+        void MainPartsKeepTheirSize()
+        {
+            // 500 px wide: a tool window docked at the side, and the found list lies above the scan settings. 400 px high: tool windows docked above and below.
+            for (const ImVec2 size : { ImVec2(900.0f, 1000.0f), ImVec2(900.0f, 600.0f), ImVec2(900.0f, 400.0f), ImVec2(500.0f, 1000.0f), ImVec2(500.0f, 600.0f), ImVec2(500.0f, 400.0f) })
+            {
+                const std::string where = Format("main window of %.0f x %.0f px: ", size.x, size.y);
+                Settings settings;
+                settings.RecentTables = { WideToUtf8(WriteGroups("recent.CT", "s").wstring()) };
+                settings.LastProcess = "Manifold-Engine.Tests.exe";
+                Engine engine(settings);
+                UiFrames frames;
+                FakeShell shell;
+                Workspace workspace(engine, shell);
+                ImGuiIO& io = ImGui::GetIO();
+                io.DisplaySize = size;
+                ImGui::GetStyle().FontSizeBase = 16.0f;
+                for (int i = 0; i < 200 && !workspace.CanOpenLastProcess(); ++i)
+                {
+                    engine.Tick();
+                    frames.Frames(workspace, 1);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                CHECK_MSG(workspace.CanOpenLastProcess(), where + "the button of the last process is missing");
+                frames.Frames(workspace, 5);
+                const ImGuiWindow* found = ShownPane("/##results_");
+                const ImGuiWindow* scan = ShownPane("/##scan_");
+                const ImGuiWindow* list = ShownPane("/##addresslist_");
+                CHECK_MSG(found && scan && list, where + "not shown");
+                if (!found || !scan || !list)
+                    return;
+                const auto drag = [&](float from, float to) {
+                    io.AddMousePosEvent(200.0f, from);
+                    frames.Frames(workspace, 10);
+                    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+                    frames.Frames(workspace, 2);
+                    io.AddMousePosEvent(200.0f, to);
+                    frames.Frames(workspace, 3);
+                    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+                    frames.Frames(workspace, 3);
+                };
+                for (const bool down : { true, false })
+                {
+                    drag(list->Rect().Min.y - 2.0f, down ? size.y - 2.0f : 2.0f);
+                    if (size.x < 900.0f)
+                        drag(scan->Rect().Min.y - 2.0f, 2.0f);
+                    const std::string bar = where + (down ? "the bar dragged down: " : "the bar dragged up: ");
+                    if (size.y >= 600.0f)
+                        CHECK_MSG(list->Rect().Min.y - found->Rect().Min.y >= 258.0f && list->Size.y >= 187.0f, bar + Format("%.0f px for the scan and %.0f px for the list", list->Rect().Min.y - found->Rect().Min.y, list->Size.y));
+                    for (const ImGuiWindow* part : { found, list })
+                    {
+                        const std::string name = bar + (part == found ? "the found list" : "the address list");
+                        const ImVec2 middle = part->Rect().GetCenter();
+                        io.AddMousePosEvent(middle.x, middle.y);
+                        frames.Frames(workspace, 2);
+                        io.AddMouseWheelEvent(0.0f, -5.0f);
+                        frames.Frames(workspace, 5);
+                        if (size.y >= 600.0f)
+                            CHECK_MSG(part->ScrollMax.y == 0.0f, name + Format(" is %.0f px high, its placeholder needs %.0f px more", part->Size.y, part->ScrollMax.y));
+                        CHECK_MSG(part->Scroll.y == 0.0f, name + Format(" was moved by %.0f px with the wheel", part->Scroll.y));
+                    }
+                }
+            }
+        }
+
         // The middle pane of the Templates window has the frame and the padding of the panes beside it, so nothing in it touches its edge.
         void TemplatesEditorFrame()
         {
@@ -7863,6 +7928,7 @@ namespace Manifold::Tests
             ClosedWindowsLeaveNoneBehind(target); // first: the notice windows of an earlier test would count here
             Smoke();
             ScanSplitterWidth();
+            MainPartsKeepTheirSize();
             TemplateFailureWidth();
             SplitterBars();
             TemplatesEditorFrame();
